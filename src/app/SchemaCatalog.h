@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QChar>
+#include <QList>
+#include <QString>
+
+#include "db/api/ResultChunk.h"
+
+namespace bazashi::app {
+
+/// Schema information, in a shape the interface can render without knowing
+/// which engine produced it.
+///
+/// This exists because the sidebar was reading catalog rows by column index and
+/// calling into db/pg directly for its labels -- engine-specific knowledge in a
+/// widget, which is exactly what the adapter boundary is meant to prevent. When
+/// a second engine arrives, this file changes and the tree does not.
+
+struct SchemaInfo {
+    QString name;
+};
+
+struct RelationInfo {
+    QString name;
+    QString schema;
+    QChar kind;        ///< PostgreSQL relkind; opaque to the interface.
+    QString kindLabel; ///< "table", "view", "materialized view", …
+    [[nodiscard]] bool isView() const;
+};
+
+struct ColumnInfo {
+    QString name;
+    QString type;
+    bool notNull = false;
+    bool isPrimaryKey = false;
+};
+
+/// Parsers for the catalog results the connection returns. Column positions are
+/// an implementation detail of the query, so they live next to it.
+[[nodiscard]] QList<SchemaInfo> parseSchemas(const QList<db::ResultChunkPtr>& chunks);
+[[nodiscard]] QList<RelationInfo> parseRelations(const QList<db::ResultChunkPtr>& chunks,
+                                                 const QString& schema);
+[[nodiscard]] QList<ColumnInfo> parseColumns(const QList<db::ResultChunkPtr>& chunks);
+
+} // namespace bazashi::app

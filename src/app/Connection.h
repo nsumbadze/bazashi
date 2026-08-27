@@ -71,6 +71,25 @@ public:
     /// user statements.
     quint64 executeMetadata(const QString& sql);
 
+    // --- schema browsing ---------------------------------------------------
+    //
+    // The interface asks for "the schemas" rather than composing catalog SQL
+    // itself. That keeps engine-specific knowledge on this side of the adapter
+    // boundary, so the sidebar does not have to change when a second engine
+    // arrives.
+
+    quint64 requestSchemas();
+    quint64 requestRelations(const QString& schema);
+    quint64 requestColumns(const QString& schema, const QString& relation);
+
+    /// A bounded preview query for a relation, with both identifiers quoted.
+    ///
+    /// Static today because PostgreSQL is the only engine; callers already say
+    /// `connection->previewStatement(...)`, so this becomes an instance method
+    /// without touching any of them when a second adapter needs connection
+    /// state to answer.
+    [[nodiscard]] static QString previewStatement(const QString& schema, const QString& relation);
+
     /// Cancels a running or queued execution. A queued one is simply dropped:
     /// sending a cancel for a statement the server has never seen would be
     /// meaningless.

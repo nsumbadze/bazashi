@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QAbstractItemModel>
+#include <QHash>
+#include <QList>
+
+#include <memory>
+#include <vector>
+
+#include "db/api/ResultChunk.h"
+
+namespace bazashi::app {
+class Connection;
+}
+
+namespace bazashi::ui {
+
+/// The sidebar tree: connections, their schemas, relations and columns.
+///
+/// Everything below a node is loaded the first time the node is expanded, on
+/// the connection's *metadata* session -- so opening a schema while a report
+/// runs does not wait for the report. That separation is the entire reason a
+/// connection owns two sessions.
+class SchemaTreeModel : public QAbstractItemModel {
+    Q_OBJECT
+
+public:
+    enum class NodeKind : std::uint8_t { Root, Connection, Schema, Relation, Column };
+
+    static constexpr int kNodeKindRole = Qt::UserRole + 1;
+    static constexpr int kSchemaNameRole = Qt::UserRole + 2;
+    static constexpr int kRelationNameRole = Qt::UserRole + 3;
+    static constexpr int kRelationKindRole = Qt::UserRole + 4;
+
+    explicit SchemaTreeModel(QObject* parent = nullptr);
+    ~SchemaTreeModel() override;
+
+    /// Adds a connection as a top-level node. Its schemas load when expanded.
+    void addConnection(app::Connection* connection);
+    void removeConnection(app::Connection* connection);
+
+    /// The connection a node belongs to, for acting on a selection.
+    [[nodiscard]] app::Connection* connectionForIndex(const QModelIndex& index) const;
+
+    /// A ready-to-run SELECT for a relation node, empty for anything else.
+    [[nodiscard]] QString previewStatementFor(const QModelIndex& index) const;
+
+    [[nodiscard]] QModelIndex
+    index(int row, int column, const QModelIndex& parent = {}) const override;
+    [[nodiscard]] QModelIndex parent(const QModelIndex& child) const override;
+    [[nodiscard]] int rowCount(const QModelIndex& parent = {}) const override;
+    [[nodiscard]] int columnCount(const QModelIndex& parent = {}) const override;
+    [[nodiscard]] QVariant data(const QModelIndex& index, int role) const override;
+    [[nodiscard]] bool hasChildren(const QModelIndex& parent = {}) const override;
+    [[nodiscard]] bool canFetchMore(const QModelIndex& parent) const override;
+    void fetchMore(const QModelIndex& parent) override;
+
+    /// How many catalog queries this model has issued. Asserted by tests, which
+    /// check laziness by counting queries rather than by matching SQL text --
+    /// pinning the text would make every harmless query improvement a test
+    /// failure.
+    [[nodiscard]] int catalogQueryCount() const noexcept { return m_catalogQueryCount; }
+
+    /// True while a node's catalog query is in flight. An empty schema and a
+    /// schema still loading look identical otherwise -- to the user and to a
+    /// test waiting for one.
+    [[nodiscard]] bool isLoading(const QModelIndex& index) const;
+
+signals:
+    /// A catalog query failed. The tree keeps the node collapsed and says why
+    /// rather than showing an empty schema that looks like an empty database.
+    void loadFailed(const QString& nodeLabel, const QString& message);
+
+private:
+    struct Node {
+        NodeKind kind = NodeKind::Root;
+        QString name;
+        QString detail;     ///< Type for a column, kind for a relation.
+        QString schemaName; ///< Owning schema, for relations and columns.
+        QChar relationKind;
+        bool isViewLike = false;
+        bool notNull = false;
+        bool isPrimaryKey = false;
+
+        app::Connection* connection = nullptr;
+        Node* parent = nullptr;
+        std::vector<std::unique_ptr<Node>> children;
+
+        bool loaded = false;
+        bool loading = false;
+    };
+
+    struct PendingLoad {
+        Node* node = nullptr;
+        QList<db::ResultChunkPtr> chunks;
+    };
+
+    [[nodiscard]] Node* nodeFor(const QModelIndex& index) const;
+    [[nodiscard]] QModelIndex indexFor(Node* node) const;
+    void wireConnection(app::Connection* connection);
+    void startLoad(Node* node);
+    void applyLoad(Node* node, const QList<db::ResultChunkPtr>& chunks);
+
+    /// Drops pending loads aimed at anything inside a subtree that is about to
+    /// be destroyed. Without this the pending map keeps raw pointers to nodes
+    /// that no longer exist, and the next result to arrive writes through one.
+    void forgetPendingUnder(Node* node);
+
+    std::unique_ptr<Node> m_root;
+    QHash<quint64, PendingLoad> m_pending;
+    int m_catalogQueryCount = 0;
+};
+
+} // namespace bazashi::ui

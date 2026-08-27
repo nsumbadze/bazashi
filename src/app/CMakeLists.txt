@@ -5,6 +5,7 @@
 add_library(bazashi_app STATIC
     Connection.cpp
     DbIoPool.cpp
+    SchemaCatalog.cpp
 )
 
 target_include_directories(bazashi_app PUBLIC "${CMAKE_SOURCE_DIR}/src")

@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QString>
+
+namespace bazashi::db::pg::introspect {
+
+/// Catalog queries for the schema sidebar.
+///
+/// pg_catalog rather than information_schema throughout: the catalogs are
+/// faster, they expose relkind directly (so a partitioned table can be shown as
+/// one rather than being invisible), and information_schema hides anything the
+/// current role cannot access in ways that make an empty sidebar ambiguous.
+///
+/// These return SQL rather than results because the connection layer owns
+/// execution. Keeping the catalog knowledge here and the plumbing there is what
+/// lets the second adapter supply its own without touching the tree model.
+
+/// Schemas, ordered with the ones people actually use first.
+[[nodiscard]] QString schemasQuery(bool includeSystemSchemas);
+
+/// Relations in a schema: ordinary and partitioned tables, views, materialised
+/// views and foreign tables, each tagged with its relkind.
+[[nodiscard]] QString relationsQuery(QStringView schema, bool includeToast);
+
+/// Columns of one relation, with type, nullability and primary-key membership.
+[[nodiscard]] QString columnsQuery(QStringView schema, QStringView relation);
+
+/// Human label for a pg_class.relkind value.
+[[nodiscard]] QString relationKindLabel(QChar relkind);
+
+} // namespace bazashi::db::pg::introspect

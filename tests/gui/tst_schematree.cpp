@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Laziness is asserted by counting catalog queries, not by matching SQL text.
+// Pinning the text would make every harmless query improvement a test failure,
+// while the property that matters -- nothing is read until it is expanded -- is
+// exactly what a count measures.
+
+#include <QAbstractItemModelTester>
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFont>
+#include <QRegularExpression>
+#include <QSignalSpy>
+#include <QTest>
+
+#include "../integration/PgTestFixture.h"
+#include "app/Connection.h"
+#include "support/TestSupport.h"
+#include "ui/SchemaTreeModel.h"
+
+using namespace bazashi;
+using bazashi::ui::SchemaTreeModel;
+
+class TestSchemaTree : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init();
+    void cleanup();
+
+    void nothingIsReadUntilANodeIsExpanded();
+    void schemasLoadOnExpandingAConnection();
+    void allFiveRelationKindsAreListedWithTheirKind();
+    void partitionsAreNotListedBesideTheirParent();
+    void columnsLoadOnExpandingARelation();
+    void columnsAreNotThemselvesExpandable();
+    void previewStatementQuotesAwkwardNames();
+    void modelSatisfiesTheItemModelContract();
+
+private:
+    [[nodiscard]] QModelIndex expandAndWait(const QModelIndex& index, int timeoutMs = 15000);
+
+    std::unique_ptr<app::Connection> m_connection;
+    std::unique_ptr<SchemaTreeModel> m_model;
+};
+
+void TestSchemaTree::init() {
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
+
+    m_connection = std::make_unique<app::Connection>(test::configFromDsn());
+    m_model = std::make_unique<SchemaTreeModel>();
+
+    QSignalSpy opened(m_connection.get(), &app::Connection::opened);
+    m_model->addConnection(m_connection.get());
+    m_connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+}
+
+void TestSchemaTree::cleanup() {
+    m_model.reset();
+    m_connection.reset();
+}
+
+QModelIndex TestSchemaTree::expandAndWait(const QModelIndex& index, int timeoutMs) {
+    if (m_model->canFetchMore(index)) {
+        m_model->fetchMore(index);
+    }
+    // Waits for the load to *finish*, not for rows to appear. An empty schema
+    // is a legitimate outcome, and waiting for rows would burn the whole
+    // timeout on every one of them.
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while ((m_model->canFetchMore(index) || m_model->isLoading(index)) &&
+           elapsed.elapsed() < timeoutMs) {
+        QTest::qWait(5);
+    }
+    return index;
+}
+
+void TestSchemaTree::nothingIsReadUntilANodeIsExpanded() {
+    // A connection with a large schema must not pay for it at connect time.
+    QCOMPARE(m_model->catalogQueryCount(), 0);
+    QCOMPARE(m_model->rowCount(), 1);
+
+    const QModelIndex connectionIndex = m_model->index(0, 0);
+    // The expander is offered before anything is loaded, or there would be
+    // nothing to click and nothing would ever load.
+    QVERIFY(m_model->hasChildren(connectionIndex));
+    QVERIFY(m_model->canFetchMore(connectionIndex));
+    QCOMPARE(m_model->rowCount(connectionIndex), 0);
+    QCOMPARE(m_model->catalogQueryCount(), 0);
+}
+
+void TestSchemaTree::schemasLoadOnExpandingAConnection() {
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+
+    QCOMPARE(m_model->catalogQueryCount(), 1);
+    QVERIFY(m_model->rowCount(connectionIndex) >= 2);
+
+    QStringList names;
+    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
+        names << m_model->index(row, 0, connectionIndex).data().toString();
+    }
+    QVERIFY2(names.contains(QStringLiteral("app")), qPrintable(names.join(QLatin1Char(','))));
+    QVERIFY(names.contains(QStringLiteral("reporting")));
+    // System schemas are hidden by default; the sidebar is for the user's data.
+    QVERIFY(!names.contains(QStringLiteral("pg_catalog")));
+
+    // Expanding again must not re-query.
+    QVERIFY(!m_model->canFetchMore(connectionIndex));
+    QCOMPARE(m_model->catalogQueryCount(), 1);
+}
+
+void TestSchemaTree::allFiveRelationKindsAreListedWithTheirKind() {
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+
+    QHash<QChar, int> kinds;
+    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
+        const QModelIndex schema = expandAndWait(m_model->index(row, 0, connectionIndex));
+        for (int child = 0; child < m_model->rowCount(schema); ++child) {
+            const QModelIndex relation = m_model->index(child, 0, schema);
+            kinds[relation.data(SchemaTreeModel::kRelationKindRole).toChar()]++;
+        }
+    }
+
+    // Every kind the MVP boundary claims to list, actually listed.
+    QVERIFY2(kinds.value(QChar(u'r')) > 0, "ordinary tables");
+    QVERIFY2(kinds.value(QChar(u'p')) > 0, "partitioned tables");
+    QVERIFY2(kinds.value(QChar(u'v')) > 0, "views");
+    QVERIFY2(kinds.value(QChar(u'm')) > 0, "materialized views");
+    QVERIFY2(kinds.value(QChar(u'f')) > 0, "foreign tables");
+}
+
+void TestSchemaTree::partitionsAreNotListedBesideTheirParent() {
+    // app.event is partitioned into event_2024 and event_2025. Listing those
+    // beside their parent would make a table partitioned by month unreadable.
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+
+    QModelIndex appSchema;
+    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+        if (candidate.data().toString() == QLatin1String("app")) {
+            appSchema = candidate;
+        }
+    }
+    QVERIFY(appSchema.isValid());
+    expandAndWait(appSchema);
+
+    QStringList names;
+    for (int row = 0; row < m_model->rowCount(appSchema); ++row) {
+        names << m_model->index(row, 0, appSchema).data().toString();
+    }
+
+    QVERIFY(names.contains(QStringLiteral("event")));
+    QVERIFY2(!names.contains(QStringLiteral("event_2024")),
+             qPrintable(names.join(QLatin1Char(','))));
+    QVERIFY(!names.contains(QStringLiteral("event_2025")));
+}
+
+void TestSchemaTree::columnsLoadOnExpandingARelation() {
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+
+    QModelIndex appSchema;
+    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+        if (candidate.data().toString() == QLatin1String("app")) {
+            appSchema = candidate;
+        }
+    }
+    expandAndWait(appSchema);
+
+    QModelIndex customer;
+    for (int row = 0; row < m_model->rowCount(appSchema); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, appSchema);
+        if (candidate.data().toString() == QLatin1String("customer")) {
+            customer = candidate;
+        }
+    }
+    QVERIFY(customer.isValid());
+
+    const int before = m_model->catalogQueryCount();
+    expandAndWait(customer);
+    QCOMPARE(m_model->catalogQueryCount(), before + 1);
+
+    QStringList columns;
+    bool sawPrimaryKey = false;
+    for (int row = 0; row < m_model->rowCount(customer); ++row) {
+        const QModelIndex column = m_model->index(row, 0, customer);
+        columns << column.data().toString();
+        if (column.data(Qt::FontRole).value<QFont>().bold()) {
+            sawPrimaryKey = true;
+        }
+        if (column.data().toString() == QLatin1String("country")) {
+            QVERIFY2(column.data(Qt::ToolTipRole).toString().contains(QStringLiteral("character")),
+                     qPrintable(column.data(Qt::ToolTipRole).toString()));
+        }
+    }
+
+    // Column order is attnum order, which is the order they were declared in.
+    QCOMPARE(columns.first(), QStringLiteral("id"));
+    QVERIFY(columns.contains(QStringLiteral("email")));
+    QVERIFY2(sawPrimaryKey, "the primary key column is shown in bold");
+}
+
+void TestSchemaTree::columnsAreNotThemselvesExpandable() {
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    const QModelIndex schema = expandAndWait(m_model->index(0, 0, connectionIndex));
+    const QModelIndex relation = expandAndWait(m_model->index(0, 0, schema));
+    QVERIFY(m_model->rowCount(relation) > 0);
+
+    const QModelIndex column = m_model->index(0, 0, relation);
+    QVERIFY(!m_model->hasChildren(column));
+    QVERIFY(!m_model->canFetchMore(column));
+}
+
+void TestSchemaTree::previewStatementQuotesAwkwardNames() {
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+
+    QModelIndex appSchema;
+    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+        if (candidate.data().toString() == QLatin1String("app")) {
+            appSchema = candidate;
+        }
+    }
+    expandAndWait(appSchema);
+
+    for (int row = 0; row < m_model->rowCount(appSchema); ++row) {
+        const QModelIndex relation = m_model->index(row, 0, appSchema);
+        if (relation.data().toString() != QLatin1String("Mixed Case Table")) {
+            continue;
+        }
+        const QString sql = m_model->previewStatementFor(relation);
+        QVERIFY2(sql.contains(QStringLiteral("\"app\".\"Mixed Case Table\"")), qPrintable(sql));
+        // Bounded by default: double-clicking a huge table should show its
+        // shape, not try to fetch all of it.
+        QVERIFY(sql.contains(QStringLiteral("LIMIT")));
+        return;
+    }
+    QFAIL("the awkwardly named fixture table was not listed");
+}
+
+void TestSchemaTree::modelSatisfiesTheItemModelContract() {
+    QAbstractItemModelTester tester(m_model.get(),
+                                    QAbstractItemModelTester::FailureReportingMode::Fatal);
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    expandAndWait(m_model->index(0, 0, connectionIndex));
+    QVERIFY(m_model->rowCount(connectionIndex) > 0);
+}
+
+int main(int argc, char** argv) {
+    if (!bazashi::test::hasPostgres()) {
+        std::fputs("SKIP: BAZASHI_TEST_PG_DSN is not set.\n", stderr);
+        return 77;
+    }
+    bazashi::test::IsolatedHome isolatedHome;
+    QApplication app(argc, argv);
+    TestSchemaTree testObject;
+    return QTest::qExec(&testObject, argc, argv);
+}
+
+#include "tst_schematree.moc"

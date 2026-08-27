@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/SchemaTreeModel.h"
+
+#include <QBrush>
+#include <QFont>
+#include <QStringList>
+
+#include <algorithm>
+#include <iterator>
+#include <utility>
+
+#include "app/Connection.h"
+#include "app/SchemaCatalog.h"
+#include "ui/Theme.h"
+
+namespace bazashi::ui {
+
+SchemaTreeModel::SchemaTreeModel(QObject* parent)
+    : QAbstractItemModel(parent),
+      m_root(std::make_unique<Node>()) {
+    m_root->kind = NodeKind::Root;
+    m_root->loaded = true;
+}
+
+SchemaTreeModel::~SchemaTreeModel() = default;
+
+SchemaTreeModel::Node* SchemaTreeModel::nodeFor(const QModelIndex& index) const {
+    if (!index.isValid()) {
+        return m_root.get();
+    }
+    return static_cast<Node*>(index.internalPointer());
+}
+
+QModelIndex SchemaTreeModel::indexFor(Node* node) const {
+    if (node == nullptr || node == m_root.get() || node->parent == nullptr) {
+        return {};
+    }
+    const auto& siblings = node->parent->children;
+    for (std::size_t row = 0; row < siblings.size(); ++row) {
+        if (siblings[row].get() == node) {
+            return createIndex(static_cast<int>(row), 0, node);
+        }
+    }
+    return {};
+}
+
+void SchemaTreeModel::addConnection(app::Connection* connection) {
+    if (connection == nullptr) {
+        return;
+    }
+
+    beginInsertRows(QModelIndex(),
+                    static_cast<int>(m_root->children.size()),
+                    static_cast<int>(m_root->children.size()));
+
+    auto node = std::make_unique<Node>();
+    node->kind = NodeKind::Connection;
+    node->name = connection->config().name;
+    node->detail = connection->config().displayTarget();
+    node->connection = connection;
+    node->parent = m_root.get();
+    m_root->children.push_back(std::move(node));
+
+    endInsertRows();
+
+    wireConnection(connection);
+}
+
+void SchemaTreeModel::removeConnection(app::Connection* connection) {
+    for (std::size_t row = 0; row < m_root->children.size(); ++row) {
+        if (m_root->children[row]->connection != connection) {
+            continue;
+        }
+        beginRemoveRows(QModelIndex(), static_cast<int>(row), static_cast<int>(row));
+        m_root->children.erase(m_root->children.begin() + static_cast<qsizetype>(row));
+        endRemoveRows();
+        return;
+    }
+}
+
+void SchemaTreeModel::wireConnection(app::Connection* connection) {
+    connect(connection,
+            &app::Connection::rowsChunk,
+            this,
+            [this](quint64 executionId, const db::ResultChunkPtr& chunk) {
+                const auto it = m_pending.find(executionId);
+                if (it != m_pending.end()) {
+                    it->chunks.append(chunk);
+                }
+            });
+
+    connect(connection,
+            &app::Connection::resultFinished,
+            this,
+            [this](quint64 executionId, const db::CommandSummary& summary) {
+                const auto it = m_pending.find(executionId);
+                if (it == m_pending.end()) {
+                    return;
+                }
+                // Copied deliberately: erase() below invalidates the iterator
+                // and the value it refers to.
+                const PendingLoad load = *it; // NOLINT(performance-unnecessary-copy-initialization)
+                m_pending.erase(it);
+
+                if (load.node == nullptr) {
+                    return;
+                }
+
+                if (summary.error.isError()) {
+                    load.node->loading = false;
+                    // Left unloaded rather than shown as empty: an empty schema
+                    // and a schema we could not read are different facts, and
+                    // conflating them makes a permissions problem look like an
+                    // empty database.
+                    emit loadFailed(load.node->name, summary.error.toDisplayString());
+                    return;
+                }
+
+                applyLoad(load.node, load.chunks);
+            });
+
+    connect(connection, &app::Connection::closed, this, [this, connection] {
+        for (const std::unique_ptr<Node>& node : m_root->children) {
+            if (node->connection != connection) {
+                continue;
+            }
+            const QModelIndex index = indexFor(node.get());
+            if (!node->children.empty()) {
+                forgetPendingUnder(node.get());
+                beginRemoveRows(index, 0, static_cast<int>(node->children.size()) - 1);
+                node->children.clear();
+                endRemoveRows();
+            }
+            node->loaded = false;
+            node->loading = false;
+        }
+    });
+}
+
+void SchemaTreeModel::startLoad(Node* node) {
+    app::Connection* connection = node->connection;
+    // `loaded` is checked here and not only in canFetchMore: fetchMore() is
+    // part of the public model API and callers -- Qt's own model tester among
+    // them -- may invoke it without asking first. Re-loading a populated node
+    // announced an insert while actually replacing its children, which left the
+    // view's row count disagreeing with the model's.
+    if (connection == nullptr || !connection->isOpen() || node->loading || node->loaded) {
+        return;
+    }
+
+    // The connection composes the catalog query, not the tree. Engine-specific
+    // SQL on this side of the boundary is what a second adapter would have to
+    // work around.
+    quint64 executionId = 0;
+    switch (node->kind) {
+    case NodeKind::Connection:
+        executionId = connection->requestSchemas();
+        break;
+    case NodeKind::Schema:
+        executionId = connection->requestRelations(node->name);
+        break;
+    case NodeKind::Relation:
+        executionId = connection->requestColumns(node->schemaName, node->name);
+        break;
+    case NodeKind::Root:
+    case NodeKind::Column:
+        node->loaded = true;
+        return;
+    }
+
+    node->loading = true;
+    ++m_catalogQueryCount;
+    m_pending.insert(executionId, PendingLoad{.node = node, .chunks = {}});
+}
+
+void SchemaTreeModel::forgetPendingUnder(Node* node) {
+    if (node == nullptr) {
+        return;
+    }
+
+    // Collect the whole subtree, then drop any pending load aimed at it. The
+    // pending map holds raw pointers, so a result arriving after the nodes were
+    // destroyed would otherwise write through a dangling one -- which is
+    // exactly what happened before this existed.
+    std::vector<const Node*> doomed;
+    std::vector<const Node*> queue;
+    queue.reserve(node->children.size());
+    for (const std::unique_ptr<Node>& child : node->children) {
+        queue.push_back(child.get());
+    }
+    while (!queue.empty()) {
+        const Node* current = queue.back();
+        queue.pop_back();
+        doomed.push_back(current);
+        for (const std::unique_ptr<Node>& child : current->children) {
+            queue.push_back(child.get());
+        }
+    }
+
+    for (auto it = m_pending.begin(); it != m_pending.end();) {
+        const bool aimedAtDoomedNode = std::ranges::find(doomed, it->node) != doomed.end();
+        it = aimedAtDoomedNode ? m_pending.erase(it) : std::next(it);
+    }
+}
+
+void SchemaTreeModel::applyLoad(Node* node, const QList<db::ResultChunkPtr>& chunks) {
+    // Marked finished *before* any model signal is emitted.
+    //
+    // beginInsertRows() emits rowsAboutToBeInserted synchronously, and anything
+    // listening -- a view, or Qt's model tester -- may call canFetchMore() from
+    // that slot. With the flags still saying "not loaded, not loading", it
+    // would start a second load of the same node, whose result then arrived
+    // after the children had been replaced.
+    node->loaded = true;
+    node->loading = false;
+
+    std::vector<std::unique_ptr<Node>> children;
+
+    const auto makeChild = [node]() {
+        auto child = std::make_unique<Node>();
+        child->parent = node;
+        child->connection = node->connection;
+        return child;
+    };
+
+    switch (node->kind) {
+    case NodeKind::Connection: {
+        const QList<app::SchemaInfo> schemas = app::parseSchemas(chunks);
+        children.reserve(static_cast<std::size_t>(schemas.size()));
+        for (const app::SchemaInfo& schema : schemas) {
+            auto child = makeChild();
+            child->kind = NodeKind::Schema;
+            child->name = schema.name;
+            children.push_back(std::move(child));
+        }
+        break;
+    }
+    case NodeKind::Schema: {
+        const QList<app::RelationInfo> relations = app::parseRelations(chunks, node->name);
+        children.reserve(static_cast<std::size_t>(relations.size()));
+        for (const app::RelationInfo& relation : relations) {
+            auto child = makeChild();
+            child->kind = NodeKind::Relation;
+            child->name = relation.name;
+            child->schemaName = relation.schema;
+            child->relationKind = relation.kind;
+            child->detail = relation.kindLabel;
+            child->isViewLike = relation.isView();
+            children.push_back(std::move(child));
+        }
+        break;
+    }
+    case NodeKind::Relation: {
+        const QList<app::ColumnInfo> columns = app::parseColumns(chunks);
+        children.reserve(static_cast<std::size_t>(columns.size()));
+        for (const app::ColumnInfo& column : columns) {
+            auto child = makeChild();
+            child->kind = NodeKind::Column;
+            child->name = column.name;
+            child->detail = column.type;
+            child->schemaName = node->schemaName;
+            child->notNull = column.notNull;
+            child->isPrimaryKey = column.isPrimaryKey;
+            child->loaded = true;
+            children.push_back(std::move(child));
+        }
+        break;
+    }
+    case NodeKind::Root:
+    case NodeKind::Column:
+        break;
+    }
+
+    const QModelIndex parentIndex = indexFor(node);
+
+    // Remove before inserting, so this is a correct reset even when the node
+    // already had children. Assigning over them while announcing an insert is
+    // how a view ends up painting rows that are no longer there.
+    if (!node->children.empty()) {
+        forgetPendingUnder(node);
+        beginRemoveRows(parentIndex, 0, static_cast<int>(node->children.size()) - 1);
+        node->children.clear();
+        endRemoveRows();
+    }
+
+    if (children.empty()) {
+        // The node now knows it has nothing under it, which changes whether the
+        // expander arrow should be drawn.
+        if (parentIndex.isValid()) {
+            emit dataChanged(parentIndex, parentIndex);
+        }
+        return;
+    }
+
+    beginInsertRows(parentIndex, 0, static_cast<int>(children.size()) - 1);
+    node->children = std::move(children);
+    endInsertRows();
+}
+
+QModelIndex SchemaTreeModel::index(int row, int column, const QModelIndex& parent) const {
+    if (column != 0 || row < 0) {
+        return {};
+    }
+    Node* parentNode = nodeFor(parent);
+    if (std::cmp_greater_equal(row, parentNode->children.size())) {
+        return {};
+    }
+    return createIndex(row, column, parentNode->children[static_cast<std::size_t>(row)].get());
+}
+
+QModelIndex SchemaTreeModel::parent(const QModelIndex& child) const {
+    Node* node = nodeFor(child);
+    if (node == nullptr || node->parent == nullptr || node->parent == m_root.get()) {
+        return {};
+    }
+    return indexFor(node->parent);
+}
+
+int SchemaTreeModel::rowCount(const QModelIndex& parent) const {
+    return static_cast<int>(nodeFor(parent)->children.size());
+}
+
+int SchemaTreeModel::columnCount(const QModelIndex& /*parent*/) const {
+    return 1;
+}
+
+bool SchemaTreeModel::hasChildren(const QModelIndex& parent) const {
+    Node* node = nodeFor(parent);
+    if (!node->children.empty()) {
+        return true;
+    }
+    // An unloaded branch claims children so the expander is drawn; without it
+    // there would be nothing to click and nothing would ever load.
+    return !node->loaded && node->kind != NodeKind::Column;
+}
+
+bool SchemaTreeModel::isLoading(const QModelIndex& index) const {
+    const Node* node = nodeFor(index);
+    return node != nullptr && node->loading;
+}
+
+bool SchemaTreeModel::canFetchMore(const QModelIndex& parent) const {
+    Node* node = nodeFor(parent);
+    return !node->loaded && !node->loading && node->kind != NodeKind::Column &&
+           node->connection != nullptr;
+}
+
+void SchemaTreeModel::fetchMore(const QModelIndex& parent) {
+    startLoad(nodeFor(parent));
+}
+
+QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
+    Node* node = nodeFor(index);
+    if (node == nullptr || node == m_root.get()) {
+        return {};
+    }
+
+    const Palette& palette = ThemeManager::shared().palette();
+
+    switch (role) {
+    case Qt::DisplayRole:
+        return node->name;
+
+    case Qt::ToolTipRole: {
+        switch (node->kind) {
+        case NodeKind::Connection:
+            return node->detail;
+        case NodeKind::Relation:
+            return QStringLiteral("%1 — %2").arg(node->name, node->detail);
+        case NodeKind::Column: {
+            QStringList parts{node->detail};
+            if (node->isPrimaryKey) {
+                parts << QStringLiteral("primary key");
+            }
+            if (node->notNull) {
+                parts << QStringLiteral("not null");
+            }
+            return parts.join(QStringLiteral(", "));
+        }
+        default:
+            return {};
+        }
+    }
+
+    case kNodeKindRole:
+        return static_cast<int>(node->kind);
+    case kSchemaNameRole:
+        return node->kind == NodeKind::Schema ? node->name : node->schemaName;
+    case kRelationNameRole:
+        return node->kind == NodeKind::Relation ? node->name : QString();
+    case kRelationKindRole:
+        return node->relationKind;
+
+    case Qt::FontRole: {
+        if (node->kind == NodeKind::Column && node->isPrimaryKey) {
+            QFont font;
+            font.setBold(true);
+            return font;
+        }
+        return {};
+    }
+
+    case Qt::ForegroundRole: {
+        // A view and a table are different things to reason about, so they do
+        // not look identical.
+        if (node->kind == NodeKind::Relation &&
+            (node->relationKind == QChar(u'v') || node->relationKind == QChar(u'm'))) {
+            return QBrush(palette.function);
+        }
+        if (node->kind == NodeKind::Column) {
+            return QBrush(palette.muted);
+        }
+        return {};
+    }
+
+    default:
+        return {};
+    }
+}
+
+app::Connection* SchemaTreeModel::connectionForIndex(const QModelIndex& index) const {
+    Node* node = nodeFor(index);
+    return node != nullptr ? node->connection : nullptr;
+}
+
+QString SchemaTreeModel::previewStatementFor(const QModelIndex& index) const {
+    Node* node = nodeFor(index);
+    if (node == nullptr || node->kind != NodeKind::Relation || node->connection == nullptr) {
+        return {};
+    }
+    return app::Connection::previewStatement(node->schemaName, node->name);
+}
+
+} // namespace bazashi::ui

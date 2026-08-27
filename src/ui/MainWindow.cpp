@@ -17,6 +17,7 @@
 #include "ui/ConnectionDialog.h"
 #include "ui/EmptyState.h"
 #include "ui/QueryTab.h"
+#include "ui/SchemaTreeModel.h"
 #include "ui/SqlEditor.h"
 #include "ui/Theme.h"
 
@@ -44,6 +45,31 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_sidebar = new QTreeView(this);
     m_sidebar->setHeaderHidden(true);
+    m_sidebar->setUniformRowHeights(true);
+    m_sidebar->setExpandsOnDoubleClick(false);
+
+    m_schemaModel = new SchemaTreeModel(this);
+    m_sidebar->setModel(m_schemaModel);
+
+    connect(m_schemaModel,
+            &SchemaTreeModel::loadFailed,
+            this,
+            [this](const QString& node, const QString& message) {
+                statusBar()->showMessage(tr("Could not read %1: %2").arg(node, message), 8000);
+            });
+
+    // Double-clicking a table opens a new tab with a preview query already
+    // written. It runs on the user's word, not automatically -- opening a tab
+    // and executing without being asked is how clients surprise people on
+    // production.
+    connect(m_sidebar, &QTreeView::doubleClicked, this, [this](const QModelIndex& index) {
+        const QString sql = m_schemaModel->previewStatementFor(index);
+        if (sql.isEmpty()) {
+            m_sidebar->setExpanded(index, !m_sidebar->isExpanded(index));
+            return;
+        }
+        addQueryTab(m_schemaModel->connectionForIndex(index), sql);
+    });
 
     // No button here on purpose: the main panel already offers the action, and
     // two identical calls to action side by side is clutter, not helpfulness.
@@ -207,6 +233,7 @@ app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
         box.exec();
     });
 
+    m_schemaModel->addConnection(connection);
     connection->open(password);
     updateEmptyState();
     return connection;

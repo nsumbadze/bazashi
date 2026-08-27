@@ -7,6 +7,7 @@ add_library(bazashi_ui STATIC
     QueryTab.cpp
     ResultGrid.cpp
     ResultTableModel.cpp
+    SchemaTreeModel.cpp
     SqlEditor.cpp
     StatusStrip.cpp
     SqlHighlighter.cpp

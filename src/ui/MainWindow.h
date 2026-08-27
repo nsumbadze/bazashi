@@ -21,6 +21,7 @@ namespace bazashi::ui {
 class ConnectionDialog;
 class EmptyState;
 class QueryTab;
+class SchemaTreeModel;
 
 /// The application shell: sidebar on the left, editor tabs on the right.
 ///
@@ -59,6 +60,7 @@ private:
     QWidget* m_sidebarStack = nullptr;
     QTreeView* m_sidebar = nullptr;
     EmptyState* m_sidebarEmpty = nullptr;
+    SchemaTreeModel* m_schemaModel = nullptr;
     QTabWidget* m_tabs = nullptr;
     EmptyState* m_tabsEmpty = nullptr;
     QWidget* m_tabsStack = nullptr;

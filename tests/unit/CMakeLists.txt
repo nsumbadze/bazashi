@@ -24,3 +24,7 @@ bazashi_add_test(NAME tst_resultchunk LABEL unit
 bazashi_add_test(NAME tst_splitter LABEL unit
     SOURCES tst_splitter.cpp
     LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_pgidentifier LABEL unit
+    SOURCES tst_pgidentifier.cpp
+    LIBS bazashi_db bazashi_core)

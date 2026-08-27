@@ -7,6 +7,8 @@
 #include <utility>
 
 #include "app/DbIoPool.h"
+#include "db/pg/PgIdentifier.h"
+#include "db/pg/PgIntrospect.h"
 #include "db/pg/PgSession.h"
 
 namespace bazashi::app {
@@ -151,6 +153,25 @@ quint64 Connection::executeMetadata(const QString& sql) {
     QMetaObject::invokeMethod(
         session, [session, request] { session->execute(request); }, Qt::QueuedConnection);
     return executionId;
+}
+
+quint64 Connection::requestSchemas() {
+    return executeMetadata(db::pg::introspect::schemasQuery(false));
+}
+
+quint64 Connection::requestRelations(const QString& schema) {
+    return executeMetadata(db::pg::introspect::relationsQuery(schema, false));
+}
+
+quint64 Connection::requestColumns(const QString& schema, const QString& relation) {
+    return executeMetadata(db::pg::introspect::columnsQuery(schema, relation));
+}
+
+QString Connection::previewStatement(const QString& schema, const QString& relation) {
+    // LIMIT by default: double-clicking a hundred-million-row table should show
+    // the shape of the data, not try to fetch all of it.
+    return QStringLiteral("SELECT *\n  FROM %1\n LIMIT 200;")
+        .arg(db::pg::qualifiedName(schema, relation));
 }
 
 void Connection::pumpQueue() {

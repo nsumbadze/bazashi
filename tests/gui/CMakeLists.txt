@@ -21,3 +21,9 @@ bazashi_add_test(NAME tst_verticalpath LABEL integration
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 target_include_directories(tst_verticalpath PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
 set_property(TEST tst_verticalpath APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+bazashi_add_test(NAME tst_schematree LABEL integration
+    SOURCES tst_schematree.cpp ../integration/PgTestFixture.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_include_directories(tst_schematree PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
+set_property(TEST tst_schematree APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

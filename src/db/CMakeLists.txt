@@ -8,6 +8,8 @@ add_library(bazashi_db STATIC
     api/ResultChunk.cpp
     pg/PgBlockingWorker.cpp
     pg/PgError.cpp
+    pg/PgIdentifier.cpp
+    pg/PgIntrospect.cpp
     pg/PgSession.cpp
 )
 

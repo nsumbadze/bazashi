@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "db/pg/PgIntrospect.h"
+
+#include "db/pg/PgIdentifier.h"
+
+namespace bazashi::db::pg::introspect {
+
+QString schemasQuery(bool includeSystemSchemas) {
+    // Ordered so that the schemas a developer works in come first. Sorting
+    // alphabetically would bury "app" under "information_schema".
+    const QString filter =
+        includeSystemSchemas
+            ? QStringLiteral("true")
+            : QStringLiteral("n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                             "AND n.nspname NOT LIKE 'pg\\_toast%' "
+                             "AND n.nspname NOT LIKE 'pg\\_temp%'");
+
+    return QStringLiteral(R"SQL(
+SELECT n.nspname AS name,
+       pg_catalog.pg_get_userbyid(n.nspowner) AS owner,
+       obj_description(n.oid, 'pg_namespace') AS comment,
+       (n.nspname IN ('pg_catalog', 'information_schema')) AS is_system
+  FROM pg_catalog.pg_namespace n
+ WHERE %1
+ ORDER BY is_system, n.nspname
+)SQL")
+        .arg(filter);
+}
+
+QString relationsQuery(QStringView schema, bool includeToast) {
+    const QString kinds = includeToast ? QStringLiteral("'r', 'p', 'v', 'm', 'f', 't'")
+                                       : QStringLiteral("'r', 'p', 'v', 'm', 'f'");
+
+    // The relation's own partitions are hidden: they belong under their parent,
+    // not beside it, and listing a hundred monthly partitions next to the table
+    // makes the schema unreadable.
+    return QStringLiteral(R"SQL(
+SELECT c.relname AS name,
+       c.relkind::text AS kind,
+       obj_description(c.oid, 'pg_class') AS comment,
+       pg_catalog.pg_get_userbyid(c.relowner) AS owner
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = %1
+   AND c.relkind IN (%2)
+   AND NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
+ ORDER BY c.relkind, c.relname
+)SQL")
+        .arg(quoteLiteral(schema), kinds);
+}
+
+QString columnsQuery(QStringView schema, QStringView relation) {
+    return QStringLiteral(R"SQL(
+SELECT a.attname AS name,
+       pg_catalog.format_type(a.atttypid, a.atttypmod) AS type,
+       a.attnotnull AS not_null,
+       COALESCE(pk.is_primary_key, false) AS is_primary_key,
+       pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expression,
+       col_description(a.attrelid, a.attnum) AS comment
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  LEFT JOIN pg_catalog.pg_attrdef d
+         ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+  LEFT JOIN LATERAL (
+        SELECT true AS is_primary_key
+          FROM pg_catalog.pg_constraint con
+         WHERE con.conrelid = a.attrelid
+           AND con.contype = 'p'
+           AND a.attnum = ANY (con.conkey)
+         LIMIT 1) pk ON true
+ WHERE n.nspname = %1
+   AND c.relname = %2
+   AND a.attnum > 0
+   AND NOT a.attisdropped
+ ORDER BY a.attnum
+)SQL")
+        .arg(quoteLiteral(schema), quoteLiteral(relation));
+}
+
+QString relationKindLabel(QChar relkind) {
+    // Every kind the sidebar claims to list is named here. An unlisted kind
+    // shows its raw letter rather than being silently mislabelled as a table.
+    switch (relkind.toLatin1()) {
+    case 'r':
+        return QStringLiteral("table");
+    case 'p':
+        return QStringLiteral("partitioned table");
+    case 'v':
+        return QStringLiteral("view");
+    case 'm':
+        return QStringLiteral("materialized view");
+    case 'f':
+        return QStringLiteral("foreign table");
+    case 't':
+        return QStringLiteral("TOAST table");
+    case 'S':
+        return QStringLiteral("sequence");
+    case 'i':
+        return QStringLiteral("index");
+    case 'c':
+        return QStringLiteral("composite type");
+    default:
+        return QStringLiteral("relation (%1)").arg(relkind);
+    }
+}
+
+} // namespace bazashi::db::pg::introspect
