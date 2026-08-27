@@ -1,0 +1,91 @@
+# AGENTS.md — project rules for bazashi
+
+Read this before changing anything. These rules are not style preferences; several
+of them exist because violating them produces silent data-safety or threading bugs.
+
+## Commands
+
+```sh
+cmake --preset dev                       # configure (exports compile_commands.json)
+cmake --build --preset dev               # build
+ctest --preset dev -L unit               # unit tests: no database, no display
+ctest --preset dev -L gui                # GUI tests (runs offscreen)
+docker compose -f docker/docker-compose.yml up -d      # test databases (PG 13 + PG 18)
+BAZASHI_TEST_PG_DSN="postgresql://bazashi:bazashi@127.0.0.1:55432/bazashi_test" \
+  ctest --preset dev -L integration      # integration tests
+ctest --preset dev -L perf               # performance budgets
+tools/format.sh                          # apply clang-format
+tools/format.sh --check                  # verify formatting (what CI runs)
+tools/tidy.sh                            # clang-tidy over compile_commands.json
+```
+
+## Non-negotiable rules
+
+1. **Keep the tree compiling and its tests green after every meaningful step.**
+   A commit that does not build is a broken commit.
+2. **Never claim something works unless you ran the check that proves it.**
+   If you did not run the tests, say you did not run the tests.
+3. **Do not skip verification silently.** If a check cannot run in this
+   environment, say which one and why.
+
+## Layering — enforced by CMake linkage, not by convention
+
+```
+core   →  no Qt GUI, no libpq, no sqlite. Pure logic. Unit-testable in isolation.
+db     →  libpq. Knows nothing about ui/.
+app    →  sqlite, libsecret, orchestration. Knows nothing about widgets.
+ui     →  Qt Widgets. Never includes <libpq-fe.h>. Never touches a PGconn.
+```
+
+If you need to reach across a boundary, the design is wrong — fix the design.
+`bazashi_core` links only `Qt6::Core`. `bazashi_ui` does not link libpq.
+
+## Threading rules
+
+* `PGconn` is touched **only** on the I/O thread that owns its `PgSession`.
+  libpq forbids concurrent manipulation of one connection. `SessionHandle` deliberately
+  does not expose the pointer — do not add an accessor.
+* **Nothing blocking runs on a database I/O thread.** No `PQexec`, no `PQcancel`,
+  no `PQsocketPoll`, no synchronous libsecret call. Sessions share threads, so one
+  blocking call stalls unrelated connections. Blocking work goes to `PgBlockingWorker`.
+* Qt models are mutated **only on the thread that owns them** (the GUI thread).
+  Result data crosses threads as `std::shared_ptr<const ResultChunk>` — an immutable,
+  already-sealed object. Never hand the GUI a container the producer still writes to.
+* Every `PQgetResult` loop drains to `nullptr` before the session returns to `Idle`,
+  on success, on error, and on cancellation. A connection that is not drained is unusable.
+
+## Safety rules
+
+* **Passwords never touch disk in this project.** Not in SQLite, not in config files,
+  not in logs, not in argv, not in the environment. They go to the Secret Service and
+  reach libpq only through the `PQconnectStartParams` keyword/value array.
+* **`StatementClassifier` is advisory.** It drives confirmation dialogs. It is *not*
+  a security boundary and must never be the thing standing between a read-only
+  connection and a write. Read-only is enforced by the server.
+* **Destructive-looking defaults lose.** `StatementKind::Unknown` is treated as
+  potentially destructive for confirmation purposes.
+* Query history is redacted conservatively and can be disabled. Redaction is
+  best-effort by construction; do not write documentation implying it is complete.
+
+## Code conventions
+
+* C++23, but only features available in **GCC 13 and Clang 17**. This machine has
+  GCC 16 — do not let that mislead you. CI builds both minimums.
+* Every source file starts with `// SPDX-License-Identifier: GPL-3.0-or-later`.
+* RAII for every resource. `PGconn`, `PGresult`, `sqlite3`, `sqlite3_stmt`, `GCancellable`
+  all have owning wrappers already — use them, do not hand-roll another.
+* Explicit ownership. No dependency-injection framework, no service locator, no
+  speculative plugin system.
+* Prefer `std::expected<T, Error>` over exceptions for expected failures.
+* Header guards are `#pragma once`.
+* Qt signal/slot connections use the pointer-to-member syntax, never the string form.
+
+## Tests
+
+* New non-UI logic needs a unit test in `tests/unit/`.
+* New libpq behavior needs an integration test in `tests/integration/`.
+* Do not assert exact catalog SQL text — assert behavior and query counts, so that
+  harmless query improvements do not break the suite.
+* Tests must never touch the developer's real state: integration and GUI tests set
+  isolated `XDG_CONFIG_HOME` / `XDG_DATA_HOME` and generate unique credentials at runtime.
+* Performance budgets are recorded every run; only egregious breaches fail the build.
