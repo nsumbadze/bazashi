@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Test databases for the integration suite.
+#
+# Two servers, because the project declares support for PostgreSQL 13 through 18
+# and an untested support claim is a false one. Catalog queries in particular
+# have to be checked against the oldest supported server, not just the newest.
+#
+#   docker compose -f docker/docker-compose.yml up -d
+#   docker compose -f docker/docker-compose.yml ps        # wait for healthy
+#
+#   pg18: postgresql://bazashi:bazashi@127.0.0.1:55432/bazashi_test
+#   pg13: postgresql://bazashi:bazashi@127.0.0.1:55433/bazashi_test
+
+name: bazashi-test
+
+services:
+  pg18:
+    image: postgres:18-alpine
+    container_name: bazashi-pg18
+    environment:
+      POSTGRES_USER: bazashi
+      POSTGRES_PASSWORD: bazashi
+      POSTGRES_DB: bazashi_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    # max_connections is raised because the session-pool tests open a number of
+    # concurrent sessions; the default of 100 is fine but leaves little room
+    # when several test binaries run in parallel under ctest -j.
+    command: >
+      postgres
+      -c max_connections=200
+      -c log_statement=none
+      -c fsync=off
+      -c full_page_writes=off
+      -c synchronous_commit=off
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bazashi -d bazashi_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  pg13:
+    image: postgres:13-alpine
+    container_name: bazashi-pg13
+    environment:
+      POSTGRES_USER: bazashi
+      POSTGRES_PASSWORD: bazashi
+      POSTGRES_DB: bazashi_test
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    command: >
+      postgres
+      -c max_connections=200
+      -c log_statement=none
+      -c fsync=off
+      -c full_page_writes=off
+      -c synchronous_commit=off
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bazashi -d bazashi_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Proves the harness itself before any bazashi database code exists: Docker ->
+# BAZASHI_TEST_PG_DSN -> ctest label -> libpq linkage -> a reachable server.
+# If this fails, nothing downstream is worth debugging.
+bazashi_add_test(NAME tst_harness LABEL integration
+    SOURCES tst_harness.cpp
+    LIBS Libpq::Libpq)

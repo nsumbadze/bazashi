@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@BAZASHI_APP_ID@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>@BAZASHI_DISPLAY_NAME@</name>
+  <summary>@PROJECT_DESCRIPTION@</summary>
+  <description>
+    <p>
+      A native desktop database client for developers who work with a database every
+      day: reading data to understand a bug, writing a query to check an assumption,
+      glancing at a schema they did not write.
+    </p>
+    <p>
+      PostgreSQL support is native, through libpq, so queries run asynchronously, can
+      be cancelled for real, and report accurate errors with their position in your SQL.
+    </p>
+  </description>
+  <launchable type="desktop-id">@BAZASHI_APP_ID@.desktop</launchable>
+  <url type="homepage">@PROJECT_HOMEPAGE_URL@</url>
+  <provides>
+    <binary>@BAZASHI_APP_NAME@</binary>
+  </provides>
+  <content_rating type="oars-1.1" />
+</component>

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <QApplication>
+
+#include "bazashi/branding.h"
+#include "ui/MainWindow.h"
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+
+    // These three drive QStandardPaths, which is where the workspace database
+    // and settings live. They come from the generated branding header so that
+    // renaming the product does not orphan a user's existing state directory.
+    QCoreApplication::setOrganizationName(QString::fromUtf8(bazashi::branding::kOrganization));
+    QCoreApplication::setOrganizationDomain(QString::fromUtf8(bazashi::branding::kOrgDomain));
+    QCoreApplication::setApplicationName(QString::fromUtf8(bazashi::branding::kAppName));
+    QCoreApplication::setApplicationVersion(QString::fromUtf8(bazashi::branding::kVersion));
+    QGuiApplication::setDesktopFileName(QString::fromUtf8(bazashi::branding::kAppId));
+
+    bazashi::ui::MainWindow window;
+    window.show();
+
+    return QApplication::exec();
+}

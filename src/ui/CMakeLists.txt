@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+add_library(bazashi_ui STATIC
+    MainWindow.cpp
+)
+
+target_include_directories(bazashi_ui PUBLIC "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(bazashi_ui
+    PUBLIC  bazashi_core Qt6::Widgets
+    PRIVATE bazashi_branding)
+bazashi_set_warnings(bazashi_ui)

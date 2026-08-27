@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=@BAZASHI_DISPLAY_NAME@
+GenericName=Database Client
+Comment=@PROJECT_DESCRIPTION@
+Exec=@BAZASHI_APP_NAME@ %U
+Icon=@BAZASHI_APP_ID@
+Terminal=false
+Categories=Development;Database;
+Keywords=sql;postgres;postgresql;database;query;
+StartupNotify=true
+StartupWMClass=@BAZASHI_APP_NAME@

@@ -1,0 +1,58 @@
+---
+# Curated rather than exhaustive. Checks that would fire constantly on correct
+# Qt code are disabled explicitly with the reason, so nobody re-enables them
+# and then adds NOLINT everywhere.
+Checks: >
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  readability-*,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  cppcoreguidelines-pro-type-member-init,
+  misc-misplaced-const,
+  misc-redundant-expression,
+  misc-unused-using-decls,
+  -bugprone-easily-swappable-parameters,
+  -modernize-use-trailing-return-type,
+  -modernize-avoid-c-arrays,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity,
+  -readability-braces-around-statements,
+  -readability-implicit-bool-conversion,
+  -performance-avoid-endl
+
+# Failing the build on the whole list would stall on style. These are the ones
+# that indicate a real defect.
+WarningsAsErrors: >
+  bugprone-use-after-move,
+  bugprone-dangling-handle,
+  bugprone-unhandled-self-assignment,
+  bugprone-macro-parentheses,
+  bugprone-suspicious-memory-comparison,
+  bugprone-string-constructor,
+  performance-move-const-arg,
+  performance-implicit-conversion-in-loop,
+  cppcoreguidelines-virtual-class-destructor
+
+HeaderFilterRegex: 'src/.*\.(h|hpp)$'
+FormatStyle: file
+
+CheckOptions:
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.FunctionCase
+    value: camelBack
+  - key: readability-identifier-naming.NamespaceCase
+    value: lower_case
+  - key: readability-identifier-naming.PrivateMemberPrefix
+    value: 'm_'
+  - key: readability-identifier-naming.ConstexprVariableCase
+    value: CamelCase
+  - key: readability-identifier-naming.ConstexprVariablePrefix
+    value: 'k'

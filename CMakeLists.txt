@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.28)
+
+project(bazashi
+    VERSION 0.1.0
+    DESCRIPTION "A fast, keyboard-friendly desktop database client for Linux developers"
+    HOMEPAGE_URL "https://github.com/bazashi/bazashi"
+    LANGUAGES CXX)
+
+# ---------------------------------------------------------------------------
+# Every user-visible name is derived here and nowhere else. Renaming the
+# product means editing cmake/Branding.cmake and the project() call above.
+# ---------------------------------------------------------------------------
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# We do not use C++20 modules. Leaving the scanner on makes GCC emit
+# -fmodules-ts/-fdeps-format flags into compile_commands.json that clang-tidy
+# cannot parse, and costs a scan pass per translation unit for nothing.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_INCLUDE_CURRENT_DIR ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
+endif()
+
+option(BAZASHI_WITH_LIBSECRET "Store passwords in the system Secret Service" ON)
+option(BAZASHI_BUILD_TESTS    "Build the test suites"                        ON)
+option(BAZASHI_WERROR         "Treat compiler warnings as errors"            OFF)
+option(BAZASHI_SANITIZE       "Enable address and undefined-behaviour sanitizers" OFF)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(CompilerWarnings)
+include(Branding)
+
+# --- Dependencies ----------------------------------------------------------
+
+# Minimum Qt is 6.4 (Ubuntu 24.04 ships 6.4.2). Do not raise this without
+# updating docs/06-development.md and the CI matrix.
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
+if(BAZASHI_BUILD_TESTS)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+    enable_testing()
+endif()
+
+find_package(Libpq REQUIRED)
+find_package(SQLite3 REQUIRED)
+
+if(BAZASHI_WITH_LIBSECRET)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1)
+    if(NOT LIBSECRET_FOUND)
+        message(WARNING
+            "libsecret-1 not found; building without Secret Service support. "
+            "Passwords will be prompted per session and never written to disk.")
+        set(BAZASHI_WITH_LIBSECRET OFF)
+    endif()
+endif()
+
+if(BAZASHI_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_subdirectory(src)
+
+if(BAZASHI_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()
+
+# --- Summary ---------------------------------------------------------------
+message(STATUS "")
+message(STATUS "${PROJECT_NAME} ${PROJECT_VERSION}")
+message(STATUS "  build type    : ${CMAKE_BUILD_TYPE}")
+message(STATUS "  Qt            : ${Qt6_VERSION}")
+message(STATUS "  libpq         : ${Libpq_VERSION} (async cancel: ${LIBPQ_HAS_ASYNC_CANCEL}, chunked rows: ${LIBPQ_HAS_CHUNK_MODE})")
+message(STATUS "  SQLite        : ${SQLite3_VERSION}")
+message(STATUS "  libsecret     : ${BAZASHI_WITH_LIBSECRET}")
+message(STATUS "  tests         : ${BAZASHI_BUILD_TESTS}")
+message(STATUS "  warnings fatal: ${BAZASHI_WERROR}")
+message(STATUS "")
