@@ -4,6 +4,7 @@
 #include <libpq-fe.h>
 
 #include "core/Error.h"
+#include "core/QuerySourceSpan.h"
 
 namespace bazashi::db::pg {
 
@@ -25,7 +26,13 @@ inline constexpr const char* kConnectionFailure = "08006";
 [[nodiscard]] core::Error errorFromConnection(PGconn* conn, const QString& whileDoing);
 
 /// Builds an Error from a failed PGresult, carrying SQLSTATE, detail and hint.
-[[nodiscard]] core::Error errorFromResult(const PGresult* result);
+///
+/// When a span is supplied, PG_DIAG_STATEMENT_POSITION is converted into editor
+/// coordinates. That conversion is not a cast: PostgreSQL's position is 1-based
+/// and counted in characters relative to the statement it was sent, while a Qt
+/// editor addresses UTF-16 code units relative to the whole buffer.
+[[nodiscard]] core::Error errorFromResult(const PGresult* result,
+                                          const core::QuerySourceSpan* span = nullptr);
 
 /// True when a result's SQLSTATE says the server cancelled the query, which is
 /// the only evidence that a cancel request actually took effect.

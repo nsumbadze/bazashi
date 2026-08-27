@@ -12,3 +12,11 @@ bazashi_add_test(NAME tst_layering LABEL unit
     SOURCES tst_layering.cpp
     LIBS bazashi_core)
 target_compile_definitions(tst_layering PRIVATE "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+
+bazashi_add_test(NAME tst_querysourcespan LABEL unit
+    SOURCES tst_querysourcespan.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_resultchunk LABEL unit
+    SOURCES tst_resultchunk.cpp
+    LIBS bazashi_db bazashi_core)

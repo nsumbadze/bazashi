@@ -3,12 +3,36 @@
 
 #include <QThread>
 
+#include <algorithm>
 #include <utility>
 
 #include "db/pg/PgError.h"
 
 namespace bazashi::db::pg {
 namespace {
+
+/// Work converted in one pass of the reactor before yielding to the event loop.
+///
+/// The point is not throughput, it is responsiveness: a queued cancel() cannot
+/// be serviced while this thread is inside a conversion loop, so the loop has to
+/// end and come back. A single cell larger than the byte budget is an explicit
+/// exception -- the current row is always finished, or one wide value would
+/// make no progress at all.
+constexpr int kMaxRowsPerActivation = 2000;
+constexpr std::size_t kMaxBytesPerActivation = 1U << 20U;
+
+constexpr const char* kReassertReadOnly = "SET default_transaction_read_only = on";
+constexpr const char* kRollback = "ROLLBACK";
+
+/// libpq declares these as taking a non-const PGresult* even though neither
+/// modifies it. The casts are confined here rather than sprinkled at each call.
+const char* commandStatus(const PGresult* result) {
+    return PQcmdStatus(const_cast<PGresult*>(result));
+}
+
+const char* commandTuples(const PGresult* result) {
+    return PQcmdTuples(const_cast<PGresult*>(result));
+}
 
 constexpr const char* kShowMaxIdentifierLength = "SHOW max_identifier_length";
 constexpr const char* kSetSessionReadOnly = "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY";
@@ -264,6 +288,7 @@ void PgSession::beginInitialize() {
     m_capabilities.serverVersionNum = PQserverVersion(m_conn.get());
     m_capabilities.libpqVersionNum = PQlibVersion();
 
+    m_job = Job::Setup;
     m_setupSteps.clear();
     m_setupIndex = 0;
     m_setupError = {};
@@ -307,6 +332,7 @@ void PgSession::finishInitialize() {
     m_setupSteps.clear();
     m_setupIndex = 0;
     m_pump = Pump::None;
+    m_job = Job::None;
     m_openInFlight = false;
     disarm(m_main);
     setState(State::Idle);
@@ -368,24 +394,56 @@ void PgSession::continueFlush() {
 
 void PgSession::readResults() {
     disarm(m_main);
+    m_continuationScheduled = false;
     if (!m_conn) {
         return;
     }
 
+    // Finish whatever was left mid-conversion when the previous pass yielded.
+    if (m_pendingRows) {
+        convertPendingRows();
+        if (m_pendingRows) {
+            scheduleContinuation();
+            return;
+        }
+    }
+
     if (PQconsumeInput(m_conn.get()) == 0) {
-        failOpen(
-            errorFromConnection(m_conn.get(), QStringLiteral("while reading from the server")));
+        const core::Error error =
+            errorFromConnection(m_conn.get(), QStringLiteral("while reading from the server"));
+        if (m_job == Job::Execute) {
+            // Rows already delivered are kept: losing a connection halfway
+            // through does not make the rows the user already waited for less
+            // real. See docs/adr/0006.
+            failExecution(error,
+                          m_execution && m_execution->rowsDelivered > 0 ? ResultState::Partial
+                                                                        : ResultState::Failed);
+        } else {
+            failOpen(error);
+        }
         return;
     }
 
     while (PQisBusy(m_conn.get()) == 0) {
-        const PgResultPtr result(PQgetResult(m_conn.get()));
+        PgResultPtr result(PQgetResult(m_conn.get()));
         if (!result) {
             // Drained to null. This is the only path that ends a statement, so
             // the connection is always left in a reusable state.
             onStatementComplete();
             return;
         }
+
+        const ExecStatusType status = PQresultStatus(result.get());
+        if (m_job == Job::Execute && isExecutionResultStatus(status)) {
+            handleTuplesResult(std::move(result));
+            convertPendingRows();
+            if (m_pendingRows) {
+                scheduleContinuation();
+                return;
+            }
+            continue;
+        }
+
         onStatementResult(result.get());
     }
 
@@ -394,15 +452,52 @@ void PgSession::readResults() {
 
 void PgSession::onStatementResult(const PGresult* result) {
     const ExecStatusType status = PQresultStatus(result);
+    const bool executing = m_job == Job::Execute && m_execution.has_value();
 
     if (status == PGRES_FATAL_ERROR) {
         // Recorded rather than acted on immediately: the connection still has
-        // to be drained to null before it can be used or closed cleanly.
-        m_setupError = errorFromResult(result);
+        // to be drained to null before it can be used or closed cleanly. The
+        // first error wins -- a later "current transaction is aborted" would
+        // otherwise mask the message that explains what actually went wrong.
+        if (executing) {
+            Execution& execution = *m_execution;
+            if (!execution.error.isError()) {
+                execution.error = errorFromResult(result, &execution.request.span);
+            }
+        } else if (!m_setupError.isError()) {
+            m_setupError = errorFromResult(result);
+        }
         return;
     }
 
-    if (m_state == State::Initializing && m_setupIndex < m_setupSteps.size() &&
+    if (executing && status == PGRES_COMMAND_OK) {
+        // A statement that produced no rows: INSERT, UPDATE, DELETE, DDL. Here
+        // the server's tag and row count are exact, so they are used verbatim.
+        Execution& execution = *m_execution;
+
+        const char* tag = commandStatus(result);
+        if (tag != nullptr && *tag != '\0') {
+            execution.commandTag = QString::fromUtf8(tag);
+            ++execution.taggedResults;
+            if (execution.commandName.isEmpty()) {
+                execution.commandName = execution.commandTag.section(QLatin1Char(' '), 0, 0);
+            }
+        }
+
+        const char* affected = commandTuples(result);
+        if (affected != nullptr && *affected != '\0') {
+            bool ok = false;
+            const long long value = QString::fromUtf8(affected).toLongLong(&ok);
+            if (ok) {
+                execution.affectedRows = value;
+            }
+        }
+
+        ++execution.terminalResults;
+        return;
+    }
+
+    if (m_job == Job::Setup && m_setupIndex < m_setupSteps.size() &&
         (status == PGRES_TUPLES_OK || status == PGRES_COMMAND_OK)) {
         const auto& handler = m_setupSteps[m_setupIndex].onResult;
         if (handler) {
@@ -415,7 +510,48 @@ void PgSession::onStatementComplete() {
     m_pump = Pump::None;
     disarm(m_main);
 
-    if (m_state == State::Initializing) {
+    if (m_job == Job::Execute) {
+        if (!m_execution) {
+            m_job = Job::None;
+            setState(State::Idle);
+            return;
+        }
+
+        switch (m_execution->phase) {
+        case ExecPhase::ReassertReadOnly:
+            if (m_execution->error.isError()) {
+                failExecution(m_execution->error, ResultState::Failed);
+                return;
+            }
+            beginExecutePhase(ExecPhase::UserStatement);
+            return;
+
+        case ExecPhase::UserStatement: {
+            // A dangling transaction on a session shared between tabs would
+            // silently enrol the next tab's statement. v0.1 guarantees
+            // statement isolation instead of supporting manual transactions;
+            // see docs/adr/0010.
+            const PGTransactionStatusType txn = PQtransactionStatus(m_conn.get());
+            if (txn != PQTRANS_IDLE && txn != PQTRANS_UNKNOWN) {
+                m_execution->rolledBackDanglingTransaction = true;
+                beginExecutePhase(ExecPhase::RollbackDangling);
+                return;
+            }
+            finishExecution();
+            return;
+        }
+
+        case ExecPhase::RollbackDangling:
+            finishExecution();
+            return;
+
+        case ExecPhase::None:
+            break;
+        }
+        return;
+    }
+
+    if (m_job == Job::Setup) {
         if (m_setupError.isError()) {
             core::Error error = std::move(m_setupError);
             m_setupError = {};
@@ -430,6 +566,328 @@ void PgSession::onStatementComplete() {
     if (m_state == State::FlushingQuery || m_state == State::ReadingResults) {
         setState(State::Idle);
     }
+}
+
+// --- executing one statement -----------------------------------------------
+
+bool PgSession::isExecutionResultStatus(int status) {
+    switch (status) {
+    case PGRES_TUPLES_OK:
+#if BAZASHI_LIBPQ_CHUNK_MODE
+    case PGRES_TUPLES_CHUNK:
+#endif
+    case PGRES_SINGLE_TUPLE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void PgSession::execute(bazashi::db::ExecuteRequest request) {
+    Q_ASSERT(thread() == QThread::currentThread());
+
+    if (m_state != State::Idle) {
+        CommandSummary summary;
+        summary.state = ResultState::Failed;
+        summary.error =
+            core::Error(core::ErrorKind::Internal,
+                        QStringLiteral("The connection is busy with another statement."))
+                .withNextAction(QStringLiteral("Wait for the running statement, or cancel it."));
+        emit resultFinished(request.executionId, summary);
+        return;
+    }
+
+    Execution execution;
+    execution.request = std::move(request);
+    execution.timer.start();
+    m_execution = std::move(execution);
+    m_job = Job::Execute;
+
+    // A read-only connection re-asserts its GUC before every statement, because
+    // a bare `SET default_transaction_read_only = off` in the editor would
+    // otherwise persist into everything that followed. One extra round trip is
+    // the documented price. See docs/adr/0008.
+    beginExecutePhase(m_config.readOnly ? ExecPhase::ReassertReadOnly : ExecPhase::UserStatement);
+}
+
+void PgSession::beginExecutePhase(ExecPhase phase) {
+    if (!m_execution) {
+        return;
+    }
+    m_execution->phase = phase;
+
+    switch (phase) {
+    case ExecPhase::ReassertReadOnly:
+        startStatement(QByteArray(kReassertReadOnly));
+        return;
+    case ExecPhase::RollbackDangling:
+        startStatement(QByteArray(kRollback));
+        return;
+    case ExecPhase::UserStatement:
+        startUserStatement();
+        return;
+    case ExecPhase::None:
+        return;
+    }
+}
+
+void PgSession::startUserStatement() {
+    if (!m_conn || !m_execution) {
+        return;
+    }
+
+    m_execution->sendStartedNs = m_execution->timer.nsecsElapsed();
+
+    // The extended protocol, with zero parameters. PostgreSQL rejects
+    // multi-statement text here, which makes the statement splitter one layer
+    // of defence rather than the only one: a splitter bug cannot silently
+    // execute an extra destructive statement. See docs/adr/0009.
+    const int sent = PQsendQueryParams(m_conn.get(),
+                                       m_execution->request.sql.constData(),
+                                       /*nParams=*/0,
+                                       nullptr,
+                                       nullptr,
+                                       nullptr,
+                                       nullptr,
+                                       /*resultFormat=*/0);
+    if (sent == 0) {
+        failExecution(errorFromConnection(m_conn.get(), QStringLiteral("while sending the query")),
+                      ResultState::Failed);
+        return;
+    }
+
+    // Streaming, so the grid can show the first page while the rest is still
+    // arriving and so cancellation stays responsive on a huge result.
+#if BAZASHI_LIBPQ_CHUNK_MODE
+    if (m_capabilities.chunkedRows) {
+        PQsetChunkedRowsMode(m_conn.get(), m_execution->request.chunkRows);
+    }
+#else
+    // libpq 14-16: one PGresult per row. More overhead, same behaviour.
+    PQsetSingleRowMode(m_conn.get());
+#endif
+
+    m_pump = Pump::Flushing;
+    setState(State::FlushingQuery);
+    continueFlush();
+}
+
+void PgSession::handleTuplesResult(PgResultPtr result) {
+    if (!m_execution.has_value()) {
+        return;
+    }
+    Execution& execution = *m_execution;
+
+    if (!execution.columnsEmitted) {
+        const int columnCount = PQnfields(result.get());
+        execution.columnCount = columnCount;
+        execution.columns.reserve(columnCount);
+
+        for (int column = 0; column < columnCount; ++column) {
+            ColumnMeta meta;
+            const char* name = PQfname(result.get(), column);
+            meta.name = name != nullptr ? QString::fromUtf8(name) : QString();
+            meta.typeOid = PQftype(result.get(), column);
+            meta.typeModifier = PQfmod(result.get(), column);
+            meta.tableOid = PQftable(result.get(), column);
+            meta.columnAttNum = PQftablecol(result.get(), column);
+            meta.format = PQfformat(result.get(), column);
+            execution.columns.append(meta);
+        }
+
+        execution.columnsEmitted = true;
+        execution.producedRows = true;
+        emit resultStarted(execution.request.executionId, execution.columns);
+    }
+
+    // In chunked-rows mode the command tag arrives on each *chunk*, carrying
+    // that chunk's row count, and the terminal PGRES_TUPLES_OK carries an empty
+    // tag. Recording only the terminal one produced no tag at all; recording
+    // the last chunk's would report the final chunk's row count as the total.
+    const char* tag = commandStatus(result.get());
+    if (tag != nullptr && *tag != '\0') {
+        execution.commandTag = QString::fromUtf8(tag);
+        ++execution.taggedResults;
+        if (execution.commandName.isEmpty()) {
+            execution.commandName = execution.commandTag.section(QLatin1Char(' '), 0, 0);
+        }
+    }
+
+    const ExecStatusType status = PQresultStatus(result.get());
+    if (status == PGRES_TUPLES_OK) {
+        // A logical result ended. Counted here rather than by counting
+        // PGresult objects, which chunked mode produces many of per statement.
+        ++execution.terminalResults;
+        if (PQntuples(result.get()) == 0) {
+            return;
+        }
+    }
+
+    m_pendingRows = std::move(result);
+    m_pendingRow = 0;
+}
+
+void PgSession::convertPendingRows() {
+    if (!m_pendingRows || !m_execution) {
+        m_pendingRows.reset();
+        return;
+    }
+
+    PGresult* result = m_pendingRows.get();
+    const int totalRows = PQntuples(result);
+    const int columnCount = PQnfields(result);
+
+    const int remaining = totalRows - m_pendingRow;
+    const int budgetRows = std::min(remaining, kMaxRowsPerActivation);
+
+    auto chunk = std::make_shared<ResultChunk>(columnCount);
+    // Two of the three allocations the budget allows; the third is the chunk
+    // itself. Nothing reallocates while appending.
+    chunk->reserve(budgetRows, kMaxBytesPerActivation / 4);
+
+    int converted = 0;
+    std::size_t bytesConverted = 0;
+
+    while (m_pendingRow < totalRows && converted < kMaxRowsPerActivation) {
+        for (int column = 0; column < columnCount; ++column) {
+            if (PQgetisnull(result, m_pendingRow, column) != 0) {
+                chunk->appendNull();
+                continue;
+            }
+            const int length = PQgetlength(result, m_pendingRow, column);
+            chunk->appendValue(
+                PQgetvalue(result, m_pendingRow, column), length, PQfformat(result, column) == 1);
+            bytesConverted += static_cast<std::size_t>(std::max(0, length));
+        }
+        ++m_pendingRow;
+        ++converted;
+
+        // Checked after the row, not before a cell: a single value larger than
+        // the whole budget still gets converted, or the loop would never make
+        // progress on a wide row.
+        if (bytesConverted >= kMaxBytesPerActivation) {
+            break;
+        }
+    }
+
+    if (m_pendingRow >= totalRows) {
+        m_pendingRows.reset();
+        m_pendingRow = 0;
+    }
+
+    if (chunk->rowCount() > 0) {
+        m_execution->rowsDelivered += static_cast<quint64>(chunk->rowCount());
+        emit rowsChunk(m_execution->request.executionId, ResultChunkPtr(std::move(chunk)));
+    }
+}
+
+void PgSession::scheduleContinuation() {
+    if (m_continuationScheduled) {
+        return;
+    }
+    m_continuationScheduled = true;
+    // A zero timer rather than a direct call: returning to the event loop is
+    // the entire point, because that is when a queued cancel() gets serviced.
+    QTimer::singleShot(0, this, &PgSession::readResults);
+}
+
+void PgSession::finishExecution() {
+    if (!m_execution) {
+        m_job = Job::None;
+        setState(State::Idle);
+        return;
+    }
+
+    CommandSummary summary;
+    // A tag is only exact when exactly one result carried it. With several --
+    // which is what chunked mode produces for a row-returning statement -- the
+    // tag's count describes the last chunk, so the total is rebuilt from the
+    // rows actually delivered.
+    summary.commandTag =
+        m_execution->taggedResults == 1
+            ? m_execution->commandTag
+            : QStringLiteral("%1 %2").arg(m_execution->commandName).arg(m_execution->rowsDelivered);
+    if (m_execution->commandName.isEmpty()) {
+        summary.commandTag.clear();
+    }
+    summary.rowsDelivered = m_execution->rowsDelivered;
+    summary.producedRows = m_execution->producedRows;
+    summary.multipleResults = m_execution->terminalResults > 1;
+    summary.affectedRows = m_execution->affectedRows;
+    summary.error = m_execution->error;
+
+    if (m_execution->error.isError()) {
+        summary.state = m_execution->error.kind() == core::ErrorKind::Cancelled
+                            ? ResultState::Cancelled
+                            : ResultState::Failed;
+        // Rows that already arrived are kept and reported, whatever went wrong
+        // afterwards.
+        if (m_execution->rowsDelivered > 0 && summary.state == ResultState::Failed) {
+            summary.state = ResultState::Partial;
+        }
+    }
+
+    if (m_execution->rolledBackDanglingTransaction && !summary.error.isError()) {
+        summary.error =
+            core::Error(core::ErrorKind::Server,
+                        QStringLiteral("Manual transactions are not supported in this version; "
+                                       "the open transaction was rolled back."))
+                .withNextAction(
+                    QStringLiteral("Run statements individually. Transaction support is planned."));
+    }
+
+    const qint64 totalNs = m_execution->timer.nsecsElapsed();
+    summary.queueWait = m_execution->request.queueWait;
+    summary.execution = std::chrono::microseconds((totalNs - m_execution->sendStartedNs) / 1000);
+    summary.totalElapsed = std::chrono::microseconds(totalNs / 1000) + summary.queueWait;
+
+    const quint64 executionId = m_execution->request.executionId;
+    m_execution.reset();
+    m_job = Job::None;
+    m_pendingRows.reset();
+    m_pendingRow = 0;
+    setState(State::Idle);
+
+    emit resultFinished(executionId, summary);
+}
+
+void PgSession::failExecution(core::Error error, ResultState state) {
+    if (!m_execution) {
+        return;
+    }
+    m_execution->error = std::move(error);
+
+    // A connection-level failure means the session is unusable; a server error
+    // does not. Only the former tears anything down.
+    const bool connectionLost = m_execution->error.kind() == core::ErrorKind::Connection;
+
+    CommandSummary summary;
+    summary.state = state;
+    summary.error = m_execution->error;
+    summary.commandTag = m_execution->commandTag;
+    summary.rowsDelivered = m_execution->rowsDelivered;
+    summary.producedRows = m_execution->producedRows;
+    summary.queueWait = m_execution->request.queueWait;
+
+    const qint64 totalNs = m_execution->timer.nsecsElapsed();
+    summary.execution = std::chrono::microseconds((totalNs - m_execution->sendStartedNs) / 1000);
+    summary.totalElapsed = std::chrono::microseconds(totalNs / 1000) + summary.queueWait;
+
+    const quint64 executionId = m_execution->request.executionId;
+    m_execution.reset();
+    m_job = Job::None;
+    m_pendingRows.reset();
+    m_pendingRow = 0;
+    m_pump = Pump::None;
+
+    if (connectionLost) {
+        teardown();
+        setState(State::Failed);
+    } else {
+        setState(State::Idle);
+    }
+
+    emit resultFinished(executionId, summary);
 }
 
 // --- failure and teardown --------------------------------------------------
@@ -465,6 +923,9 @@ void PgSession::teardown() {
     m_pump = Pump::None;
     m_setupSteps.clear();
     m_setupIndex = 0;
+    m_pendingRows.reset();
+    m_pendingRow = 0;
+    m_continuationScheduled = false;
     m_conn.reset();
 }
 
@@ -479,6 +940,22 @@ void PgSession::close() {
     // happens when the user quits while a slow server is still handshaking.
     setState(State::Closing);
     m_openInFlight = false;
+
+    // A caller waiting on resultFinished must not be left waiting forever
+    // because someone else closed the connection underneath them.
+    if (m_execution) {
+        CommandSummary summary;
+        summary.state = ResultState::Failed;
+        summary.rowsDelivered = m_execution->rowsDelivered;
+        summary.producedRows = m_execution->producedRows;
+        summary.error =
+            core::Error(core::ErrorKind::Connection, QStringLiteral("The connection was closed."))
+                .withNextAction(QStringLiteral("Reconnect and run the query again."));
+        const quint64 executionId = m_execution->request.executionId;
+        m_execution.reset();
+        m_job = Job::None;
+        emit resultFinished(executionId, summary);
+    }
     teardown();
     setState(State::Disconnected);
     emit closed();

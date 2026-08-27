@@ -5,6 +5,7 @@
 # that way.
 
 add_library(bazashi_core STATIC
+    QuerySourceSpan.cpp
     Error.cpp
 )
 

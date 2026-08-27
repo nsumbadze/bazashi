@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QSocketNotifier>
 #include <QTimer>
@@ -8,11 +9,14 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "core/Error.h"
 #include "db/api/Capabilities.h"
 #include "db/api/ConnectionConfig.h"
+#include "db/api/QueryEvents.h"
+#include "db/api/ResultChunk.h"
 #include "db/pg/PgRaii.h"
 
 namespace bazashi::db::pg {
@@ -70,13 +74,39 @@ public slots:
     /// what makes quitting while connecting safe.
     void close();
 
+    /// Runs exactly one statement. Rejected unless the session is idle;
+    /// queueing is the connection layer's job, not the session's.
+    void execute(bazashi::db::ExecuteRequest request);
+
 signals:
     void opened(bazashi::db::Capabilities capabilities);
+
+    /// Column metadata, once per result, before any rows. Emitted even when the
+    /// result has no rows -- which is why it is not carried on the first chunk.
+    void resultStarted(quint64 executionId, QList<bazashi::db::ColumnMeta> columns);
+
+    /// A sealed, immutable block of rows. One pointer crosses the thread
+    /// boundary; the payload is never copied again.
+    void rowsChunk(quint64 executionId, bazashi::db::ResultChunkPtr chunk);
+
+    void resultFinished(quint64 executionId, bazashi::db::CommandSummary summary);
+
     void openFailed(bazashi::core::Error error);
     void closed();
     void stateChanged(bazashi::db::pg::PgSession::State state);
 
 private:
+    /// What the statement pump is currently working for. Setup statements and
+    /// user statements share the pump but end differently, and inferring which
+    /// from the public State would tangle the two.
+    enum class Job : std::uint8_t { None, Setup, Execute };
+
+    /// The steps one execute() goes through. A read-only session re-asserts its
+    /// GUC first, and any session that finds itself in a transaction afterwards
+    /// rolls it back -- both are statements, so they are phases rather than
+    /// special cases inside the pump.
+    enum class ExecPhase : std::uint8_t { None, ReassertReadOnly, UserStatement, RollbackDangling };
+
     /// Which half of the statement pump a socket wake-up belongs to. Kept
     /// separate from State so that connection setup can run statements without
     /// the public state flapping through FlushingQuery on every GUC it applies.
@@ -98,6 +128,34 @@ private:
         std::function<void(const PGresult*)> onResult;
     };
 
+    /// Everything accumulated while one execute() is in flight.
+    struct Execution {
+        ExecuteRequest request;
+        QElapsedTimer timer;
+        qint64 sendStartedNs = 0;
+        ExecPhase phase = ExecPhase::None;
+
+        bool columnsEmitted = false;
+        QList<ColumnMeta> columns;
+        int columnCount = 0;
+
+        /// The server's tag, verbatim, from the last result that carried one.
+        QString commandTag;
+        /// The command word from the first tag seen ("SELECT", "INSERT", ...).
+        QString commandName;
+        /// How many results carried a tag. In chunked mode *every chunk* does,
+        /// and each reports only its own row count -- so a tag is only exact
+        /// when exactly one result carried it.
+        int taggedResults = 0;
+        long long affectedRows = -1;
+        quint64 rowsDelivered = 0;
+        bool producedRows = false;
+        int terminalResults = 0;
+        bool rolledBackDanglingTransaction = false;
+
+        core::Error error;
+    };
+
     void setState(State state);
 
     void ensureChannel(Channel& channel, int fd);
@@ -115,6 +173,14 @@ private:
     void finishInitialize();
 
     void startStatement(const QByteArray& sql);
+    void startUserStatement();
+    void beginExecutePhase(ExecPhase phase);
+    void finishExecution();
+    void failExecution(core::Error error, ResultState state);
+    void handleTuplesResult(PgResultPtr result);
+    void convertPendingRows();
+    void scheduleContinuation();
+    [[nodiscard]] static bool isExecutionResultStatus(int status);
     void continueFlush();
     void readResults();
     void onStatementResult(const PGresult* result);
@@ -134,6 +200,18 @@ private:
 
     Channel m_main;
     QTimer m_openDeadline;
+
+    Job m_job = Job::None;
+    std::optional<Execution> m_execution;
+
+    /// A tuples result that has been fetched from libpq but not yet fully
+    /// converted. Retaining it across continuations is what allows the reactor
+    /// to yield mid-result: without it, a large chunk would have to be
+    /// converted in one uninterruptible pass, and a queued cancel() would wait
+    /// behind it.
+    PgResultPtr m_pendingRows;
+    int m_pendingRow = 0;
+    bool m_continuationScheduled = false;
 
     /// True from the moment open() starts until opened() or openFailed() has
     /// been emitted. Inferring "an open is in flight" from the state machine

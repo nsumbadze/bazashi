@@ -1,6 +1,6 @@
 # 0009 — Extended protocol, one statement per execution
 
-**Status:** Accepted, pending test confirmation
+**Status:** Accepted, confirmed by tests
 
 ## Decision
 
@@ -27,16 +27,26 @@ That reasoning is incorrect. A single extended-protocol execution followed by `S
 not inside a user transaction block — JDBC, which always uses the extended protocol, runs
 `VACUUM` this way in autocommit mode routinely.
 
-## How the decision is actually confirmed
+## How the decision was actually confirmed
 
-By tests, not by argument. The integration suite executes `VACUUM`, `CREATE DATABASE`,
-`CREATE INDEX CONCURRENTLY`, transaction-control commands, and chunked result streaming
-through `PQsendQueryParams`. **If any of those fails, the simple protocol is reinstated and
-this ADR is amended with the failing case.** Status stays "pending test confirmation" until
-that suite is green.
+By tests, not by argument. `tests/integration/tst_pgexecute.cpp` executes `VACUUM`,
+`CREATE DATABASE`, `CREATE INDEX CONCURRENTLY`, transaction-control commands and chunked
+result streaming through `PQsendQueryParams`. All of them pass against PostgreSQL 13 and 18.
+The implicit-transaction objection was simply wrong.
+
+The same suite confirms the benefit: `SELECT 1; DROP TABLE app.customer` is refused by the
+server, and the table is still there afterwards.
+
+Had any of those failed, the simple protocol would have been reinstated and this ADR
+amended with the failing case.
 
 ## Cost
 
+* The command tag arrives on each *chunk* in chunked-rows mode, carrying that chunk's
+  row count, while the terminal `PGRES_TUPLES_OK` carries an empty tag. A summary
+  therefore rebuilds the total from rows actually delivered whenever more than one
+  result carried a tag, and uses the server's tag verbatim only when exactly one did.
+  This was found by a test, not by reading the documentation.
 * `PQsendQueryParams` cannot send multiple statements — which is the point, but it does
   mean a future "run script" feature needs a separate path.
 * Text containing a literal `$1` is interpreted as a parameter placeholder. With

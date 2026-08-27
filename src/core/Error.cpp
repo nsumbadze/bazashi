@@ -42,6 +42,3 @@ Error Error::cancelled() {
 }
 
 } // namespace bazashi::core
-
-// deliberate lint bait
-namespace { int unusedFn(int a){ return a; } }

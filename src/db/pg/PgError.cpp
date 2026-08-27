@@ -85,7 +85,7 @@ core::Error errorFromConnection(PGconn* conn, const QString& whileDoing) {
         .withNextAction(suggestConnectionNextAction(message, host, port));
 }
 
-core::Error errorFromResult(const PGresult* result) {
+core::Error errorFromResult(const PGresult* result, const core::QuerySourceSpan* span) {
     if (result == nullptr) {
         return core::Error(core::ErrorKind::Protocol,
                            QStringLiteral("The server returned no result."))
@@ -107,6 +107,18 @@ core::Error errorFromResult(const PGresult* result) {
                             .withSqlState(sqlState)
                             .withDetail(fieldOrEmpty(result, PG_DIAG_MESSAGE_DETAIL))
                             .withHint(fieldOrEmpty(result, PG_DIAG_MESSAGE_HINT));
+
+    if (span != nullptr) {
+        // PG_DIAG_STATEMENT_POSITION is absent for most errors and is "0" for
+        // errors with no position at all; locationFromPgPosition treats both as
+        // "no caret" rather than pointing at the first character.
+        const QString position = fieldOrEmpty(result, PG_DIAG_STATEMENT_POSITION);
+        if (!position.isEmpty()) {
+            if (const auto location = span->locationFromPgPosition(position.toInt())) {
+                error = std::move(error).withLocation(*location);
+            }
+        }
+    }
 
     if (sqlState == QLatin1String(sqlstate::kReadOnlySqlTransaction)) {
         return std::move(error).withNextAction(
