@@ -41,7 +41,15 @@ constexpr const char* kSetSessionReadOnly = "SET SESSION CHARACTERISTICS AS TRAN
 } // namespace
 
 PgSession::PgSession(QObject* parent)
-    : QObject(parent) {
+    : QObject(parent),
+      m_openDeadline(this) {
+    // Parented to the session on purpose. A QTimer member without a parent
+    // keeps the thread affinity of whoever constructed it, and moveToThread
+    // moves only children -- so a session created on the GUI thread and moved
+    // onto a pool thread would leave its deadline behind. Every start() from
+    // the reactor then fails with "Timers cannot be started from another
+    // thread", and the connect timeout simply never fires. It worked in the
+    // tests that ran a session on the main thread, and only there.
     m_openDeadline.setSingleShot(true);
     connect(&m_openDeadline, &QTimer::timeout, this, &PgSession::onConnectDeadline);
 }

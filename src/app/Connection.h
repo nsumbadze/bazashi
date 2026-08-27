@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QList>
+#include <QObject>
+#include <QString>
+
+#include <deque>
+#include <memory>
+
+#include "core/Error.h"
+#include "core/QuerySourceSpan.h"
+#include "db/api/Capabilities.h"
+#include "db/api/ConnectionConfig.h"
+#include "db/api/QueryEvents.h"
+#include "db/api/ResultChunk.h"
+
+class QThread;
+
+namespace bazashi::db::pg {
+class PgSession;
+}
+
+namespace bazashi::app {
+
+/// One saved connection, and the sessions it owns.
+///
+/// Lives on the GUI thread; its sessions live on database I/O threads. Every
+/// call across that boundary is a queued invocation, and every result comes
+/// back as a queued signal. The PGconn is never exposed -- libpq forbids
+/// concurrent manipulation of one connection, and making that structural beats
+/// documenting it.
+///
+/// Two sessions, deliberately:
+///
+///   query      user statements from editor tabs
+///   metadata   catalog queries for the sidebar
+///
+/// so that expanding a schema never waits behind a running query. That is the
+/// single most common way a database client feels broken.
+///
+/// The consequence is that two tabs on one connection serialize. This class
+/// makes that visible rather than hiding it: a second execution is reported as
+/// queued, with its position, and can be dropped from the queue without ever
+/// reaching the server.
+class Connection : public QObject {
+    Q_OBJECT
+
+public:
+    explicit Connection(db::ConnectionConfig config, QObject* parent = nullptr);
+    ~Connection() override;
+
+    Connection(const Connection&) = delete;
+    Connection& operator=(const Connection&) = delete;
+
+    [[nodiscard]] const db::ConnectionConfig& config() const noexcept { return m_config; }
+    [[nodiscard]] const db::Capabilities& capabilities() const noexcept { return m_capabilities; }
+    [[nodiscard]] bool isOpen() const noexcept { return m_open; }
+    [[nodiscard]] int queuedCount() const noexcept { return static_cast<int>(m_queue.size()); }
+    [[nodiscard]] bool isBusy() const noexcept { return m_running != 0; }
+
+    void open(const QString& password);
+    void close();
+
+    /// Queues one statement and returns its execution id immediately. The id is
+    /// how everything afterwards -- results, cancellation, the status strip --
+    /// refers to this run.
+    quint64 execute(const QString& sql, const core::QuerySourceSpan& span);
+
+    /// Runs a catalog query on the metadata session, which never queues behind
+    /// user statements.
+    quint64 executeMetadata(const QString& sql);
+
+    /// Cancels a running or queued execution. A queued one is simply dropped:
+    /// sending a cancel for a statement the server has never seen would be
+    /// meaningless.
+    void cancel(quint64 executionId);
+
+signals:
+    void opened();
+    void openFailed(bazashi::core::Error error);
+    void closed();
+
+    /// Emitted when an execution cannot start immediately. `position` is
+    /// 1-based, so the UI can say "waiting, 2 ahead" rather than looking hung.
+    void executionQueued(quint64 executionId, int position);
+    void executionStarted(quint64 executionId);
+
+    void resultStarted(quint64 executionId, QList<bazashi::db::ColumnMeta> columns);
+    void rowsChunk(quint64 executionId, bazashi::db::ResultChunkPtr chunk);
+    void resultFinished(quint64 executionId, bazashi::db::CommandSummary summary);
+
+private:
+    struct Pending {
+        db::ExecuteRequest request;
+        qint64 queuedAtNs = 0;
+    };
+
+    db::pg::PgSession* createSession(QThread* thread);
+    void wireSession(db::pg::PgSession* session);
+    void pumpQueue();
+    void finishExecution(quint64 executionId, const db::CommandSummary& summary);
+
+    db::ConnectionConfig m_config;
+    db::Capabilities m_capabilities;
+
+    db::pg::PgSession* m_query = nullptr;
+    db::pg::PgSession* m_metadata = nullptr;
+
+    bool m_open = false;
+    /// How many of the two sessions have reported themselves open. Both must be
+    /// ready before the connection is usable, or the sidebar would try to run
+    /// catalog queries against a session that has not finished connecting.
+    int m_openedSessions = 0;
+    bool m_openFailed = false;
+
+    quint64 m_nextExecutionId = 1;
+    quint64 m_running = 0;
+    std::deque<Pending> m_queue;
+};
+
+} // namespace bazashi::app

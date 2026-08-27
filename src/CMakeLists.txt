@@ -11,10 +11,11 @@
 
 add_subdirectory(core)
 add_subdirectory(db)
+add_subdirectory(app)
 add_subdirectory(ui)
 
 add_executable(bazashi main.cpp)
-target_link_libraries(bazashi PRIVATE bazashi_ui bazashi_core bazashi_branding)
+target_link_libraries(bazashi PRIVATE bazashi_ui bazashi_app bazashi_core bazashi_branding)
 bazashi_set_warnings(bazashi)
 
 set_target_properties(bazashi PROPERTIES

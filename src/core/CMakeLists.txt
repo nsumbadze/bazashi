@@ -6,6 +6,7 @@
 
 add_library(bazashi_core STATIC
     QuerySourceSpan.cpp
+    sql/Splitter.cpp
     Error.cpp
 )
 

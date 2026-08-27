@@ -20,3 +20,7 @@ bazashi_add_test(NAME tst_querysourcespan LABEL unit
 bazashi_add_test(NAME tst_resultchunk LABEL unit
     SOURCES tst_resultchunk.cpp
     LIBS bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_splitter LABEL unit
+    SOURCES tst_splitter.cpp
+    LIBS bazashi_core)

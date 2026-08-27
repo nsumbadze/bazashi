@@ -7,6 +7,6 @@ add_library(bazashi_ui STATIC
 
 target_include_directories(bazashi_ui PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(bazashi_ui
-    PUBLIC  bazashi_core bazashi_db Qt6::Widgets
+    PUBLIC  bazashi_core bazashi_db bazashi_app Qt6::Widgets
     PRIVATE bazashi_branding)
 bazashi_set_warnings(bazashi_ui)

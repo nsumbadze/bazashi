@@ -50,6 +50,13 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   blocking call stalls unrelated connections. Blocking work goes to `PgBlockingWorker`.
   The one documented exception is libpq's own host-name resolution inside
   `PQconnectStartParams`; see ADR-0007. Do not add a second exception.
+* **A QObject member that is not parented does not follow `moveToThread`.** Only
+  children move. An unparented `QTimer` member keeps the affinity of whatever
+  thread constructed it, and every `start()` from the object's real thread then
+  fails with "Timers cannot be started from another thread" -- a warning, not an
+  error, so the timer just never fires. Parent QObject members to `this`.
+* Tests that touch threading call `QTest::failOnWarning()` in `init()`, not in
+  `initTestCase()`: Qt resets the policy after every test function.
 * Qt models are mutated **only on the thread that owns them** (the GUI thread).
   Result data crosses threads as `std::shared_ptr<const ResultChunk>` — an immutable,
   already-sealed object. Never hand the GUI a container the producer still writes to.

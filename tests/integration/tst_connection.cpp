@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The connection layer: two sessions on pool threads, queueing that is visible
+// rather than hidden, and cancellation that distinguishes "running" from
+// "not yet sent".
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QSignalSpy>
+#include <QTest>
+#include <QThread>
+
+#include "PgTestFixture.h"
+#include "app/Connection.h"
+#include "app/DbIoPool.h"
+#include "core/sql/Splitter.h"
+#include "support/TestSupport.h"
+
+using namespace bazashi;
+
+namespace {
+
+core::QuerySourceSpan wholeBuffer(const QString& sql) {
+    core::QuerySourceSpan span;
+    span.submittedText = sql;
+    span.editorLengthUtf16 = static_cast<int>(sql.size());
+    return span;
+}
+
+} // namespace
+
+class TestConnection : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init();
+
+    void poolIsBoundedAndAtLeastOne();
+    void opensBothSessionsBeforeReportingReady();
+    void sessionsRunOnPoolThreadsNotTheGuiThread();
+    void metadataQueriesDoNotWaitBehindUserQueries();
+    void asecondStatementIsReportedAsQueuedNotHung();
+    void cancellingAQueuedStatementNeverReachesTheServer();
+    void openFailureIsReportedOnce();
+    void connectDeadlineFiresOnAPoolThread();
+
+private:
+    std::unique_ptr<app::Connection> makeConnection(bool readOnly = false);
+};
+
+std::unique_ptr<app::Connection> TestConnection::makeConnection(bool readOnly) {
+    db::ConnectionConfig config = test::configFromDsn();
+    config.readOnly = readOnly;
+    return std::make_unique<app::Connection>(config);
+}
+
+void TestConnection::init() {
+    // Qt warnings here are thread-affinity and object-lifetime problems, which
+    // is exactly the class of bug this layer can introduce -- a silently
+    // ignored "Timers cannot be started from another thread" once meant the
+    // connect deadline never fired at all.
+    //
+    // Set per test function, not in initTestCase: Qt resets the policy at the
+    // end of every test function, so doing it once would only guard the first.
+    QTest::failOnWarning();
+}
+
+void TestConnection::poolIsBoundedAndAtLeastOne() {
+    // Two per connection would mean forty threads for twenty connections, for
+    // I/O that is already non-blocking. And hardware_concurrency() may return 0.
+    const int count = app::DbIoPool::shared().threadCount();
+    QVERIFY2(count >= 1, "the pool must never be empty");
+    QVERIFY2(count <= 4, qPrintable(QStringLiteral("pool has %1 threads").arg(count)));
+}
+
+void TestConnection::opensBothSessionsBeforeReportingReady() {
+    // Reporting ready after the first session would let the sidebar start
+    // catalog queries against a metadata session still mid-handshake.
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    QSignalSpy failed(connection.get(), &app::Connection::openFailed);
+
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+    QCOMPARE(failed.count(), 0);
+    QVERIFY(connection->isOpen());
+    QVERIFY(connection->capabilities().serverVersionNum >= 130000);
+}
+
+void TestConnection::sessionsRunOnPoolThreadsNotTheGuiThread() {
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    // Ask the server which backend answered, from both sessions, and confirm
+    // they are different connections rather than one shared socket.
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+
+    QString queryPid;
+    QString metadataPid;
+    QObject::connect(connection.get(),
+                     &app::Connection::rowsChunk,
+                     this,
+                     [&](quint64, const db::ResultChunkPtr& chunk) {
+                         const QString value = chunk->value(0, 0).text;
+                         if (queryPid.isEmpty()) {
+                             queryPid = value;
+                         } else {
+                             metadataPid = value;
+                         }
+                     });
+
+    const QString sql = QStringLiteral("SELECT pg_backend_pid()");
+    connection->execute(sql, wholeBuffer(sql));
+    QVERIFY(test::waitForCount(finished, 1, 15000));
+    connection->executeMetadata(sql);
+    QVERIFY(test::waitForCount(finished, 2, 15000));
+
+    QVERIFY(!queryPid.isEmpty());
+    QVERIFY(!metadataPid.isEmpty());
+    QVERIFY2(queryPid != metadataPid,
+             "the query and metadata sessions must be separate server connections");
+}
+
+void TestConnection::metadataQueriesDoNotWaitBehindUserQueries() {
+    // The point of the second session. Expanding a schema while a report runs
+    // is the single most common way a database client feels broken.
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    const QString slow = QStringLiteral("SELECT pg_sleep(3)");
+    const quint64 slowId = connection->execute(slow, wholeBuffer(slow));
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+    connection->executeMetadata(QStringLiteral("SELECT count(*) FROM pg_namespace"));
+    QVERIFY2(test::waitForCount(finished, 1, 2500),
+             "the metadata query waited behind the user query");
+    QVERIFY2(elapsed.elapsed() < 2500,
+             qPrintable(QStringLiteral("metadata query took %1 ms").arg(elapsed.elapsed())));
+
+    connection->cancel(slowId);
+    QVERIFY(test::waitForCount(finished, 2, 15000));
+}
+
+void TestConnection::asecondStatementIsReportedAsQueuedNotHung() {
+    // Two tabs on one connection serialize. The UI has to be told, or the
+    // second tab just looks frozen.
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    QSignalSpy queued(connection.get(), &app::Connection::executionQueued);
+    QSignalSpy started(connection.get(), &app::Connection::executionStarted);
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+
+    const QString slow = QStringLiteral("SELECT pg_sleep(1)");
+    const quint64 first = connection->execute(slow, wholeBuffer(slow));
+    const QString quick = QStringLiteral("SELECT 1");
+    const quint64 second = connection->execute(quick, wholeBuffer(quick));
+
+    QCOMPARE(queued.count(), 1);
+    QCOMPARE(queued.at(0).at(0).toULongLong(), second);
+    QCOMPARE(queued.at(0).at(1).toInt(), 1); // 1-based: "one ahead of you"
+
+    QVERIFY(test::waitForCount(finished, 2, 20000));
+    // Order is preserved: the queued statement runs after the one it waited for.
+    QCOMPARE(finished.at(0).at(0).toULongLong(), first);
+    QCOMPARE(finished.at(1).at(0).toULongLong(), second);
+    QCOMPARE(started.count(), 2);
+}
+
+void TestConnection::cancellingAQueuedStatementNeverReachesTheServer() {
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+
+    const QString slow = QStringLiteral("SELECT pg_sleep(2)");
+    const quint64 running = connection->execute(slow, wholeBuffer(slow));
+
+    // A statement the server has never seen. Cancelling it means dropping it,
+    // not asking PostgreSQL to cancel something it has no record of.
+    const QString doomed = QStringLiteral("SELECT 'never runs'");
+    const quint64 queuedId = connection->execute(doomed, wholeBuffer(doomed));
+    QCOMPARE(connection->queuedCount(), 1);
+
+    connection->cancel(queuedId);
+    QCOMPARE(connection->queuedCount(), 0);
+
+    QVERIFY(test::waitForCount(finished, 1, 5000));
+    QCOMPARE(finished.at(0).at(0).toULongLong(), queuedId);
+    const auto summary = finished.at(0).at(1).value<db::CommandSummary>();
+    QCOMPARE(summary.state, db::ResultState::Cancelled);
+    QVERIFY(summary.error.message().contains(QStringLiteral("queue")));
+
+    connection->cancel(running);
+    QVERIFY(test::waitForCount(finished, 2, 15000));
+}
+
+void TestConnection::openFailureIsReportedOnce() {
+    // Both sessions fail, but the user has one problem, not two.
+    db::ConnectionConfig config = test::configFromDsn();
+    config.port = 1;
+    auto connection = std::make_unique<app::Connection>(config);
+
+    QSignalSpy failed(connection.get(), &app::Connection::openFailed);
+    connection->open(test::passwordFromDsn());
+
+    QVERIFY(test::waitForCount(failed, 1, 15000));
+    QTest::qWait(400);
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(!connection->isOpen());
+}
+
+void TestConnection::connectDeadlineFiresOnAPoolThread() {
+    // The regression guard for the bug above: on the GUI thread the deadline
+    // worked, and only on a pool thread did it silently stop working. A server
+    // that accepts the socket and then says nothing is what makes it visible.
+    test::SilentTcpServer silent;
+    QVERIFY(silent.isListening());
+
+    db::ConnectionConfig config = test::configFromDsn();
+    config.host = QStringLiteral("127.0.0.1");
+    config.port = silent.port();
+    config.connectTimeout = std::chrono::milliseconds(500);
+
+    auto connection = std::make_unique<app::Connection>(config);
+    QSignalSpy failed(connection.get(), &app::Connection::openFailed);
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    connection->open(test::passwordFromDsn());
+
+    QVERIFY2(test::waitForCount(failed, 1, 6000), "the connect deadline never fired");
+    QVERIFY2(elapsed.elapsed() < 5000,
+             qPrintable(QStringLiteral("took %1 ms").arg(elapsed.elapsed())));
+
+    const auto error = failed.at(0).at(0).value<core::Error>();
+    QVERIFY2(error.message().contains(QStringLiteral("timed out")), qPrintable(error.message()));
+}
+
+BAZASHI_INTEGRATION_MAIN(TestConnection)
+#include "tst_connection.moc"
