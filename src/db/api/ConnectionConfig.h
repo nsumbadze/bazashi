@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QByteArray>
+#include <QMap>
+#include <QString>
+
+#include <chrono>
+#include <cstdint>
+#include <vector>
+
+namespace bazashi::db {
+
+/// Which environment a connection points at.
+///
+/// This is a domain concept, not a UI preference. It drives accent colour, the
+/// sidebar badge, the window title, confirmation thresholds and the read-only
+/// default. A production connection has to be unmistakable *before* the user
+/// types, which is only possible if the environment travels with the
+/// connection rather than being looked up somewhere else.
+enum class Environment : std::uint8_t {
+    Development,
+    Staging,
+    Production,
+};
+
+[[nodiscard]] const char* toString(Environment environment) noexcept;
+[[nodiscard]] Environment environmentFromString(QStringView text) noexcept;
+
+enum class SslMode : std::uint8_t {
+    Disable,
+    Allow,
+    Prefer,
+    Require,
+    VerifyCa,
+    VerifyFull,
+};
+
+[[nodiscard]] const char* toLibpqValue(SslMode mode) noexcept;
+[[nodiscard]] SslMode sslModeFromString(QStringView text) noexcept;
+
+/// Everything needed to open a connection, except the password.
+///
+/// The password is deliberately absent. It lives in the system Secret Service
+/// and is supplied at connect time (see ConnectionParameters::build), so that a
+/// ConnectionConfig can be serialised into the workspace database without any
+/// risk of writing a credential to disk.
+struct ConnectionConfig {
+    QString id; ///< Stable identifier; also the Secret Service lookup attribute.
+    QString name;
+
+    QString host = QStringLiteral("127.0.0.1");
+    int port = 5432;
+    QString database;
+    QString user;
+
+    SslMode sslMode = SslMode::Prefer;
+    Environment environment = Environment::Development;
+
+    /// Enforced at the session level and re-asserted before every execution.
+    /// Defence in depth, not a guarantee -- only a read-only database role is
+    /// authoritative. See docs/adr/0008.
+    bool readOnly = false;
+
+    /// Applied by our own timer, because libpq ignores the connect_timeout
+    /// parameter when the connection is driven with PQconnectPoll.
+    std::chrono::milliseconds connectTimeout{10000};
+
+    QMap<QString, QString> extraParameters;
+
+    [[nodiscard]] bool isValid() const;
+    [[nodiscard]] QString validationError() const;
+
+    /// "user@host:port/database" -- for window titles and log lines. Contains
+    /// no credential by construction.
+    [[nodiscard]] QString displayTarget() const;
+};
+
+/// The NULL-terminated keyword and value arrays that PQconnectStartParams wants,
+/// with storage that outlives the call.
+///
+/// A connection URI is never built. A URI containing a password ends up in log
+/// lines, error messages and crash dumps; the keyword/value form keeps the
+/// credential in one place we control. It never reaches argv or the environment
+/// either -- both are readable by other processes on the same machine.
+class ConnectionParameters {
+public:
+    ConnectionParameters() = default;
+    ~ConnectionParameters();
+
+    ConnectionParameters(const ConnectionParameters&) = delete;
+    ConnectionParameters& operator=(const ConnectionParameters&) = delete;
+    ConnectionParameters(ConnectionParameters&& other) noexcept;
+    ConnectionParameters& operator=(ConnectionParameters&& other) noexcept;
+
+    /// Builds the arrays. An empty password is omitted entirely rather than
+    /// passed as an empty string, so that .pgpass and peer authentication keep
+    /// working.
+    [[nodiscard]] static ConnectionParameters build(const ConnectionConfig& config,
+                                                    const QString& password);
+
+    [[nodiscard]] const char* const* keywords() const noexcept { return m_keywordPointers.data(); }
+    [[nodiscard]] const char* const* values() const noexcept { return m_valuePointers.data(); }
+
+    /// Every keyword present, in order. Used by tests and diagnostics.
+    [[nodiscard]] QStringList keywordList() const;
+
+    /// Renders the parameters with the password replaced. Safe to log; this is
+    /// the only rendering of a connection that anything is allowed to print.
+    [[nodiscard]] QString toRedactedString() const;
+
+private:
+    void rebuildPointers();
+    void wipeSecrets() noexcept;
+
+    std::vector<QByteArray> m_keywords;
+    std::vector<QByteArray> m_values;
+    std::vector<const char*> m_keywordPointers;
+    std::vector<const char*> m_valuePointers;
+
+    /// Index into m_values of the password entry, if there is one. Used to wipe
+    /// it on destruction and to redact it when printing.
+    std::size_t m_passwordIndex = kNoPassword;
+
+    static constexpr std::size_t kNoPassword = static_cast<std::size_t>(-1);
+};
+
+} // namespace bazashi::db

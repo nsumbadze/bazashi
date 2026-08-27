@@ -10,6 +10,7 @@
 # If a change needs one of these to link something else, the design is wrong.
 
 add_subdirectory(core)
+add_subdirectory(db)
 add_subdirectory(ui)
 
 add_executable(bazashi main.cpp)

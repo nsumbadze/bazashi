@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <QTest>
+
+#include "db/api/Capabilities.h"
+#include "db/api/ConnectionConfig.h"
+#include "support/TestSupport.h"
+
+using namespace bazashi::db;
+
+namespace {
+
+ConnectionConfig validConfig() {
+    ConnectionConfig config;
+    config.id = QStringLiteral("11111111-2222-3333-4444-555555555555");
+    config.name = QStringLiteral("local");
+    config.host = QStringLiteral("127.0.0.1");
+    config.port = 5432;
+    config.database = QStringLiteral("bazashi_test");
+    config.user = QStringLiteral("bazashi");
+    return config;
+}
+
+/// The value libpq would receive for a keyword, by walking the arrays exactly
+/// as libpq does.
+QString valueFor(const ConnectionParameters& parameters, const char* keyword) {
+    const char* const* keywords = parameters.keywords();
+    const char* const* values = parameters.values();
+    for (int i = 0; keywords[i] != nullptr; ++i) {
+        if (qstrcmp(keywords[i], keyword) == 0) {
+            return QString::fromUtf8(values[i]);
+        }
+    }
+    return {};
+}
+
+bool hasKeyword(const ConnectionParameters& parameters, const char* keyword) {
+    const char* const* keywords = parameters.keywords();
+    for (int i = 0; keywords[i] != nullptr; ++i) {
+        if (qstrcmp(keywords[i], keyword) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+class TestConnectionConfig : public QObject {
+    Q_OBJECT
+
+private slots:
+    void validationRejectsIncompleteConfigurations();
+    void displayTargetContainsNoCredential();
+    void arraysAreNullTerminatedForLibpq();
+    void coreParametersAreCarried();
+    void clientEncodingIsAlwaysUtf8();
+    void readOnlyIsAppliedAtConnectTime();
+    void readOnlyIsAbsentForWritableConnections();
+    void emptyPasswordIsOmittedEntirely();
+    void passwordIsPresentButNeverInADisplayString();
+    void extraParametersCannotSmuggleCredentialsOrOverrideReadOnly();
+    void movedParametersRemainUsable();
+    void serverVersionRenderingHandlesBothSchemes();
+    void compiledCapabilitiesMatchTheBuild();
+};
+
+void TestConnectionConfig::validationRejectsIncompleteConfigurations() {
+    QVERIFY(validConfig().isValid());
+
+    ConnectionConfig noHost = validConfig();
+    noHost.host = QStringLiteral("   ");
+    QVERIFY(!noHost.isValid());
+
+    ConnectionConfig badPort = validConfig();
+    badPort.port = 0;
+    QVERIFY(!badPort.isValid());
+    badPort.port = 70000;
+    QVERIFY(!badPort.isValid());
+
+    ConnectionConfig noDatabase = validConfig();
+    noDatabase.database.clear();
+    QVERIFY(!noDatabase.isValid());
+
+    ConnectionConfig noUser = validConfig();
+    noUser.user.clear();
+    QVERIFY(!noUser.isValid());
+
+    ConnectionConfig noTimeout = validConfig();
+    noTimeout.connectTimeout = std::chrono::milliseconds::zero();
+    QVERIFY(!noTimeout.isValid());
+}
+
+void TestConnectionConfig::displayTargetContainsNoCredential() {
+    QCOMPARE(validConfig().displayTarget(), QStringLiteral("bazashi@127.0.0.1:5432/bazashi_test"));
+}
+
+void TestConnectionConfig::arraysAreNullTerminatedForLibpq() {
+    // libpq walks the keyword array until it finds a null. A missing terminator
+    // is a read past the end of our storage, in a library we do not control.
+    const ConnectionParameters parameters =
+        ConnectionParameters::build(validConfig(), QStringLiteral("secret"));
+
+    const char* const* keywords = parameters.keywords();
+    const char* const* values = parameters.values();
+
+    int count = 0;
+    while (keywords[count] != nullptr) {
+        QVERIFY(values[count] != nullptr);
+        ++count;
+        QVERIFY2(count < 100, "keyword array is not null-terminated");
+    }
+    QVERIFY(count > 0);
+    QCOMPARE(values[count], nullptr);
+    QCOMPARE(count, parameters.keywordList().size());
+}
+
+void TestConnectionConfig::coreParametersAreCarried() {
+    ConnectionConfig config = validConfig();
+    config.sslMode = SslMode::VerifyFull;
+    const ConnectionParameters parameters = ConnectionParameters::build(config, QString());
+
+    QCOMPARE(valueFor(parameters, "host"), QStringLiteral("127.0.0.1"));
+    QCOMPARE(valueFor(parameters, "port"), QStringLiteral("5432"));
+    QCOMPARE(valueFor(parameters, "dbname"), QStringLiteral("bazashi_test"));
+    QCOMPARE(valueFor(parameters, "user"), QStringLiteral("bazashi"));
+    QCOMPARE(valueFor(parameters, "sslmode"), QStringLiteral("verify-full"));
+}
+
+void TestConnectionConfig::clientEncodingIsAlwaysUtf8() {
+    // The entire result pipeline treats cell bytes as UTF-8, and PostgreSQL
+    // counts error positions in characters. Neither assumption survives a
+    // different client encoding.
+    const ConnectionParameters parameters = ConnectionParameters::build(validConfig(), QString());
+    QCOMPARE(valueFor(parameters, "client_encoding"), QStringLiteral("UTF8"));
+}
+
+void TestConnectionConfig::readOnlyIsAppliedAtConnectTime() {
+    // Applied as a connect parameter, not only after connect, so there is no
+    // window in which a write could be issued on a connection the user marked
+    // read-only.
+    ConnectionConfig config = validConfig();
+    config.readOnly = true;
+    const ConnectionParameters parameters = ConnectionParameters::build(config, QString());
+
+    QCOMPARE(valueFor(parameters, "options"),
+             QStringLiteral("-c default_transaction_read_only=on"));
+}
+
+void TestConnectionConfig::readOnlyIsAbsentForWritableConnections() {
+    const ConnectionParameters parameters = ConnectionParameters::build(validConfig(), QString());
+    QVERIFY(!hasKeyword(parameters, "options"));
+}
+
+void TestConnectionConfig::emptyPasswordIsOmittedEntirely() {
+    // Passing an empty string would break .pgpass, peer and trust
+    // authentication, all of which are normal ways to reach a local database.
+    const ConnectionParameters parameters = ConnectionParameters::build(validConfig(), QString());
+    QVERIFY(!hasKeyword(parameters, "password"));
+}
+
+void TestConnectionConfig::passwordIsPresentButNeverInADisplayString() {
+    const QString password = bazashi::test::uniqueTestPassword();
+    const ConnectionParameters parameters = ConnectionParameters::build(validConfig(), password);
+
+    QCOMPARE(valueFor(parameters, "password"), password);
+
+    const QString rendered = parameters.toRedactedString();
+    QVERIFY2(!rendered.contains(password), qPrintable(rendered));
+    QVERIFY(rendered.contains(QStringLiteral("password=<redacted>")));
+    // Everything else is still legible, or the redacted form would be useless
+    // for diagnosing a connection problem.
+    QVERIFY(rendered.contains(QStringLiteral("host=127.0.0.1")));
+    QVERIFY(rendered.contains(QStringLiteral("dbname=bazashi_test")));
+}
+
+void TestConnectionConfig::extraParametersCannotSmuggleCredentialsOrOverrideReadOnly() {
+    ConnectionConfig config = validConfig();
+    config.readOnly = true;
+    config.extraParameters.insert(QStringLiteral("password"), QStringLiteral("from-extras"));
+    config.extraParameters.insert(QStringLiteral("options"), QStringLiteral("-c foo=bar"));
+    config.extraParameters.insert(QStringLiteral("application_name"), QStringLiteral("bazashi"));
+
+    const ConnectionParameters parameters = ConnectionParameters::build(config, QString());
+
+    // A password in extraParameters would be persisted to the workspace file,
+    // which is the exact thing ADR-0004 forbids.
+    QVERIFY(!hasKeyword(parameters, "password"));
+    // A second "options" would silently replace the read-only enforcement.
+    QCOMPARE(valueFor(parameters, "options"),
+             QStringLiteral("-c default_transaction_read_only=on"));
+    // Harmless extras still pass through.
+    QCOMPARE(valueFor(parameters, "application_name"), QStringLiteral("bazashi"));
+}
+
+void TestConnectionConfig::movedParametersRemainUsable() {
+    // The pointer arrays index into the object's own storage, so a move has to
+    // rebuild them. Handing libpq pointers into a moved-from vector would be a
+    // use-after-free that only shows up under load.
+    const QString password = bazashi::test::uniqueTestPassword();
+    ConnectionParameters source = ConnectionParameters::build(validConfig(), password);
+    const ConnectionParameters moved = std::move(source);
+
+    QCOMPARE(valueFor(moved, "host"), QStringLiteral("127.0.0.1"));
+    QCOMPARE(valueFor(moved, "password"), password);
+    QVERIFY(!moved.toRedactedString().contains(password));
+}
+
+void TestConnectionConfig::serverVersionRenderingHandlesBothSchemes() {
+    Capabilities modern;
+    modern.serverVersionNum = 180006;
+    QCOMPARE(modern.serverVersionString(), QStringLiteral("18.6"));
+
+    Capabilities minimum;
+    minimum.serverVersionNum = 130023;
+    QCOMPARE(minimum.serverVersionString(), QStringLiteral("13.23"));
+
+    // PostgreSQL changed its versioning scheme at 10; 90624 is 9.6.24, not 9.624.
+    Capabilities legacy;
+    legacy.serverVersionNum = 90624;
+    QCOMPARE(legacy.serverVersionString(), QStringLiteral("9.6.24"));
+
+    Capabilities unknown;
+    QCOMPARE(unknown.serverVersionString(), QStringLiteral("unknown"));
+}
+
+void TestConnectionConfig::compiledCapabilitiesMatchTheBuild() {
+    const Capabilities capabilities = Capabilities::forCompiledLibpq();
+    QCOMPARE(capabilities.asyncCancel, BAZASHI_LIBPQ_ASYNC_CANCEL != 0);
+    QCOMPARE(capabilities.chunkedRows, BAZASHI_LIBPQ_CHUNK_MODE != 0);
+}
+
+QTEST_GUILESS_MAIN(TestConnectionConfig)
+#include "tst_connectionconfig.moc"
