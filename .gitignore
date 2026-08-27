@@ -9,5 +9,10 @@ compile_commands.json
 *.o
 *.a
 *.so
-core
 .DS_Store
+
+# Core dumps. Anchored and suffixed on purpose: a bare "core" rule silently
+# excludes src/core/, which is exactly what it did before this was fixed.
+/core
+core.[0-9]*
+vgcore.*
