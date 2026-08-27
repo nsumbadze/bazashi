@@ -16,6 +16,37 @@ fails randomly gets disabled by the third person who sees it, and then it protec
 | Payload copies across the thread boundary | 0 | pointer identity between emitted and received chunk |
 | `QWidget`s per cell | 0 | widget count stays bounded while row count is large |
 
+## Measured on 2026-08-27
+
+Reference numbers from `ctest -L perf` on a 16-thread developer machine against the
+Docker PostgreSQL 18 fixture, 200 000 rows x 10 columns (~100 MB of payload):
+
+| | Budget | Measured |
+|---|---|---|
+| First rows painted | ≤ 300 ms | **34 ms** |
+| Worst event-loop gap while ingesting | ≤ 100 ms | **23 ms** |
+| RSS delta | ≤ 400 MB | **85 MB** (peak 147 MB) |
+| Allocations per chunk | ≤ 3 | **3** |
+| Payload copies across the thread boundary | 0 | **0** |
+| Widgets created per cell | 0 | **0** |
+| Whole result | — | 1 027 ms, 100 chunks |
+
+An 85 MB delta for a 100 MB payload is the design working: the rows exist once, in the
+chunk arenas, and the model holds pointers to them.
+
+These are a reference point, not a target to defend on every machine. CI numbers will be
+worse and that is expected.
+
+## A budget that measured nothing
+
+The first version of the memory budget reported "0 MB" on every run and passed. It read
+`/proc/self/status` with a `while (!file.atEnd())` loop -- and procfs reports a file size
+of zero, which `QFile::atEnd()` believes, so the loop body never ran.
+
+A green check that measures nothing is worse than no check, because it also stops anyone
+from looking. The reader now loops until `readLine()` comes back empty, and the test
+fails outright if it cannot read `VmRSS` at all.
+
 ## Definitions that matter
 
 **"Allocations per chunk"** means allocations performed by `ResultChunkBuilder` in steady

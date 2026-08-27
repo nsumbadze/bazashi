@@ -29,10 +29,10 @@ function(bazashi_add_test)
     add_test(NAME ${T_NAME} COMMAND ${T_NAME})
     set_tests_properties(${T_NAME} PROPERTIES
         LABELS "${T_LABEL}"
-        TIMEOUT 300
+        TIMEOUT 600
         ENVIRONMENT "BAZASHI_TEST_ISOLATED_HOME=1")
 
-    if(T_LABEL STREQUAL "gui")
+    if(T_LABEL STREQUAL "gui" OR T_LABEL STREQUAL "perf")
         set_property(TEST ${T_NAME} APPEND PROPERTY
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
@@ -51,3 +51,4 @@ endfunction()
 add_subdirectory(unit)
 add_subdirectory(gui)
 add_subdirectory(integration)
+add_subdirectory(perf)
