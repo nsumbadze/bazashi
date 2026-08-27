@@ -93,6 +93,10 @@ Logical results are tracked by **terminal status and command tag**, never by cou
 `PgSession` is a `QObject` on a database I/O thread owning one `PGconn`. Readiness comes
 from `QSocketNotifier`; **deadlines come from `QTimer` only**.
 
+One documented exception: libpq resolves host names inside `PQconnectStartParams`,
+which blocks unless `hostaddr` is supplied. A slow resolver stalls the I/O thread and
+every session on it. See ADR-0007; moving resolution off the reactor is Phase 1 work.
+
 `PQsocketPoll` is deliberately unused — it blocks, and sessions share a thread, so it
 would stall unrelated connections. Note also that `connect_timeout` is ignored when using
 `PQconnectPoll`, so the connect deadline is ours to implement.

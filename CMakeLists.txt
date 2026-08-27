@@ -43,7 +43,7 @@ include(Branding)
 # updating docs/06-development.md and the CI matrix.
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
 if(BAZASHI_BUILD_TESTS)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Test Network)
     enable_testing()
 endif()
 

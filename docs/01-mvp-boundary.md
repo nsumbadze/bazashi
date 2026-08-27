@@ -50,6 +50,11 @@ commands — is the first item of Phase 1.
 metadata session. Two tabs on the same connection queue; the UI shows the waiting state
 rather than hiding it.
 
+**Host-name resolution blocks the I/O thread.** libpq resolves names inside
+`PQconnectStartParams`, and its documentation states that non-blocking connect
+requires `hostaddr`. A slow resolver therefore stalls the sessions sharing that
+thread. Everything after resolution is fully non-blocking.
+
 **Results are memory-resident.** Server-side cursors for genuinely unbounded results are
 Phase 1 work.
 

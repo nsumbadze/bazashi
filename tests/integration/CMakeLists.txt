@@ -6,3 +6,7 @@
 bazashi_add_test(NAME tst_harness LABEL integration
     SOURCES tst_harness.cpp
     LIBS Libpq::Libpq)
+
+bazashi_add_test(NAME tst_pgconnect LABEL integration
+    SOURCES tst_pgconnect.cpp PgTestFixture.cpp
+    LIBS bazashi_db bazashi_core)

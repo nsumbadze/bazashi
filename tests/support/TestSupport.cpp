@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QRandomGenerator>
 
 namespace bazashi::test {
@@ -73,6 +74,67 @@ QString uniqueTestPassword() {
     return QStringLiteral("bazashi-secret-%1%2")
         .arg(rng->generate64(), 16, 16, QLatin1Char('0'))
         .arg(rng->generate64(), 16, 16, QLatin1Char('0'));
+}
+
+bool waitForCount(QSignalSpy& spy, int count, int timeoutMs) {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (spy.count() < count) {
+        const int remaining = timeoutMs - static_cast<int>(elapsed.elapsed());
+        if (remaining <= 0) {
+            return false;
+        }
+        // wait() returning false only means "no signal in this slice"; the loop
+        // re-checks the count rather than trusting that return value.
+        spy.wait(qMin(remaining, 100));
+    }
+    return true;
+}
+
+} // namespace bazashi::test
+
+// --- SilentTcpServer -------------------------------------------------------
+
+#include <QTcpServer>
+#include <QTcpSocket>
+
+namespace bazashi::test {
+
+class SilentTcpServer::Impl : public QObject {
+public:
+    Impl() {
+        // Sockets are kept alive deliberately. Closing them would give the
+        // client a clean "connection reset" instead of the stall the test needs.
+        QObject::connect(&server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket* socket = server.nextPendingConnection()) {
+                accepted.push_back(socket);
+            }
+        });
+        server.listen(QHostAddress::LocalHost, 0);
+    }
+
+    ~Impl() override {
+        for (QTcpSocket* socket : accepted) {
+            socket->abort();
+        }
+        server.close();
+    }
+
+    QTcpServer server;
+    std::vector<QTcpSocket*> accepted;
+};
+
+SilentTcpServer::SilentTcpServer()
+    : m_impl(std::make_unique<Impl>()) {}
+
+SilentTcpServer::~SilentTcpServer() = default;
+
+bool SilentTcpServer::isListening() const {
+    return m_impl->server.isListening();
+}
+
+quint16 SilentTcpServer::port() const {
+    return m_impl->server.serverPort();
 }
 
 } // namespace bazashi::test

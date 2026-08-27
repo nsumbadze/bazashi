@@ -5,18 +5,17 @@
 add_library(bazashi_db STATIC
     api/Capabilities.cpp
     api/ConnectionConfig.cpp
+    pg/PgError.cpp
+    pg/PgSession.cpp
 )
 
 target_include_directories(bazashi_db PUBLIC "${CMAKE_SOURCE_DIR}/src")
+# libpq is PUBLIC because PgSession.h owns a PGconn through PgRaii.h, so anything
+# that holds a session needs the header. That makes the include path reachable
+# from bazashi_ui transitively, which linkage alone cannot prevent -- so the
+# "ui never touches libpq" rule is enforced by tst_layering, which scans the
+# sources, rather than being left to good intentions.
 target_link_libraries(bazashi_db
-    PUBLIC  bazashi_core Qt6::Core
-    PRIVATE Libpq::Libpq)
-
-# Capabilities::forCompiledLibpq needs the BAZASHI_LIBPQ_* definitions, and so
-# does anything that branches on them. They come from the imported target, which
-# is private -- so re-export just the definitions, not the include path or the
-# library itself. bazashi_ui must never be able to include libpq-fe.h.
-get_target_property(_libpq_defs Libpq::Libpq INTERFACE_COMPILE_DEFINITIONS)
-target_compile_definitions(bazashi_db PUBLIC ${_libpq_defs})
+    PUBLIC bazashi_core Qt6::Core Libpq::Libpq)
 
 bazashi_set_warnings(bazashi_db)

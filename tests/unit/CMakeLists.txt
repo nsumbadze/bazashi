@@ -7,3 +7,8 @@ bazashi_add_test(NAME tst_error LABEL unit
 bazashi_add_test(NAME tst_connectionconfig LABEL unit
     SOURCES tst_connectionconfig.cpp
     LIBS bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_layering LABEL unit
+    SOURCES tst_layering.cpp
+    LIBS bazashi_core)
+target_compile_definitions(tst_layering PRIVATE "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")

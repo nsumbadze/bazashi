@@ -56,5 +56,25 @@ PY
 mapfile -t files < <(find src -type f -name '*.cpp' | sort)
 
 echo "clang-tidy over ${#files[@]} files (build: $build_dir)"
-"$tidy" -p "$filtered_dir" --quiet "${files[@]}"
-echo "clang-tidy ok"
+
+# clang-tidy exits 0 for any check not listed in WarningsAsErrors, so its exit
+# code alone would report success while printing warnings. Count them.
+output_file="$filtered_dir/output.txt"
+set +e
+"$tidy" -p "$filtered_dir" --quiet "${files[@]}" 2>&1 | tee "$output_file"
+tidy_status=${PIPESTATUS[0]}
+set -e
+
+warnings=$(grep -cE '^[^ ].*: (warning|error): ' "$output_file" || true)
+
+if [[ "$tidy_status" -ne 0 ]]; then
+    echo "clang-tidy FAILED (a WarningsAsErrors check fired)" >&2
+    exit "$tidy_status"
+fi
+
+if [[ "$warnings" -gt 0 ]]; then
+    echo "clang-tidy: $warnings warning(s)" >&2
+    exit 1
+fi
+
+echo "clang-tidy clean (${#files[@]} files, 0 warnings)"

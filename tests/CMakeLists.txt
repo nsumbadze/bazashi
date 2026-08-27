@@ -15,7 +15,7 @@ add_library(bazashi_test_support STATIC
     support/TestSupport.cpp
 )
 target_include_directories(bazashi_test_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(bazashi_test_support PUBLIC Qt6::Core Qt6::Test)
+target_link_libraries(bazashi_test_support PUBLIC Qt6::Core Qt6::Network Qt6::Test)
 bazashi_set_warnings(bazashi_test_support)
 
 # bazashi_add_test(NAME tst_thing LABEL unit SOURCES ... LIBS ...)

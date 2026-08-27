@@ -34,6 +34,25 @@ non-blocking operation: after `PQsendQueryParams` the output buffer must be flus
 `connect_timeout` is **ignored** when using `PQconnectPoll`, so the connect deadline is
 ours to implement with a `QTimer`. Nothing in libpq will do it for us.
 
+## One thing that *does* still block, stated rather than hidden
+
+libpq resolves host names inside `PQconnectStartParams`. Its own documentation is
+explicit that `PQconnectStart`/`PQconnectPoll` avoid blocking only if the `hostaddr`
+parameter is used to prevent DNS queries. A slow or unreachable resolver therefore
+stalls the I/O thread -- and every session sharing it -- for the duration of the lookup.
+
+This is a real hole in the "nothing blocks" claim and is recorded rather than papered
+over. Two consequences follow:
+
+* A host name that does not resolve fails **synchronously**, from
+  `PQconnectStartParams`, before the state machine has left `Disconnected`. An early
+  version of `failOpen` inferred "an open is in flight" from the state and silently
+  swallowed exactly this error; `PgSession` now tracks it with an explicit flag, and
+  an integration test covers the unresolvable-host path.
+* Resolving names on a helper thread, or passing `hostaddr` for already-resolved
+  hosts, is Phase 1 work. It is listed in the known limitations rather than implied
+  to be solved.
+
 ## Races that must be handled, not hoped away
 
 * A successful cancel dispatch does **not** mean the query was cancelled. The main channel

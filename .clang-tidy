@@ -1,5 +1,9 @@
 ---
-# Curated rather than exhaustive. Checks that would fire constantly on correct
+# Curated rather than exhaustive.
+#
+# readability-redundant-access-specifiers is off because Qt requires a separate
+# `public slots:` section; moc will not see slots declared under a plain
+# `public:`, so the "redundant" specifier is load-bearing. Checks that would fire constantly on correct
 # Qt code are disabled explicitly with the reason, so nobody re-enables them
 # and then adds NOLINT everywhere.
 Checks: >
@@ -21,7 +25,8 @@ Checks: >
   -readability-function-cognitive-complexity,
   -readability-braces-around-statements,
   -readability-implicit-bool-conversion,
-  -performance-avoid-endl
+  -performance-avoid-endl,
+  -readability-redundant-access-specifiers
 
 # Failing the build on the whole list would stall on style. These are the ones
 # that indicate a real defect.

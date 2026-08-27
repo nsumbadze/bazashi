@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
+#include <QtGlobal>
 
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace bazashi::test {
 
@@ -48,6 +51,15 @@ private:
 /// positive the moment anyone grepped the tree.
 [[nodiscard]] QString uniqueTestPassword();
 
+/// Waits until a spy has at least `count` records.
+///
+/// QSignalSpy::wait() returns false when the signal was emitted *before* the
+/// call, which makes it the wrong tool for anything that may complete
+/// synchronously -- and libpq does report some failures synchronously, an
+/// unresolvable host being the usual one. Using wait() alone turns "failed
+/// immediately, exactly as intended" into a test failure.
+[[nodiscard]] bool waitForCount(QSignalSpy& spy, int count, int timeoutMs = 10000);
+
 } // namespace bazashi::test
 
 /// Entry point for an integration test binary.
@@ -69,3 +81,31 @@ private:
         TestClass testObject;                                                                      \
         return QTest::qExec(&testObject, argc, argv);                                              \
     }
+
+namespace bazashi::test {
+
+/// A TCP server that accepts connections and then says nothing, ever.
+///
+/// Connect-timeout behaviour has to be tested against something that reliably
+/// stalls. A blackhole IP address depends on the machine's network and firewall
+/// and is flaky on CI; a container that is merely slow is not deterministic
+/// either. A local socket that completes the TCP handshake and then never
+/// speaks PostgreSQL stalls the connection at exactly the point we want to
+/// measure, on every machine, every time.
+class SilentTcpServer {
+public:
+    SilentTcpServer();
+    ~SilentTcpServer();
+
+    SilentTcpServer(const SilentTcpServer&) = delete;
+    SilentTcpServer& operator=(const SilentTcpServer&) = delete;
+
+    [[nodiscard]] bool isListening() const;
+    [[nodiscard]] quint16 port() const;
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace bazashi::test
