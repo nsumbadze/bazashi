@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "db/pg/PgBlockingWorker.h"
 #include "db/pg/PgError.h"
 
 namespace bazashi::db::pg {
@@ -96,16 +97,16 @@ void PgSession::setState(State state) {
 // would advertise that the session is unaffected by the call, which is the
 // opposite of true.
 // NOLINTNEXTLINE(readability-make-member-function-const)
-void PgSession::ensureChannel(Channel& channel, int fd) {
+void PgSession::ensureChannel(Channel& channel, int fd, ChannelSlot slot) {
     if (channel.fd == fd && channel.readNotifier) {
         return;
     }
 
-    // The descriptor genuinely changes during connection setup -- libpq opens a
-    // new socket when it moves on to the next address of a multi-host target,
-    // and the cancel connection has its own socket entirely. Notifiers bound to
-    // the old descriptor would either never fire or fire on a reused fd
-    // belonging to something else.
+    // The descriptor genuinely changes: libpq opens a new socket when it moves
+    // on to the next address of a multi-host target, and PQcancelSocket can
+    // report a different descriptor between polls. Notifiers bound to the old
+    // one would either never fire or fire on a reused fd belonging to something
+    // else entirely.
     channel.readNotifier.reset();
     channel.writeNotifier.reset();
     channel.fd = fd;
@@ -119,14 +120,8 @@ void PgSession::ensureChannel(Channel& channel, int fd) {
     channel.readNotifier->setEnabled(false);
     channel.writeNotifier->setEnabled(false);
 
-    connect(channel.readNotifier.get(),
-            &QSocketNotifier::activated,
-            this,
-            &PgSession::onMainChannelActivity);
-    connect(channel.writeNotifier.get(),
-            &QSocketNotifier::activated,
-            this,
-            &PgSession::onMainChannelActivity);
+    connect(channel.readNotifier.get(), &QSocketNotifier::activated, this, slot);
+    connect(channel.writeNotifier.get(), &QSocketNotifier::activated, this, slot);
 }
 
 void PgSession::disarm(Channel& channel) {
@@ -222,7 +217,7 @@ void PgSession::open(bazashi::db::ConnectionConfig config, const QString& passwo
     // answers a GUC query has not finished connecting either.
     m_openDeadline.start(static_cast<int>(m_config.connectTimeout.count()));
 
-    ensureChannel(m_main, PQsocket(m_conn.get()));
+    ensureChannel(m_main, PQsocket(m_conn.get()), &PgSession::onMainChannelActivity);
 
     // The documented loop says to behave as though PQconnectPoll had last
     // returned PGRES_POLLING_WRITING, so the first thing to wait for is the
@@ -240,7 +235,7 @@ void PgSession::driveConnect() {
 
     // Re-read the descriptor after every poll: it changes when libpq gives up
     // on one address of a multi-host target and opens a socket to the next.
-    ensureChannel(m_main, PQsocket(m_conn.get()));
+    ensureChannel(m_main, PQsocket(m_conn.get()), &PgSession::onMainChannelActivity);
 
     switch (status) {
     case PGRES_POLLING_READING:
@@ -890,6 +885,142 @@ void PgSession::failExecution(core::Error error, ResultState state) {
     emit resultFinished(executionId, summary);
 }
 
+// --- cancellation ----------------------------------------------------------
+
+void PgSession::cancel(quint64 executionId) {
+    Q_ASSERT(thread() == QThread::currentThread());
+
+    // Everything below is a deliberate no-op rather than an error. Cancelling
+    // something that already finished, or cancelling twice because the user hit
+    // Escape twice, is normal behaviour and must not disturb anything.
+    if (!m_execution.has_value() || m_execution->request.executionId != executionId) {
+        return;
+    }
+    if (m_execution->cancelRequested) {
+        return;
+    }
+    if (m_state != State::FlushingQuery && m_state != State::ReadingResults) {
+        return;
+    }
+
+    m_execution->cancelRequested = true;
+    setState(State::Cancelling);
+    dispatchCancel();
+}
+
+void PgSession::dispatchCancel() {
+    if (!m_conn || !m_execution.has_value()) {
+        return;
+    }
+
+    const quint64 executionId = m_execution->request.executionId;
+
+#if BAZASHI_LIBPQ_ASYNC_CANCEL && !BAZASHI_FORCE_LEGACY_CANCEL
+    // libpq 17+: the cancel request is itself a non-blocking connection, with
+    // its own socket, polled exactly like the main one.
+    m_cancelConn.reset(PQcancelCreate(m_conn.get()));
+    if (!m_cancelConn) {
+        onCancelDispatched(false, QStringLiteral("Could not create a cancel connection."));
+        return;
+    }
+
+    if (PQcancelStart(m_cancelConn.get()) == 0) {
+        const char* message = PQcancelErrorMessage(m_cancelConn.get());
+        onCancelDispatched(false,
+                           message != nullptr ? QString::fromUtf8(message).trimmed() : QString());
+        return;
+    }
+
+    ensureChannel(
+        m_cancel, PQcancelSocket(m_cancelConn.get()), &PgSession::onCancelChannelActivity);
+    // Same convention as PQconnectPoll: behave as though the last poll returned
+    // PGRES_POLLING_WRITING.
+    armWrite(m_cancel);
+#else
+    // libpq 14-16: PQcancel blocks, so it runs on the shared blocking worker.
+    // Never on this thread -- other sessions live here.
+    PgCancelPtr token(PQgetCancel(m_conn.get()));
+
+    PgBlockingWorker& worker = PgBlockingWorker::shared();
+    connect(
+        &worker,
+        &PgBlockingWorker::cancelDispatched,
+        this,
+        [this, executionId](quint64 id, bool delivered, const QString& message) {
+            if (id == executionId) {
+                onCancelDispatched(delivered, message);
+            }
+        },
+        Qt::SingleShotConnection);
+
+    worker.requestCancel(executionId, std::move(token));
+#endif
+    Q_UNUSED(executionId);
+}
+
+void PgSession::onCancelChannelActivity() {
+    driveCancelPoll();
+}
+
+void PgSession::driveCancelPoll() {
+#if BAZASHI_LIBPQ_ASYNC_CANCEL && !BAZASHI_FORCE_LEGACY_CANCEL
+    disarm(m_cancel);
+    if (!m_cancelConn) {
+        return;
+    }
+
+    const PostgresPollingStatusType status = PQcancelPoll(m_cancelConn.get());
+
+    // Re-read the descriptor after every poll; PQcancelSocket can report a
+    // different one as the request progresses.
+    ensureChannel(
+        m_cancel, PQcancelSocket(m_cancelConn.get()), &PgSession::onCancelChannelActivity);
+
+    switch (status) {
+    case PGRES_POLLING_READING:
+        armRead(m_cancel);
+        return;
+    case PGRES_POLLING_WRITING:
+        armWrite(m_cancel);
+        return;
+    case PGRES_POLLING_OK:
+        onCancelDispatched(true, QString());
+        return;
+    case PGRES_POLLING_FAILED:
+    case PGRES_POLLING_ACTIVE:
+    default: {
+        const char* message = PQcancelErrorMessage(m_cancelConn.get());
+        onCancelDispatched(false,
+                           message != nullptr ? QString::fromUtf8(message).trimmed() : QString());
+        return;
+    }
+    }
+#endif
+}
+
+void PgSession::onCancelDispatched(bool delivered, const QString& errorMessage) {
+    releaseCancelConnection();
+
+    if (m_execution.has_value() && !delivered) {
+        m_execution->cancelDispatchFailed = true;
+        m_execution->cancelDispatchError = errorMessage;
+    }
+
+    // Delivered is not cancelled. The server may have finished the query before
+    // the request arrived, or may ignore it entirely. The main connection still
+    // has to produce a terminal result, and only SQLSTATE 57014 proves anything.
+    if (m_state == State::Cancelling) {
+        setState(State::DrainingAfterCancel);
+    }
+}
+
+void PgSession::releaseCancelConnection() {
+    releaseChannel(m_cancel);
+#if BAZASHI_LIBPQ_ASYNC_CANCEL
+    m_cancelConn.reset();
+#endif
+}
+
 // --- failure and teardown --------------------------------------------------
 
 void PgSession::onConnectDeadline() {
@@ -920,6 +1051,7 @@ void PgSession::failOpen(core::Error error) {
 void PgSession::teardown() {
     m_openDeadline.stop();
     releaseChannel(m_main);
+    releaseCancelConnection();
     m_pump = Pump::None;
     m_setupSteps.clear();
     m_setupIndex = 0;
@@ -940,6 +1072,23 @@ void PgSession::close() {
     // happens when the user quits while a slow server is still handshaking.
     setState(State::Closing);
     m_openInFlight = false;
+
+    // Ask the server to stop before dropping the socket.
+    //
+    // PQfinish alone is not enough: PostgreSQL only notices a disconnected
+    // client the next time the backend tries to write, so a `SELECT
+    // pg_sleep(30)` keeps a backend busy for the full thirty seconds after the
+    // user has quit. A PGcancel token is a self-contained snapshot -- it stays
+    // valid after PQfinish -- so it can be handed to the blocking worker and
+    // forgotten about. Best effort by design: we are shutting down and there is
+    // nothing left to poll an asynchronous cancel with.
+    if (m_execution.has_value() && m_conn && (m_state == State::Closing || m_pump != Pump::None)) {
+        PgCancelPtr token(PQgetCancel(m_conn.get()));
+        if (token) {
+            PgBlockingWorker::shared().requestCancel(m_execution->request.executionId,
+                                                     std::move(token));
+        }
+    }
 
     // A caller waiting on resultFinished must not be left waiting forever
     // because someone else closed the connection underneath them.

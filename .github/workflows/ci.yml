@@ -147,6 +147,48 @@ jobs:
         # paint deadline with no product regression. See
         # docs/07-performance-budgets.md.
 
+  # The pre-17 cancellation path forced on against a modern libpq. The libpq 16
+  # matrix job covers it too, but only there; this makes the fallback buildable
+  # and testable anywhere, which is what stops it rotting between releases.
+  legacy-cancel:
+    name: legacy cancel path
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: bazashi
+          POSTGRES_PASSWORD: bazashi
+          POSTGRES_DB: bazashi_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bazashi -d bazashi_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake qt6-base-dev \
+            libpq-dev libsqlite3-dev libsecret-1-dev pkg-config postgresql-client
+      - name: Seed the test database
+        env:
+          PGPASSWORD: bazashi
+        run: |
+          psql -h 127.0.0.1 -p 5432 -U bazashi -d bazashi_test \
+               -v ON_ERROR_STOP=1 -f docker/initdb/01-seed.sql
+      - name: Configure
+        run: cmake --preset legacy-cancel
+      - name: Build
+        run: cmake --build --preset legacy-cancel
+      - name: Integration tests
+        env:
+          BAZASHI_TEST_PG_DSN: postgresql://bazashi:bazashi@127.0.0.1:5432/bazashi_test
+        run: ctest --preset legacy-cancel -L integration
+
   tidy:
     name: clang-tidy
     runs-on: ubuntu-24.04

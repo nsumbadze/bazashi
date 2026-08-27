@@ -33,6 +33,13 @@ option(BAZASHI_BUILD_TESTS    "Build the test suites"                        ON)
 option(BAZASHI_WERROR         "Treat compiler warnings as errors"            OFF)
 option(BAZASHI_SANITIZE       "Enable address and undefined-behaviour sanitizers" OFF)
 
+# Forces the pre-17 PQgetCancel/PQcancel path even when libpq provides the
+# asynchronous API. Without this the fallback would only ever be exercised by
+# the one CI job that installs an old libpq, and would rot on every developer
+# machine. With it, `cmake --preset legacy-cancel` tests the same code anywhere.
+option(BAZASHI_FORCE_LEGACY_CANCEL
+       "Use the blocking PQcancel path even when libpq 17+ is available" OFF)
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
 include(Branding)
@@ -61,9 +68,21 @@ if(BAZASHI_WITH_LIBSECRET)
     endif()
 endif()
 
+if(BAZASHI_FORCE_LEGACY_CANCEL)
+    add_compile_definitions(BAZASHI_FORCE_LEGACY_CANCEL=1)
+else()
+    add_compile_definitions(BAZASHI_FORCE_LEGACY_CANCEL=0)
+endif()
+
 if(BAZASHI_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
+endif()
+
+if(BAZASHI_FORCE_LEGACY_CANCEL OR NOT LIBPQ_HAS_ASYNC_CANCEL)
+    set(_bazashi_cancel_path "blocking PQcancel (pre-17 fallback)")
+else()
+    set(_bazashi_cancel_path "async PQcancelCreate")
 endif()
 
 add_subdirectory(src)
@@ -80,6 +99,7 @@ message(STATUS "  Qt            : ${Qt6_VERSION}")
 message(STATUS "  libpq         : ${Libpq_VERSION} (async cancel: ${LIBPQ_HAS_ASYNC_CANCEL}, chunked rows: ${LIBPQ_HAS_CHUNK_MODE})")
 message(STATUS "  SQLite        : ${SQLite3_VERSION}")
 message(STATUS "  libsecret     : ${BAZASHI_WITH_LIBSECRET}")
+message(STATUS "  cancel path   : ${_bazashi_cancel_path}")
 message(STATUS "  tests         : ${BAZASHI_BUILD_TESTS}")
 message(STATUS "  warnings fatal: ${BAZASHI_WERROR}")
 message(STATUS "")

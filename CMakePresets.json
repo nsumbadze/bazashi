@@ -33,6 +33,15 @@
       }
     },
     {
+      "name": "legacy-cancel",
+      "inherits": "base",
+      "displayName": "Debug build forcing the pre-17 blocking cancel path",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "BAZASHI_FORCE_LEGACY_CANCEL": "ON"
+      }
+    },
+    {
       "name": "asan",
       "inherits": "base",
       "displayName": "Debug build with address and UB sanitizers",
@@ -46,6 +55,7 @@
     { "name": "dev", "configurePreset": "dev" },
     { "name": "release", "configurePreset": "release" },
     { "name": "ci", "configurePreset": "ci" },
+    { "name": "legacy-cancel", "configurePreset": "legacy-cancel" },
     { "name": "asan", "configurePreset": "asan" }
   ],
   "testPresets": [
@@ -58,6 +68,12 @@
     {
       "name": "ci",
       "configurePreset": "ci",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "legacy-cancel",
+      "configurePreset": "legacy-cancel",
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
     },

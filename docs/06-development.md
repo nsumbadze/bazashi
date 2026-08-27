@@ -29,7 +29,16 @@ cmake --build --preset dev
 ```
 
 Presets: `dev` (Debug), `release` (RelWithDebInfo), `ci` (Debug + `-Werror`),
-`asan` (Debug + address/UB sanitizers).
+`asan` (Debug + address/UB sanitizers), `legacy-cancel` (forces the pre-17 blocking
+cancellation path even on a modern libpq).
+
+`legacy-cancel` exists so the fallback code is testable on a machine that has libpq 18.
+Without it that path would only ever run in one CI job, and would rot:
+
+```sh
+cmake --preset legacy-cancel && cmake --build --preset legacy-cancel
+BAZASHI_TEST_PG_DSN=... ctest --preset legacy-cancel -L integration
+```
 
 ## Tests
 

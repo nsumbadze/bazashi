@@ -60,6 +60,12 @@ over. Two consequences follow:
 * Cancel after completion, and repeated cancel, are guarded by a monotonic execution id.
   Late results are dropped **by id**, not by state.
 * Connection loss mid-query becomes `Failed`, with chunks preserved as `Partial`.
+* **Closing a connection cancels first.** `PQfinish` alone does not stop a running
+  query: PostgreSQL only notices a disconnected client the next time the backend
+  tries to write, so `SELECT pg_sleep(30)` keeps a backend busy for thirty seconds
+  after the user has quit. A `PGcancel` token is self-contained and stays valid after
+  `PQfinish`, so close hands one to the blocking worker and forgets about it. Found by
+  a test that saw a leftover backend, not by review.
 
 ## Cost
 

@@ -78,6 +78,18 @@ public slots:
     /// queueing is the connection layer's job, not the session's.
     void execute(bazashi::db::ExecuteRequest request);
 
+    /// Asks the server to cancel the identified execution.
+    ///
+    /// Takes an id, not "the current query": a cancel that arrives just as one
+    /// statement finishes must not be able to kill the *next* one. A mismatched
+    /// or stale id is ignored, which also makes cancel-after-completion and
+    /// repeated cancel harmless by construction.
+    ///
+    /// Returning from this does not mean the query stopped. It means the
+    /// request was sent. The proof is SQLSTATE 57014 arriving on the main
+    /// connection, and the session is not idle until it does.
+    void cancel(quint64 executionId);
+
 signals:
     void opened(bazashi::db::Capabilities capabilities);
 
@@ -152,13 +164,19 @@ private:
         bool producedRows = false;
         int terminalResults = 0;
         bool rolledBackDanglingTransaction = false;
+        bool cancelRequested = false;
+        /// The request could not be delivered. The query then runs to
+        /// completion, and saying so is more useful than pretending otherwise.
+        bool cancelDispatchFailed = false;
+        QString cancelDispatchError;
 
         core::Error error;
     };
 
     void setState(State state);
 
-    void ensureChannel(Channel& channel, int fd);
+    using ChannelSlot = void (PgSession::*)();
+    void ensureChannel(Channel& channel, int fd, ChannelSlot slot);
     static void disarm(Channel& channel);
     static void armRead(Channel& channel);
     static void armWrite(Channel& channel);
@@ -166,6 +184,12 @@ private:
     static void releaseChannel(Channel& channel);
 
     void onMainChannelActivity();
+    void onCancelChannelActivity();
+
+    void dispatchCancel();
+    void driveCancelPoll();
+    void onCancelDispatched(bool delivered, const QString& errorMessage);
+    void releaseCancelConnection();
 
     void driveConnect();
     void beginInitialize();
@@ -199,6 +223,15 @@ private:
     Pump m_pump = Pump::None;
 
     Channel m_main;
+
+    /// The cancel request has a socket of its own, and the main query socket
+    /// must keep being serviced while it is being polled. One shared pair of
+    /// notifiers could not express that.
+    Channel m_cancel;
+#if BAZASHI_LIBPQ_ASYNC_CANCEL
+    PgCancelConnPtr m_cancelConn;
+#endif
+
     QTimer m_openDeadline;
 
     Job m_job = Job::None;
