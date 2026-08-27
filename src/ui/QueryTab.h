@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QWidget>
+
+#include "core/QuerySourceSpan.h"
+#include "db/api/ResultChunk.h"
+
+class QSplitter;
+
+namespace bazashi::app {
+class Connection;
+}
+
+namespace bazashi::ui {
+
+class ResultGrid;
+class ResultTableModel;
+class SqlEditor;
+class StatusStrip;
+
+/// One editor, one grid, one status line, bound to one connection.
+///
+/// The tab owns the execution id of whatever it is running and filters every
+/// signal from the connection by it. Two tabs share a connection, so results
+/// arrive for statements this tab never started.
+class QueryTab : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit QueryTab(app::Connection* connection, QWidget* parent = nullptr);
+
+    [[nodiscard]] SqlEditor* editor() const noexcept { return m_editor; }
+    [[nodiscard]] app::Connection* connection() const noexcept { return m_connection; }
+    [[nodiscard]] bool isRunning() const noexcept { return m_executionId != 0; }
+
+    void setText(const QString& sql);
+    [[nodiscard]] QString text() const;
+    [[nodiscard]] int cursorPosition() const;
+    void setCursorPosition(int position);
+
+    /// Restores the splitter proportions saved in the workspace.
+    [[nodiscard]] QByteArray splitterState() const;
+    void restoreSplitterState(const QByteArray& state);
+
+    void applyTheme();
+
+public slots:
+    void run();
+    void cancel();
+
+signals:
+    void runningChanged(bool running);
+    void titleHintChanged(const QString& hint);
+
+private:
+    void onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns);
+    void onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk);
+    void onResultFinished(quint64 executionId, const db::CommandSummary& summary);
+
+    app::Connection* m_connection = nullptr;
+    SqlEditor* m_editor = nullptr;
+    ResultGrid* m_grid = nullptr;
+    ResultTableModel* m_model = nullptr;
+    StatusStrip* m_status = nullptr;
+    QSplitter* m_splitter = nullptr;
+
+    quint64 m_executionId = 0;
+    core::QuerySourceSpan m_span;
+};
+
+} // namespace bazashi::ui

@@ -2,7 +2,15 @@
 
 add_library(bazashi_ui STATIC
     MainWindow.cpp
+    ConnectionDialog.cpp
+    EmptyState.cpp
+    QueryTab.cpp
+    ResultGrid.cpp
     ResultTableModel.cpp
+    SqlEditor.cpp
+    StatusStrip.cpp
+    SqlHighlighter.cpp
+    Theme.cpp
 )
 
 target_include_directories(bazashi_ui PUBLIC "${CMAKE_SOURCE_DIR}/src")

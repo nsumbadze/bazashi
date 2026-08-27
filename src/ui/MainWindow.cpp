@@ -1,20 +1,324 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/MainWindow.h"
 
+#include <QApplication>
+#include <QCloseEvent>
 #include <QLabel>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QTreeView>
+#include <QVBoxLayout>
 
+#include "app/Connection.h"
 #include "bazashi/branding.h"
+#include "ui/ConnectionDialog.h"
+#include "ui/EmptyState.h"
+#include "ui/QueryTab.h"
+#include "ui/SqlEditor.h"
+#include "ui/Theme.h"
 
 namespace bazashi::ui {
+namespace {
+
+QColor environmentColor(db::Environment environment) {
+    switch (environment) {
+    case db::Environment::Development:
+        return Palette::developmentAccent();
+    case db::Environment::Staging:
+        return Palette::stagingAccent();
+    case db::Environment::Production:
+        return Palette::productionAccent();
+    }
+    return Palette::developmentAccent();
+}
+
+} // namespace
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent) {
     setWindowTitle(QString::fromUtf8(branding::kDisplayName));
-    resize(1280, 800);
+    resize(1360, 860);
 
-    auto* placeholder = new QLabel(tr("Starting up…"), this);
-    placeholder->setAlignment(Qt::AlignCenter);
-    setCentralWidget(placeholder);
+    m_sidebar = new QTreeView(this);
+    m_sidebar->setHeaderHidden(true);
+
+    // No button here on purpose: the main panel already offers the action, and
+    // two identical calls to action side by side is clutter, not helpfulness.
+    m_sidebarEmpty = new EmptyState(
+        tr("No connections"), tr("Connections appear here, with their schemas and tables."), this);
+
+    m_sidebarStack = new QWidget(this);
+    m_sidebarStack->setMinimumWidth(220);
+    auto* sidebarLayout = new QVBoxLayout(m_sidebarStack);
+    sidebarLayout->setContentsMargins(0, 0, 0, 0);
+    sidebarLayout->addWidget(m_sidebar);
+    sidebarLayout->addWidget(m_sidebarEmpty);
+
+    m_tabs = new QTabWidget(this);
+    m_tabs->setDocumentMode(true);
+    m_tabs->setTabsClosable(true);
+    m_tabs->setMovable(true);
+
+    connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int index) {
+        QWidget* widget = m_tabs->widget(index);
+        m_tabs->removeTab(index);
+        widget->deleteLater();
+        updateEmptyState();
+    });
+
+    m_tabsEmpty = new EmptyState(
+        tr("Nothing open"),
+        tr("Add a PostgreSQL connection to browse its schema and run queries. "
+           "Your connection details are saved; the password goes to your system keyring."),
+        this);
+    m_tabsEmpty->setAction(tr("New connection…"), QKeySequence::New);
+    connect(m_tabsEmpty, &EmptyState::actionTriggered, this, &MainWindow::newConnection);
+
+    m_tabsStack = new QWidget(this);
+    auto* tabsLayout = new QVBoxLayout(m_tabsStack);
+    tabsLayout->setContentsMargins(0, 0, 0, 0);
+    tabsLayout->addWidget(m_tabs);
+    tabsLayout->addWidget(m_tabsEmpty);
+
+    m_splitter = new QSplitter(Qt::Horizontal, this);
+    m_splitter->addWidget(m_sidebarStack);
+    m_splitter->addWidget(m_tabsStack);
+    m_splitter->setStretchFactor(0, 0);
+    m_splitter->setStretchFactor(1, 1);
+    m_splitter->setSizes({260, 1100});
+    m_splitter->setChildrenCollapsible(false);
+
+    setCentralWidget(m_splitter);
+    buildMenus();
+    statusBar()->setSizeGripEnabled(true);
+
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int) { updateWindowTitle(); });
+
+    connect(&ThemeManager::shared(), &ThemeManager::themeChanged, this, &MainWindow::applyTheme);
+    updateEmptyState();
+    applyTheme();
+}
+
+MainWindow::~MainWindow() {
+    // Connections own sessions on I/O threads; tear them down before the
+    // widgets that reference them.
+    for (app::Connection* connection : m_connections) {
+        delete connection;
+    }
+    m_connections.clear();
+}
+
+void MainWindow::buildMenus() {
+    QMenu* connectionMenu = menuBar()->addMenu(tr("&Connection"));
+    QAction* newConnection = connectionMenu->addAction(tr("&New connection…"));
+    newConnection->setShortcut(QKeySequence::New);
+    connect(newConnection, &QAction::triggered, this, &MainWindow::newConnection);
+
+    connectionMenu->addSeparator();
+    QAction* quit = connectionMenu->addAction(tr("&Quit"));
+    quit->setShortcut(QKeySequence::Quit);
+    connect(quit, &QAction::triggered, this, &QWidget::close);
+
+    QMenu* queryMenu = menuBar()->addMenu(tr("&Query"));
+    QAction* newTab = queryMenu->addAction(tr("New &tab"));
+    newTab->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
+    connect(newTab, &QAction::triggered, this, [this] {
+        // A new tab joins the connection the current tab uses, or the first
+        // open connection when there is no current tab.
+        app::Connection* connection = nullptr;
+        if (QueryTab* tab = currentTab()) {
+            connection = tab->connection();
+        } else if (!m_connections.empty()) {
+            connection = m_connections.front();
+        }
+        addQueryTab(connection);
+    });
+
+    QAction* run = queryMenu->addAction(tr("&Run statement"));
+    run->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
+    connect(run, &QAction::triggered, this, &MainWindow::runCurrentTab);
+
+    QAction* cancel = queryMenu->addAction(tr("&Cancel"));
+    cancel->setShortcut(QKeySequence(Qt::Key_Escape));
+    connect(cancel, &QAction::triggered, this, &MainWindow::cancelCurrentTab);
+}
+
+void MainWindow::updateEmptyState() {
+    // The empty states are shown instead of an empty tree and an empty tab bar,
+    // which would leave the user with nothing to act on and no hint of what to
+    // do next.
+    const bool hasConnections = !m_connections.empty();
+    m_sidebar->setVisible(hasConnections);
+    m_sidebarEmpty->setVisible(!hasConnections);
+
+    const bool hasTabs = m_tabs->count() > 0;
+    m_tabs->setVisible(hasTabs);
+    m_tabsEmpty->setVisible(!hasTabs);
+}
+
+void MainWindow::applyTheme() {
+    ThemeManager::shared().apply();
+    m_sidebarEmpty->applyTheme();
+    m_tabsEmpty->applyTheme();
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(i))) {
+            tab->applyTheme();
+        }
+    }
+    updateWindowTitle();
+}
+
+void MainWindow::updateWindowTitle() {
+    const QString base = QString::fromUtf8(branding::kDisplayName);
+
+    QueryTab* tab = currentTab();
+    if (tab == nullptr || tab->connection() == nullptr) {
+        setWindowTitle(base);
+        return;
+    }
+
+    const db::ConnectionConfig& config = tab->connection()->config();
+    QString title = QStringLiteral("%1 — %2").arg(config.name, base);
+
+    // A production connection says so in the window title, so it is visible
+    // even from a window list.
+    if (config.environment == db::Environment::Production) {
+        title = QStringLiteral("PRODUCTION — %1").arg(title);
+    }
+    setWindowTitle(title);
+}
+
+app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
+                                           const QString& password) {
+    auto* connection = new app::Connection(config);
+    m_connections.push_back(connection);
+
+    connect(connection, &app::Connection::openFailed, this, [this](const core::Error& error) {
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle(tr("Could not connect"));
+        box.setText(error.message());
+        // The next action is part of the error, not an afterthought: an error
+        // that does not say what to do is half an error.
+        box.setInformativeText(error.nextAction());
+        box.exec();
+    });
+
+    connection->open(password);
+    updateEmptyState();
+    return connection;
+}
+
+QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sql) {
+    auto* tab = new QueryTab(connection, this);
+    if (!sql.isEmpty()) {
+        tab->setText(sql);
+    }
+
+    const QString label = connection != nullptr ? connection->config().name : tr("No connection");
+    const int index = m_tabs->addTab(tab, label);
+
+    if (connection != nullptr) {
+        // The environment colour is on the tab itself, so it is visible before
+        // the user types rather than after they press Run.
+        m_tabs->tabBar()->setTabTextColor(index,
+                                          environmentColor(connection->config().environment));
+    }
+
+    m_tabs->setCurrentIndex(index);
+    tab->editor()->setFocus();
+    updateEmptyState();
+    updateWindowTitle();
+    return tab;
+}
+
+QueryTab* MainWindow::currentTab() const {
+    return qobject_cast<QueryTab*>(m_tabs->currentWidget());
+}
+
+int MainWindow::tabCount() const {
+    return m_tabs->count();
+}
+
+void MainWindow::runCurrentTab() const {
+    if (QueryTab* tab = currentTab()) {
+        tab->run();
+    }
+}
+
+void MainWindow::cancelCurrentTab() const {
+    if (QueryTab* tab = currentTab()) {
+        tab->cancel();
+    }
+}
+
+void MainWindow::testConnection(const db::ConnectionConfig& config, const QString& password) {
+    // A real connection, opened and closed. "Test" that only validated the form
+    // would be worse than no test at all.
+    m_testConnection = std::make_unique<app::Connection>(config);
+
+    connect(m_testConnection.get(), &app::Connection::opened, this, [this] {
+        if (m_dialog != nullptr) {
+            m_dialog->showTestResult(
+                true,
+                tr("Connected. PostgreSQL %1.")
+                    .arg(m_testConnection->capabilities().serverVersionString()));
+        }
+        m_testConnection->close();
+    });
+
+    connect(m_testConnection.get(),
+            &app::Connection::openFailed,
+            this,
+            [this](const core::Error& error) {
+                if (m_dialog == nullptr) {
+                    return;
+                }
+                // The real diagnostic, with SQLSTATE only when PostgreSQL
+                // supplied one -- most connection failures never reach a
+                // backend and have none.
+                QString message = error.toDisplayString();
+                if (!error.nextAction().isEmpty()) {
+                    message += QStringLiteral("\n") + error.nextAction();
+                }
+                m_dialog->showTestResult(false, message);
+            });
+
+    m_dialog->showTestInProgress();
+    m_testConnection->open(password);
+}
+
+void MainWindow::newConnection() {
+    ConnectionDialog dialog(this);
+    m_dialog = &dialog;
+
+    connect(&dialog,
+            &ConnectionDialog::testRequested,
+            this,
+            [this](const db::ConnectionConfig& config, const QString& password) {
+                testConnection(config, password);
+            });
+
+    const int result = dialog.exec();
+    m_dialog = nullptr;
+    m_testConnection.reset();
+
+    if (result != QDialog::Accepted) {
+        return;
+    }
+
+    const db::ConnectionConfig config = dialog.config();
+    const QString validationError = config.validationError();
+    if (!validationError.isEmpty()) {
+        QMessageBox::warning(this, tr("Incomplete connection"), validationError);
+        return;
+    }
+
+    app::Connection* connection = addConnection(config, dialog.password());
+    addQueryTab(connection, QStringLiteral("SELECT version();"));
 }
 
 } // namespace bazashi::ui

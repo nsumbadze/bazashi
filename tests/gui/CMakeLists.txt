@@ -7,3 +7,17 @@ bazashi_add_test(NAME tst_mainwindow LABEL gui
 bazashi_add_test(NAME tst_resulttablemodel LABEL gui
     SOURCES tst_resulttablemodel.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_theme LABEL gui
+    SOURCES tst_theme.cpp
+    LIBS bazashi_ui bazashi_core)
+target_compile_definitions(tst_theme PRIVATE
+    "BAZASHI_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\"")
+
+# Needs a database, so it carries the integration label and its skip behaviour
+# rather than the gui one -- but it runs offscreen like every other GUI test.
+bazashi_add_test(NAME tst_verticalpath LABEL integration
+    SOURCES tst_verticalpath.cpp ../integration/PgTestFixture.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_include_directories(tst_verticalpath PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
+set_property(TEST tst_verticalpath APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

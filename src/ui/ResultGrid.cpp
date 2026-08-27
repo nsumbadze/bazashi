@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/ResultGrid.h"
+
+#include <QHeaderView>
+#include <QScrollBar>
+
+#include "ui/Theme.h"
+
+namespace bazashi::ui {
+
+ResultGrid::ResultGrid(QWidget* parent)
+    : QTableView(parent) {
+    setAlternatingRowColors(true);
+    setSelectionBehavior(QAbstractItemView::SelectItems);
+    setSelectionMode(QAbstractItemView::ExtendedSelection);
+    setEditTriggers(QAbstractItemView::NoEditTriggers);
+    setWordWrap(false);
+    setShowGrid(true);
+    setCornerButtonEnabled(false);
+
+    // Uniform row heights let the view calculate scroll geometry without
+    // measuring every row -- the difference between instant and unusable on a
+    // 200 000-row result.
+    verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 8);
+    horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    horizontalHeader()->setStretchLastSection(false);
+
+    setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+}
+
+void ResultGrid::applyTheme() {
+    const Palette& palette = ThemeManager::shared().palette();
+    setStyleSheet(
+        QStringLiteral("QTableView { background: %1; alternate-background-color: %2; "
+                       "gridline-color: %3; }")
+            .arg(palette.background.name(), palette.surfaceAlt.name(), palette.border.name()));
+}
+
+void ResultGrid::resetFitState() {
+    m_fitted = false;
+}
+
+void ResultGrid::fitColumnsOnce() {
+    if (m_fitted || model() == nullptr || model()->columnCount() == 0) {
+        return;
+    }
+    m_fitted = true;
+
+    // Only the first screenful is measured. resizeColumnsToContents() walks
+    // every row, which on a large result is exactly the kind of work this
+    // design exists to avoid.
+    horizontalHeader()->resizeSections(QHeaderView::ResizeToContents);
+
+    constexpr int kMaxInitialWidth = 320;
+    for (int column = 0; column < model()->columnCount(); ++column) {
+        if (columnWidth(column) > kMaxInitialWidth) {
+            setColumnWidth(column, kMaxInitialWidth);
+        }
+    }
+}
+
+} // namespace bazashi::ui

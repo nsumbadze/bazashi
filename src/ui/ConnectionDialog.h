@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QDialog>
+
+#include "db/api/ConnectionConfig.h"
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSpinBox;
+
+namespace bazashi::ui {
+
+/// Create or edit a connection, and test it before saving.
+class ConnectionDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit ConnectionDialog(QWidget* parent = nullptr);
+
+    void setConfig(const db::ConnectionConfig& config);
+    [[nodiscard]] db::ConnectionConfig config() const;
+
+    /// The password typed in this dialog. Never written to the workspace file;
+    /// the caller hands it to the Secret Service.
+    [[nodiscard]] QString password() const;
+    void setPasswordPlaceholder(const QString& text);
+
+signals:
+    /// Asks the owner to test the current settings. The dialog does not open
+    /// connections itself: that belongs to the layer that owns sessions.
+    void testRequested(bazashi::db::ConnectionConfig config, QString password);
+
+public slots:
+    void showTestResult(bool success, const QString& message);
+    void showTestInProgress();
+
+private:
+    void updateEnvironmentHint();
+    void updateReadOnlyHint();
+
+    QLineEdit* m_name = nullptr;
+    QLineEdit* m_host = nullptr;
+    QSpinBox* m_port = nullptr;
+    QLineEdit* m_database = nullptr;
+    QLineEdit* m_user = nullptr;
+    QLineEdit* m_password = nullptr;
+    QComboBox* m_sslMode = nullptr;
+    QComboBox* m_environment = nullptr;
+    QCheckBox* m_readOnly = nullptr;
+    QLabel* m_environmentHint = nullptr;
+    QLabel* m_readOnlyHint = nullptr;
+    QLabel* m_testResult = nullptr;
+    QPushButton* m_testButton = nullptr;
+
+    QString m_id;
+};
+
+} // namespace bazashi::ui

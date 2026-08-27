@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/ConnectionDialog.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QUuid>
+#include <QVBoxLayout>
+
+#include "ui/Theme.h"
+
+namespace bazashi::ui {
+
+ConnectionDialog::ConnectionDialog(QWidget* parent)
+    : QDialog(parent) {
+    setWindowTitle(tr("Connection"));
+    setModal(true);
+
+    m_name = new QLineEdit(this);
+    m_name->setPlaceholderText(tr("Local development"));
+
+    m_host = new QLineEdit(QStringLiteral("127.0.0.1"), this);
+
+    m_port = new QSpinBox(this);
+    m_port->setRange(1, 65535);
+    m_port->setValue(5432);
+
+    m_database = new QLineEdit(this);
+    m_user = new QLineEdit(this);
+
+    m_password = new QLineEdit(this);
+    m_password->setEchoMode(QLineEdit::Password);
+    m_password->setPlaceholderText(tr("Stored in your system keyring, never in a file"));
+
+    m_sslMode = new QComboBox(this);
+    m_sslMode->addItem(tr("disable"), static_cast<int>(db::SslMode::Disable));
+    m_sslMode->addItem(tr("allow"), static_cast<int>(db::SslMode::Allow));
+    m_sslMode->addItem(tr("prefer"), static_cast<int>(db::SslMode::Prefer));
+    m_sslMode->addItem(tr("require"), static_cast<int>(db::SslMode::Require));
+    m_sslMode->addItem(tr("verify-ca"), static_cast<int>(db::SslMode::VerifyCa));
+    m_sslMode->addItem(tr("verify-full"), static_cast<int>(db::SslMode::VerifyFull));
+    m_sslMode->setCurrentIndex(2);
+
+    m_environment = new QComboBox(this);
+    m_environment->addItem(tr("Development"), static_cast<int>(db::Environment::Development));
+    m_environment->addItem(tr("Staging"), static_cast<int>(db::Environment::Staging));
+    m_environment->addItem(tr("Production"), static_cast<int>(db::Environment::Production));
+
+    m_environmentHint = new QLabel(this);
+    m_environmentHint->setWordWrap(true);
+
+    m_readOnly = new QCheckBox(tr("Read-only"), this);
+    m_readOnlyHint = new QLabel(this);
+    m_readOnlyHint->setWordWrap(true);
+
+    m_testResult = new QLabel(this);
+    m_testResult->setWordWrap(true);
+    m_testResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    auto* form = new QFormLayout;
+    form->addRow(tr("Name"), m_name);
+    form->addRow(tr("Host"), m_host);
+    form->addRow(tr("Port"), m_port);
+    form->addRow(tr("Database"), m_database);
+    form->addRow(tr("User"), m_user);
+    form->addRow(tr("Password"), m_password);
+    form->addRow(tr("SSL mode"), m_sslMode);
+    form->addRow(tr("Environment"), m_environment);
+    form->addRow(QString(), m_environmentHint);
+    form->addRow(QString(), m_readOnly);
+    form->addRow(QString(), m_readOnlyHint);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
+    m_testButton = buttons->addButton(tr("Test connection"), QDialogButtonBox::ActionRole);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->addLayout(form);
+    layout->addWidget(m_testResult);
+    layout->addStretch(1);
+    layout->addWidget(buttons);
+
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(m_testButton, &QPushButton::clicked, this, [this] {
+        emit testRequested(config(), password());
+    });
+
+    connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int) {
+        updateEnvironmentHint();
+        // Production defaults to read-only. The user can untick it, but they
+        // have to do so deliberately.
+        if (config().environment == db::Environment::Production) {
+            m_readOnly->setChecked(true);
+        }
+    });
+    connect(m_readOnly, &QCheckBox::toggled, this, [this](bool) { updateReadOnlyHint(); });
+
+    updateEnvironmentHint();
+    updateReadOnlyHint();
+    resize(520, 560);
+}
+
+void ConnectionDialog::updateEnvironmentHint() {
+    const Palette& palette = ThemeManager::shared().palette();
+    const db::Environment environment = config().environment;
+
+    QColor color = Palette::developmentAccent();
+    QString text = tr("Ordinary development database.");
+
+    if (environment == db::Environment::Staging) {
+        color = Palette::stagingAccent();
+        text = tr("Staging. Tabs on this connection are tinted amber.");
+    } else if (environment == db::Environment::Production) {
+        color = Palette::productionAccent();
+        text = tr("Production. Tabs are tinted red, the window title says so, and "
+                  "destructive statements always ask first.");
+    }
+
+    m_environmentHint->setText(text);
+    m_environmentHint->setStyleSheet(QStringLiteral("color: %1;").arg(color.name()));
+    Q_UNUSED(palette);
+}
+
+void ConnectionDialog::updateReadOnlyHint() {
+    const Palette& palette = ThemeManager::shared().palette();
+
+    if (!m_readOnly->isChecked()) {
+        m_readOnlyHint->clear();
+        return;
+    }
+
+    // Said plainly, because overstated safety is worse than none. This is the
+    // same claim ADR-0008 makes, in the place the user decides.
+    m_readOnlyHint->setText(
+        tr("Writes are refused by the server for this session, and the setting is "
+           "re-applied before every statement. It is not absolute: a statement can "
+           "turn it off for its own session. Only a read-only database role is a "
+           "guarantee."));
+    m_readOnlyHint->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
+}
+
+void ConnectionDialog::setConfig(const db::ConnectionConfig& config) {
+    m_id = config.id;
+    m_name->setText(config.name);
+    m_host->setText(config.host);
+    m_port->setValue(config.port);
+    m_database->setText(config.database);
+    m_user->setText(config.user);
+    m_sslMode->setCurrentIndex(m_sslMode->findData(static_cast<int>(config.sslMode)));
+    m_environment->setCurrentIndex(m_environment->findData(static_cast<int>(config.environment)));
+    m_readOnly->setChecked(config.readOnly);
+    updateEnvironmentHint();
+    updateReadOnlyHint();
+}
+
+db::ConnectionConfig ConnectionDialog::config() const {
+    db::ConnectionConfig config;
+    config.id = m_id.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : m_id;
+    config.name = m_name->text().trimmed().isEmpty()
+                      ? QStringLiteral("%1/%2").arg(m_host->text(), m_database->text())
+                      : m_name->text().trimmed();
+    config.host = m_host->text().trimmed();
+    config.port = m_port->value();
+    config.database = m_database->text().trimmed();
+    config.user = m_user->text().trimmed();
+    config.sslMode = static_cast<db::SslMode>(m_sslMode->currentData().toInt());
+    config.environment = static_cast<db::Environment>(m_environment->currentData().toInt());
+    config.readOnly = m_readOnly->isChecked();
+    return config;
+}
+
+QString ConnectionDialog::password() const {
+    return m_password->text();
+}
+
+void ConnectionDialog::setPasswordPlaceholder(const QString& text) {
+    m_password->setPlaceholderText(text);
+}
+
+void ConnectionDialog::showTestInProgress() {
+    const Palette& palette = ThemeManager::shared().palette();
+    m_testButton->setEnabled(false);
+    m_testResult->setText(tr("Connecting…"));
+    m_testResult->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
+}
+
+void ConnectionDialog::showTestResult(bool success, const QString& message) {
+    const Palette& palette = ThemeManager::shared().palette();
+    m_testButton->setEnabled(true);
+    m_testResult->setText(message);
+    m_testResult->setStyleSheet(
+        QStringLiteral("color: %1;").arg(success ? palette.success.name() : palette.error.name()));
+}
+
+} // namespace bazashi::ui

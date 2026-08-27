@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/QueryTab.h"
+
+#include <QSplitter>
+#include <QVBoxLayout>
+
+#include "app/Connection.h"
+#include "ui/ResultGrid.h"
+#include "ui/ResultTableModel.h"
+#include "ui/SqlEditor.h"
+#include "ui/StatusStrip.h"
+#include "ui/Theme.h"
+
+namespace bazashi::ui {
+
+QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
+    : QWidget(parent),
+      m_connection(connection) {
+    m_editor = new SqlEditor(this);
+    m_grid = new ResultGrid(this);
+    m_model = new ResultTableModel(this);
+    m_status = new StatusStrip(this);
+    m_grid->setModel(m_model);
+
+    m_splitter = new QSplitter(Qt::Vertical, this);
+    m_splitter->addWidget(m_editor);
+    m_splitter->addWidget(m_grid);
+    m_splitter->setStretchFactor(0, 2);
+    m_splitter->setStretchFactor(1, 3);
+    m_splitter->setChildrenCollapsible(false);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(m_splitter, 1);
+    layout->addWidget(m_status);
+
+    connect(m_editor, &SqlEditor::runRequested, this, &QueryTab::run);
+    connect(m_editor, &SqlEditor::cancelRequested, this, &QueryTab::cancel);
+
+    connect(m_status, &StatusStrip::errorLocationRequested, this, [this] {
+        if (m_model->summary().error.location().has_value()) {
+            m_editor->showErrorAt(*m_model->summary().error.location());
+            m_editor->setFocus();
+        }
+    });
+
+    if (m_connection != nullptr) {
+        connect(m_connection,
+                &app::Connection::executionQueued,
+                this,
+                [this](quint64 id, int position) {
+                    if (id == m_executionId) {
+                        m_status->showQueued(position);
+                    }
+                });
+        connect(m_connection, &app::Connection::executionStarted, this, [this](quint64 id) {
+            if (id == m_executionId) {
+                m_status->showRunning();
+            }
+        });
+        connect(m_connection, &app::Connection::resultStarted, this, &QueryTab::onResultStarted);
+        connect(m_connection, &app::Connection::rowsChunk, this, &QueryTab::onRowsChunk);
+        connect(m_connection, &app::Connection::resultFinished, this, &QueryTab::onResultFinished);
+    }
+
+    applyTheme();
+}
+
+void QueryTab::applyTheme() {
+    m_editor->applyTheme();
+    m_grid->applyTheme();
+    m_status->applyTheme();
+}
+
+void QueryTab::setText(const QString& sql) {
+    m_editor->setPlainText(sql);
+}
+
+QString QueryTab::text() const {
+    return m_editor->toPlainText();
+}
+
+int QueryTab::cursorPosition() const {
+    return m_editor->textCursor().position();
+}
+
+void QueryTab::setCursorPosition(int position) {
+    QTextCursor cursor = m_editor->textCursor();
+    cursor.setPosition(qBound(0, position, m_editor->document()->characterCount() - 1));
+    m_editor->setTextCursor(cursor);
+}
+
+QByteArray QueryTab::splitterState() const {
+    return m_splitter->saveState();
+}
+
+void QueryTab::restoreSplitterState(const QByteArray& state) {
+    if (!state.isEmpty()) {
+        m_splitter->restoreState(state);
+    }
+}
+
+void QueryTab::run() {
+    if (m_connection == nullptr || !m_connection->isOpen()) {
+        db::CommandSummary summary;
+        summary.state = db::ResultState::Failed;
+        summary.error =
+            core::Error(core::ErrorKind::Connection, tr("This tab is not connected to a database."))
+                .withNextAction(tr("Choose a connection, or create one."));
+        m_status->showResult(summary, 0);
+        return;
+    }
+
+    if (m_executionId != 0) {
+        // One in flight per tab. Running again would orphan the first result.
+        return;
+    }
+
+    const auto span = m_editor->statementToRun();
+    if (!span.has_value()) {
+        db::CommandSummary summary;
+        summary.state = db::ResultState::Failed;
+        summary.error = core::Error(core::ErrorKind::Config, tr("There is no statement to run."))
+                            .withNextAction(tr("Type a statement, or select the text to run."));
+        m_status->showResult(summary, 0);
+        return;
+    }
+
+    m_editor->clearErrorMarker();
+    m_span = *span;
+    m_model->clear();
+    m_grid->resetFitState();
+
+    m_executionId = m_connection->execute(m_span.submittedText, m_span);
+    m_status->showRunning();
+    emit runningChanged(true);
+}
+
+void QueryTab::cancel() {
+    if (m_executionId == 0 || m_connection == nullptr) {
+        return;
+    }
+    m_status->showCancelling();
+    m_connection->cancel(m_executionId);
+}
+
+void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns) {
+    if (executionId != m_executionId) {
+        return;
+    }
+    m_model->beginResult(columns);
+    m_grid->resetFitState();
+}
+
+void QueryTab::onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk) {
+    if (executionId != m_executionId) {
+        return;
+    }
+    m_model->appendChunk(chunk);
+    // Fitted once, on the first chunk. Re-fitting per chunk would make a
+    // streaming result jitter for as long as it took to arrive.
+    m_grid->fitColumnsOnce();
+}
+
+void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& summary) {
+    if (executionId != m_executionId) {
+        return;
+    }
+    m_executionId = 0;
+    m_model->endResult(summary);
+    m_status->showResult(summary, m_model->rowCount());
+
+    if (summary.error.location().has_value()) {
+        m_editor->showErrorAt(*summary.error.location());
+    }
+
+    emit runningChanged(false);
+}
+
+} // namespace bazashi::ui

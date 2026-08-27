@@ -3,6 +3,7 @@
 
 #include "bazashi/branding.h"
 #include "ui/MainWindow.h"
+#include "ui/Theme.h"
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
@@ -15,6 +16,11 @@ int main(int argc, char** argv) {
     QCoreApplication::setApplicationName(QString::fromUtf8(bazashi::branding::kAppName));
     QCoreApplication::setApplicationVersion(QString::fromUtf8(bazashi::branding::kVersion));
     QGuiApplication::setDesktopFileName(QString::fromUtf8(bazashi::branding::kAppId));
+
+    // The theme is applied before the first widget is shown, so nothing ever
+    // flashes in the default Qt palette on the way in.
+    bazashi::ui::ThemeManager::shared().apply();
+    bazashi::ui::ThemeManager::shared().startWatching();
 
     bazashi::ui::MainWindow window;
     window.show();

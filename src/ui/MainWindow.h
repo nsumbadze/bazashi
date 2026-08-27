@@ -3,18 +3,69 @@
 
 #include <QMainWindow>
 
+#include <memory>
+#include <vector>
+
+#include "db/api/ConnectionConfig.h"
+
+class QSplitter;
+class QTabWidget;
+class QTreeView;
+
+namespace bazashi::app {
+class Connection;
+}
+
 namespace bazashi::ui {
 
-/// The application shell.
+class ConnectionDialog;
+class EmptyState;
+class QueryTab;
+
+/// The application shell: sidebar on the left, editor tabs on the right.
 ///
-/// At this stage it exists so that the build system, packaging and startup path
-/// are real from the first commit onward. It grows a sidebar, editor tabs and a
-/// result grid in later increments.
+/// The default layout is meant to be useful with no configuration at all, which
+/// is why there is one and only one arrangement here rather than a dock system.
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+    /// Opens a connection and gives it a first tab. Returns the connection so
+    /// that startup restore can attach saved tabs to it.
+    app::Connection* addConnection(const db::ConnectionConfig& config, const QString& password);
+
+    QueryTab* addQueryTab(app::Connection* connection, const QString& sql = {});
+
+    [[nodiscard]] QueryTab* currentTab() const;
+    [[nodiscard]] int tabCount() const;
+
+public slots:
+    void newConnection();
+    void runCurrentTab() const;
+    void cancelCurrentTab() const;
+    void applyTheme();
+
+private:
+    void buildMenus();
+    void updateWindowTitle();
+    void testConnection(const db::ConnectionConfig& config, const QString& password);
+
+    void updateEmptyState();
+
+    QSplitter* m_splitter = nullptr;
+    QWidget* m_sidebarStack = nullptr;
+    QTreeView* m_sidebar = nullptr;
+    EmptyState* m_sidebarEmpty = nullptr;
+    QTabWidget* m_tabs = nullptr;
+    EmptyState* m_tabsEmpty = nullptr;
+    QWidget* m_tabsStack = nullptr;
+    ConnectionDialog* m_dialog = nullptr;
+
+    std::vector<app::Connection*> m_connections;
+    std::unique_ptr<app::Connection> m_testConnection;
 };
 
 } // namespace bazashi::ui
