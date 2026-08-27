@@ -38,6 +38,11 @@ public:
     /// that startup restore can attach saved tabs to it.
     app::Connection* addConnection(const db::ConnectionConfig& config, const QString& password);
 
+    /// Opens a saved connection, fetching its password from the keyring first.
+    /// The connection is created immediately so the sidebar can show it, and
+    /// opened when the secret arrives.
+    app::Connection* addSavedConnection(const db::ConnectionConfig& config);
+
     QueryTab* addQueryTab(app::Connection* connection, const QString& sql = {});
 
     [[nodiscard]] QueryTab* currentTab() const;

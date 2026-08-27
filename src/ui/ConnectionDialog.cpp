@@ -12,9 +12,12 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
+#include "app/SecretStore.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
+
+using app::SecretStore;
 
 ConnectionDialog::ConnectionDialog(QWidget* parent)
     : QDialog(parent) {
@@ -35,7 +38,13 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
 
     m_password = new QLineEdit(this);
     m_password->setEchoMode(QLineEdit::Password);
-    m_password->setPlaceholderText(tr("Stored in your system keyring, never in a file"));
+    // Says where the password actually goes, including when that is nowhere.
+    // A dialog that promises a keyring on a machine without one would be
+    // lying, and the user would only find out when it stopped remembering.
+    m_password->setPlaceholderText(
+        SecretStore::shared().isAvailable()
+            ? tr("Stored in your system keyring, never in a file")
+            : tr("No system keyring found — you will be asked each session"));
 
     m_sslMode = new QComboBox(this);
     m_sslMode->addItem(tr("disable"), static_cast<int>(db::SslMode::Disable));

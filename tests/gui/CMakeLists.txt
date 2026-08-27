@@ -27,3 +27,9 @@ bazashi_add_test(NAME tst_schematree LABEL integration
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 target_include_directories(tst_schematree PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
 set_property(TEST tst_schematree APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Labelled gui rather than unit: it needs a session bus and a running Secret
+# Service, both of which belong to a desktop session.
+bazashi_add_test(NAME tst_secretstore LABEL gui
+    SOURCES tst_secretstore.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)

@@ -13,6 +13,7 @@
 #include <QVBoxLayout>
 
 #include "app/Connection.h"
+#include "app/SecretStore.h"
 #include "bazashi/branding.h"
 #include "ui/ConnectionDialog.h"
 #include "ui/EmptyState.h"
@@ -239,6 +240,41 @@ app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
     return connection;
 }
 
+app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& config) {
+    auto* connection = new app::Connection(config);
+    m_connections.push_back(connection);
+    m_schemaModel->addConnection(connection);
+
+    connect(connection, &app::Connection::openFailed, this, [this](const core::Error& error) {
+        statusBar()->showMessage(tr("%1 — %2").arg(error.message(), error.nextAction()), 12000);
+    });
+
+    // The password is fetched asynchronously; the connection opens when it
+    // arrives. A synchronous keyring read here would block the whole interface
+    // on a locked keyring at startup, which is the worst possible moment.
+    app::SecretStore& secrets = app::SecretStore::shared();
+    const QString connectionId = config.id;
+
+    connect(
+        &secrets,
+        &app::SecretStore::looked,
+        connection,
+        [connection, connectionId](const QString& id, const app::SecretResult& result) {
+            if (id != connectionId) {
+                return;
+            }
+            // NotFound and Unavailable both mean "no saved password"; the
+            // server may still accept a .pgpass entry or peer authentication,
+            // so the attempt is made either way.
+            connection->open(result.isOk() ? result.value : QString());
+        },
+        Qt::SingleShotConnection);
+
+    secrets.lookup(connectionId);
+    updateEmptyState();
+    return connection;
+}
+
 QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sql) {
     auto* tab = new QueryTab(connection, this);
     if (!sql.isEmpty()) {
@@ -342,6 +378,14 @@ void MainWindow::newConnection() {
     if (!validationError.isEmpty()) {
         QMessageBox::warning(this, tr("Incomplete connection"), validationError);
         return;
+    }
+
+    // Saved to the keyring, never to the workspace file. An empty password is
+    // not stored at all -- there would be nothing to remember, and an empty
+    // entry would mask a .pgpass entry that does work.
+    if (!dialog.password().isEmpty()) {
+        app::SecretStore::shared().store(
+            config.id, tr("%1 (%2)").arg(config.name, config.displayTarget()), dialog.password());
     }
 
     app::Connection* connection = addConnection(config, dialog.password());
