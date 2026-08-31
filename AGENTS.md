@@ -106,6 +106,16 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * **There is no menu bar.** Every command becomes a window `QAction` (for its shortcut)
   and a palette row (for discovery). Do not add a `QMenuBar`; a test asserts its absence
   and asserts that no command lost its shortcut or its palette row.
+* **Styling a Qt subcontrol suppresses the base style's drawing of it.** Once you write a
+  `QComboBox::drop-down` or `QCheckBox::indicator` rule, the arrow and the tick are gone
+  unless the sheet supplies `image: url(...)`. There is no colour property for them. Use
+  `ui::StyleAssets`, which renders them from the live palette, and bump `kAssetVersion`
+  when you change a drawing — the cache is keyed on colours, so a new drawing in the same
+  theme would otherwise never reach an existing installation. `tst_theme` fails if the
+  sheet references an image that is missing or blank.
+* **Anything the platform style draws for us is a bug waiting to be seen.** The floppy
+  disk on Save, the red cross on Cancel and the boxed +/- in the tree all came from there.
+  `ui::AppStyle` overrides those primitives; extend it rather than tolerating them.
 * **Never name a font you have not checked is installed.** `ui::Typography::shared()`
   resolves against `QFontDatabase::families()`; a missing family becomes a silent Qt
   substitution, which is how an application looks different for everyone but its author.

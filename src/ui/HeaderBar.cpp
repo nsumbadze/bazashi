@@ -13,15 +13,15 @@
 namespace bazashi::ui {
 namespace {
 
-/// Nerd Font glyphs, used only when the resolved monospace family actually has
-/// them. Everywhere else these buttons fall back to text, because a missing
-/// glyph renders as a box and a box explains nothing.
-constexpr const char16_t kGlyphNewConsole[] = u"";    // nf-fa-file_text_o
-constexpr const char16_t kGlyphNewConnection[] = u""; // nf-fa-link
-constexpr const char16_t kGlyphPalette[] = u"";       // nf-fa-search
+/// Nerd Font code points, each checked against the resolved font before it is
+/// drawn. Nerd Font patches differ from one another, and one of these came
+/// back as a tofu box on a machine whose family check had already passed.
+constexpr char32_t kGlyphNewConsole = U'\uf15c';    // nf-fa-file_text
+constexpr char32_t kGlyphNewConnection = U'\uf0c1'; // nf-fa-link
+constexpr char32_t kGlyphPalette = U'\uf002';       // nf-fa-search
 
-QString glyphOr(const char16_t* glyph, const QString& fallback) {
-    return Typography::shared().monoHasNerdGlyphs ? QString::fromUtf16(glyph) : fallback;
+QString glyphOr(char32_t codePoint, const QString& fallback) {
+    return Typography::shared().glyphOr(codePoint, fallback);
 }
 
 } // namespace

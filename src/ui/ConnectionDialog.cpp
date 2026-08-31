@@ -83,6 +83,9 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     auto* form = new QFormLayout;
     form->addRow(tr("Name"), m_name);
     form->addRow(tr("Host"), m_host);
+    // The port is four characters wide; a field stretched to the dialog's full
+    // width tells the user to expect something longer.
+    m_port->setMaximumWidth(110);
     form->addRow(tr("Port"), m_port);
     form->addRow(tr("Database"), m_database);
     form->addRow(tr("User"), m_user);
@@ -93,11 +96,25 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     form->addRow(QString(), m_environmentHint);
     form->addRow(QString(), m_readOnly);
     form->addRow(QString(), m_readOnlyHint);
+    // An empty hint takes no space. Reserving a row for text that is not
+    // there leaves a gap the user reads as a missing field.
+    m_readOnlyHint->setVisible(false);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     m_testButton = buttons->addButton(tr("Test connection"), QDialogButtonBox::ActionRole);
 
+    // Fields keep a comfortable rhythm; the hints sit directly under what they
+    // describe rather than being pushed to the bottom of the dialog by a
+    // stretch, which left a hand's width of empty green in the middle of it.
+    form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    form->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(7);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 12);
+    layout->setSpacing(10);
     layout->addLayout(form);
     layout->addWidget(m_testResult);
     layout->addStretch(1);
@@ -125,9 +142,16 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     });
     connect(m_readOnly, &QCheckBox::toggled, this, [this](bool) { updateReadOnlyHint(); });
 
+    // Drawn once at construction as well as on every environment change: a
+    // fresh dialog was showing the icon names with no icons beside them.
+    refreshIconChoices();
     updateEnvironmentHint();
     updateReadOnlyHint();
-    resize(520, 560);
+    m_testResult->setVisible(false);
+    // Sized to the form rather than to a guess: a dialog with eight fields and
+    // 200px of nothing under them reads as unfinished.
+    setSizeGripEnabled(false);
+    resize(520, sizeHint().height());
 }
 
 void ConnectionDialog::refreshIconChoices() {
@@ -170,8 +194,10 @@ void ConnectionDialog::updateReadOnlyHint() {
 
     if (!m_readOnly->isChecked()) {
         m_readOnlyHint->clear();
+        m_readOnlyHint->setVisible(false);
         return;
     }
+    m_readOnlyHint->setVisible(true);
 
     // Said plainly, because overstated safety is worse than none. This is the
     // same claim ADR-0008 makes, in the place the user decides.
@@ -231,6 +257,7 @@ void ConnectionDialog::showTestInProgress() {
     const Palette& palette = ThemeManager::shared().palette();
     m_testButton->setEnabled(false);
     m_testResult->setText(tr("Connecting…"));
+    m_testResult->setVisible(true);
     m_testResult->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
 }
 
@@ -238,6 +265,7 @@ void ConnectionDialog::showTestResult(bool success, const QString& message) {
     const Palette& palette = ThemeManager::shared().palette();
     m_testButton->setEnabled(true);
     m_testResult->setText(message);
+    m_testResult->setVisible(true);
     m_testResult->setStyleSheet(
         QStringLiteral("color: %1;").arg(success ? palette.success.name() : palette.error.name()));
 }

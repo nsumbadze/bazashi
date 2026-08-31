@@ -437,25 +437,23 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         // more drawn icons to keep in step with the theme. Empty when the
         // resolved font has no Nerd Font glyphs, and the delegate then draws
         // nothing rather than a row of boxes.
-        if (!Typography::shared().monoHasNerdGlyphs) {
-            return {};
-        }
+        const Typography& type = Typography::shared();
         switch (node->kind) {
         case NodeKind::Schema:
-            return QString::fromUtf16(u"\uf07b"); // folder
+            return type.glyphOr(U'\uf07b', {}); // folder
         case NodeKind::Relation:
             if (node->relationKind == QChar(u'v') || node->relationKind == QChar(u'm')) {
-                return QString::fromUtf16(u"\uf06e"); // eye, for a view
+                return type.glyphOr(U'\uf06e', {}); // eye, for a view
             }
             if (node->relationKind == QChar(u'f')) {
-                return QString::fromUtf16(u"\uf0c1"); // link, for a foreign table
+                return type.glyphOr(U'\uf0c1', {}); // link, for a foreign table
             }
-            return QString::fromUtf16(u"\uf0ce"); // table
+            return type.glyphOr(U'\uf0ce', {}); // table
         case NodeKind::Column:
             if (node->isPrimaryKey) {
-                return QString::fromUtf16(u"\uf084"); // key
+                return type.glyphOr(U'\uf084', {}); // key
             }
-            return QString::fromUtf16(u"\uf141"); // ellipsis, a plain column
+            return type.glyphOr(U'\uf141', {}); // ellipsis, a plain column
         case NodeKind::Root:
         case NodeKind::Connection:
             return {};

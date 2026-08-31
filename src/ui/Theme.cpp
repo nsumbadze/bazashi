@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFontDatabase>
+#include <QFontMetrics>
+#include <QHash>
 #include <QPalette>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -14,6 +16,9 @@
 #include <QTimer>
 
 #include <memory>
+
+#include "ui/AppStyle.h"
+#include "ui/StyleAssets.h"
 
 namespace bazashi::ui {
 namespace {
@@ -298,6 +303,27 @@ void ThemeManager::startWatching() {
     connect(m_watcher.get(), &QFileSystemWatcher::directoryChanged, this, onChanged);
 }
 
+bool Typography::hasGlyph(char32_t codePoint) const {
+    if (!monoHasNerdGlyphs) {
+        return false;
+    }
+    // QFontMetrics::inFont answers for the family that was actually loaded,
+    // which is the only answer that matters: Qt will happily substitute a
+    // different font for a missing code point and report nothing.
+    static QHash<char32_t, bool> cache;
+    const auto it = cache.constFind(codePoint);
+    if (it != cache.constEnd()) {
+        return *it;
+    }
+    const bool present = QFontMetrics(QFont(monoFamily)).inFontUcs4(codePoint);
+    cache.insert(codePoint, present);
+    return present;
+}
+
+QString Typography::glyphOr(char32_t codePoint, const QString& fallback) const {
+    return hasGlyph(codePoint) ? QString::fromUcs4(&codePoint, 1) : fallback;
+}
+
 const Typography& Typography::shared() {
     static const Typography resolved = [] {
         const QStringList installed = QFontDatabase::families();
@@ -348,6 +374,41 @@ QString ThemeManager::styleSheet() const {
     const Typography& type = Typography::shared();
     const auto hex = [](const QColor& color) { return color.name(QColor::HexRgb); };
 
+    // The subcontrols a stylesheet can only fill with an image. Styling
+    // `QComboBox::drop-down` or `QCheckBox::indicator` stops the base style
+    // drawing them, and `image: url(...)` is the only way to put something
+    // back -- there is no colour property for an arrow. These are generated in
+    // the theme's own colours; when generation fails the rules are omitted and
+    // Qt draws its own, which is plainer but never invisible.
+    const QString assets = StyleAssets::ensureFor(p);
+    const auto asset = [&assets](const char* name) {
+        return StyleAssets::path(assets, QString::fromUtf8(name));
+    };
+    QString images;
+    if (!assets.isEmpty()) {
+        images = QStringLiteral(R"(
+QComboBox::down-arrow { image: url("%1"); width: 16px; height: 16px; }
+QComboBox::down-arrow:on, QComboBox::down-arrow:hover { image: url("%2"); }
+QSpinBox::up-arrow { image: url("%3"); width: 16px; height: 16px; }
+QSpinBox::down-arrow { image: url("%1"); width: 16px; height: 16px; }
+QSpinBox::up-arrow:hover { image: url("%4"); }
+QSpinBox::down-arrow:hover { image: url("%2"); }
+QCheckBox::indicator:unchecked { image: url("%5"); }
+QCheckBox::indicator:checked { image: url("%6"); }
+QTreeView::branch:has-children:!has-siblings:closed,
+QTreeView::branch:closed:has-children:has-siblings { image: url("%7"); }
+QTreeView::branch:open:has-children:!has-siblings,
+QTreeView::branch:open:has-children:has-siblings { image: url("%1"); }
+)")
+                     .arg(asset("arrow-down.png"),
+                          asset("arrow-down-hover.png"),
+                          asset("arrow-up.png"),
+                          asset("arrow-up-hover.png"),
+                          asset("check-off.png"),
+                          asset("check-on.png"),
+                          asset("arrow-right.png"));
+    }
+
     // Flat and dense on purpose: no rounded corners, no gradients, 1px
     // hairlines, and padding measured in single-digit pixels. The theme
     // supplies every colour, so this sheet names none of its own.
@@ -395,9 +456,35 @@ QTreeView::item { padding: 2px 0; }
 
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
     background: %1; color: %2; border: 1px solid %5; padding: 4px 6px;
+    selection-background-color: %6; selection-color: %7;
 }
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid %4; }
-QComboBox::drop-down { border: none; width: 18px; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
+    border: 1px solid %4;
+}
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: %8; }
+
+/* The arrows themselves are drawn by AppStyle; this only gives them room. */
+QComboBox::drop-down {
+    subcontrol-origin: padding; subcontrol-position: center right;
+    width: 20px; border: none; border-left: 1px solid %5;
+}
+QComboBox QAbstractItemView {
+    background: %3; border: 1px solid %5; outline: none;
+    selection-background-color: %6; selection-color: %7;
+}
+QSpinBox::up-button, QSpinBox::down-button {
+    subcontrol-origin: border; width: 18px; border: none; background: transparent;
+}
+QSpinBox::up-button { subcontrol-position: top right; }
+QSpinBox::down-button { subcontrol-position: bottom right; }
+QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: %9; }
+
+QCheckBox, QRadioButton { spacing: 7px; }
+QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px; }
+
+QLabel:disabled { color: %8; }
+QGroupBox { border: 1px solid %5; margin-top: 8px; padding-top: 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: %8; }
 
 QPushButton {
     background: %3; color: %2; border: 1px solid %5; padding: 5px 14px;
@@ -417,18 +504,28 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
     background: %3; color: %2; border: 1px solid %5; padding: 4px 6px;
 }
+
+/* Dialogs get the surface colour so they read as a panel lifted off the
+   window rather than a hole cut through it. */
+QDialog { background: %3; }
+QDialogButtonBox { button-layout: 3; }
+QStatusBar { background: %3; border-top: 1px solid %5; }
+QStatusBar::item { border: none; }
 )")
-        .arg(hex(p.background),
-             hex(p.foreground),
-             hex(p.surface),
-             hex(p.accent),
-             hex(p.border),
-             hex(p.selectionBackground),
-             hex(p.selectionForeground),
-             hex(p.muted),
-             hex(p.surfaceAlt))
-        .arg(
-            hex(p.surfaceAlt), type.monoFamily, type.uiFamily, QString::number(type.basePointSize));
+               .arg(hex(p.background),
+                    hex(p.foreground),
+                    hex(p.surface),
+                    hex(p.accent),
+                    hex(p.border),
+                    hex(p.selectionBackground),
+                    hex(p.selectionForeground),
+                    hex(p.muted),
+                    hex(p.surfaceAlt))
+               .arg(hex(p.surfaceAlt),
+                    type.monoFamily,
+                    type.uiFamily,
+                    QString::number(type.basePointSize)) +
+           images;
 }
 
 void ThemeManager::apply() {
@@ -456,6 +553,15 @@ void ThemeManager::apply() {
     qtPalette.setColor(QPalette::Disabled, QPalette::ButtonText, p.muted);
 
     QApplication::setPalette(qtPalette);
+
+    // Installed once. The style draws the arrows, ticks and branches the
+    // stylesheet cannot reach; the stylesheet does colours and geometry.
+    static AppStyle* style = nullptr;
+    if (style == nullptr) {
+        style = new AppStyle;
+        QApplication::setStyle(style);
+    }
+
     application->setStyleSheet(styleSheet());
 }
 

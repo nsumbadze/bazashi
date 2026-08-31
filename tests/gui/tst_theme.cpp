@@ -8,6 +8,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -15,6 +17,7 @@
 #include <cstdio>
 
 #include "support/TestSupport.h"
+#include "ui/StyleAssets.h"
 #include "ui/Theme.h"
 
 using namespace bazashi::ui;
@@ -39,6 +42,8 @@ private slots:
     void productionAccentDoesNotComeFromTheTheme();
     void themeDirectoryHonoursXdgConfigHome();
     void styleSheetContainsThePaletteColours();
+    void everyImageTheStyleSheetPointsAtExists();
+    void theUncheckedCheckboxIsActuallyVisible();
     void anInPlaceEditReThemesARunningApplication();
     void switchingTheOmarchyThemeReThemesARunningApplication();
 };
@@ -141,6 +146,78 @@ void TestTheme::styleSheetContainsThePaletteColours() {
     const Palette& palette = ThemeManager::shared().palette();
     QVERIFY(sheet.contains(palette.background.name(QColor::HexRgb)));
     QVERIFY(sheet.contains(palette.accent.name(QColor::HexRgb)));
+}
+
+void TestTheme::everyImageTheStyleSheetPointsAtExists() {
+    // A stylesheet `url()` that points nowhere draws *nothing*, silently. That
+    // is how the combo arrows and the Read-only checkbox went missing: the
+    // rules were there, the images were not. Qt reports neither.
+    ThemeManager& manager = ThemeManager::shared();
+    manager.apply();
+    const QString sheet = manager.styleSheet();
+
+    static const QRegularExpression url(QStringLiteral("url\\(\"([^\"]+)\"\\)"));
+    auto matches = url.globalMatch(sheet);
+
+    int checked = 0;
+    while (matches.hasNext()) {
+        const QString path = matches.next().captured(1);
+        QVERIFY2(QFileInfo::exists(path), qPrintable(path));
+
+        // And it has to have something in it: a fully transparent PNG exists
+        // and is exactly as invisible as a missing one.
+        const QImage image(path);
+        QVERIFY2(!image.isNull(), qPrintable(path));
+        bool inked = false;
+        for (int y = 0; y < image.height() && !inked; ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (qAlpha(image.pixel(x, y)) > 0) {
+                    inked = true;
+                    break;
+                }
+            }
+        }
+        QVERIFY2(inked, qPrintable(QStringLiteral("%1 is blank").arg(path)));
+        ++checked;
+    }
+
+    // The sheet is supposed to reference these; finding none would mean the
+    // generation quietly failed and this test passed by inspecting nothing.
+    QVERIFY2(checked >= 5, qPrintable(QStringLiteral("only %1 images referenced").arg(checked)));
+}
+
+void TestTheme::theUncheckedCheckboxIsActuallyVisible() {
+    // It was drawn in the border colour, which is chosen to disappear into the
+    // background -- correct for a hairline between panels, and invisible for
+    // the only thing telling the user a checkbox is there.
+    ThemeManager& manager = ThemeManager::shared();
+    const Palette& palette = manager.palette();
+    const QString directory = StyleAssets::ensureFor(palette);
+    QVERIFY(!directory.isEmpty());
+
+    const QImage unchecked(StyleAssets::path(directory, QStringLiteral("check-off.png")));
+    QVERIFY(!unchecked.isNull());
+
+    // Against the surface it sits on, some pixel has to stand out.
+    const QColor surface = palette.surface;
+    int contrasting = 0;
+    for (int y = 0; y < unchecked.height(); ++y) {
+        for (int x = 0; x < unchecked.width(); ++x) {
+            const QRgb pixel = unchecked.pixel(x, y);
+            if (qAlpha(pixel) < 128) {
+                continue;
+            }
+            const int distance = std::abs(qRed(pixel) - surface.red()) +
+                                 std::abs(qGreen(pixel) - surface.green()) +
+                                 std::abs(qBlue(pixel) - surface.blue());
+            if (distance > 60) {
+                ++contrasting;
+            }
+        }
+    }
+    QVERIFY2(
+        contrasting > 20,
+        qPrintable(QStringLiteral("only %1 pixels stand out from the surface").arg(contrasting)));
 }
 
 namespace {

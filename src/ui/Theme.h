@@ -76,6 +76,16 @@ struct Typography {
     /// the user a box, which is worse than no icon at all.
     bool monoHasNerdGlyphs = false;
 
+    /// Whether this exact code point is in the resolved monospace font.
+    ///
+    /// The family check above is necessary and not sufficient: Nerd Font
+    /// patches differ, and a glyph missing from one of them renders as a
+    /// tofu box. Every glyph the interface draws is asked about individually.
+    [[nodiscard]] bool hasGlyph(char32_t codePoint) const;
+
+    /// `glyph` when the font has it, `fallback` otherwise.
+    [[nodiscard]] QString glyphOr(char32_t codePoint, const QString& fallback) const;
+
     /// Point size for chrome. The editor and grid follow it.
     int basePointSize = 10;
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 add_library(bazashi_ui STATIC
+    AppStyle.cpp
     MainWindow.cpp
     CommandPalette.cpp
     ConnectionDialog.cpp
@@ -15,6 +16,7 @@ add_library(bazashi_ui STATIC
     SqlEditor.cpp
     StatusStrip.cpp
     SqlHighlighter.cpp
+    StyleAssets.cpp
     Theme.cpp
 )
 
