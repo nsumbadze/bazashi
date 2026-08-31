@@ -121,6 +121,9 @@ private:
     [[nodiscard]] bool takeBackup(QString* backupPath, QString* error);
     [[nodiscard]] bool configure(QString* error);
 
+    /// Makes the workspace and its sidecars readable only by their owner.
+    static void restrictPermissions(const QString& path);
+
     sqlite::DatabasePtr m_database;
     QString m_path;
 };

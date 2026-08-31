@@ -141,6 +141,8 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
         }
     });
     connect(m_readOnly, &QCheckBox::toggled, this, [this](bool) { updateReadOnlyHint(); });
+    connect(
+        m_sslMode, &QComboBox::currentIndexChanged, this, [this](int) { updateEnvironmentHint(); });
 
     // Drawn once at construction as well as on every environment change: a
     // fresh dialog was showing the icon names with no icons beside them.
@@ -184,9 +186,24 @@ void ConnectionDialog::updateEnvironmentHint() {
                   "destructive statements always ask first.");
     }
 
+    // `prefer` and `allow` fall back to an unencrypted connection without
+    // saying so, and `disable` never tries. That is libpq's default and it is
+    // fine on a socket to localhost; on something marked production it means
+    // the password and every row cross the network in the clear. Said here
+    // rather than left for the user to know.
+    const db::SslMode ssl = config().sslMode;
+    const bool encryptionOptional =
+        ssl == db::SslMode::Disable || ssl == db::SslMode::Allow || ssl == db::SslMode::Prefer;
+    if (environment != db::Environment::Development && encryptionOptional) {
+        color = palette.warning;
+        text += QStringLiteral("\n") +
+                tr("SSL mode “%1” allows an unencrypted connection. Use “require” or "
+                   "“verify-full” for anything crossing a network.")
+                    .arg(QString::fromUtf8(db::toLibpqValue(ssl)));
+    }
+
     m_environmentHint->setText(text);
     m_environmentHint->setStyleSheet(QStringLiteral("color: %1;").arg(color.name()));
-    Q_UNUSED(palette);
 }
 
 void ConnectionDialog::updateReadOnlyHint() {

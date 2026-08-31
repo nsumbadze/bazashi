@@ -34,3 +34,26 @@ same machine.
 * Verification is regression evidence, not proof: tests generate a unique password at
   runtime and scan `workspace.db`, `-wal`, `-shm`, history, logs and crash output for it.
   That catches regressions; it does not prove a negative, and the documentation says so.
+
+## What this does not protect against
+
+Stated because the gap between "we use the keyring" and "this is secure" is where people
+get hurt.
+
+* **A compromised session.** Anything that can run as you can ask the Secret Service for
+  the same secrets, once the collection is unlocked. That is true of every client using
+  this mechanism; there is no defence at this layer.
+* **Memory.** The password is wiped from the libpq parameter array when the connection
+  parameters are destroyed, but it exists as a `QString` between the keyring and that
+  array, and Qt's implicit sharing means we cannot guarantee every copy is gone.
+* **The workspace file.** It holds no credentials, but it does hold hostnames, database
+  names, usernames and the SQL in open tabs. It and its `-wal`/`-shm` sidecars are
+  restricted to the owner; permissions are only ever removed, never granted, so a
+  deliberately read-only directory stays read-only.
+* **Transport.** See ADR-0008: `sslmode` is the user's choice, and the default `prefer`
+  falls back to plaintext without saying so. The connection dialog warns when a staging or
+  production connection is set to a mode that allows an unencrypted connection, but the
+  warning is advice, not enforcement.
+* **Certificate material.** `sslrootcert`, `sslcert` and `sslkey` are not exposed in the
+  interface, so `verify-full` uses libpq's default locations (`~/.postgresql/`). A custom
+  CA cannot be configured yet.

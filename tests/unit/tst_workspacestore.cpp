@@ -38,6 +38,7 @@ private slots:
     void aNonDatabaseFileIsReportedAsCorrupt();
     void anUnwritableDirectoryIsNotTreatedAsCorruption();
     void moveAsideKeepsTheOldFileAndItsSidecars();
+    void theWorkspaceIsNotReadableByOtherAccounts();
     void theConnectionIconRoundTrips();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
 
@@ -391,6 +392,41 @@ void TestWorkspaceStore::moveAsideKeepsTheOldFileAndItsSidecars() {
     // from damaged data is not recovery.
     QVERIFY(QFile::exists(recovered.backupPath));
     QCOMPARE(store.schemaVersion(), WorkspaceStore::kSchemaVersion);
+}
+
+void TestWorkspaceStore::theWorkspaceIsNotReadableByOtherAccounts() {
+    // No passwords live here, but every hostname, database name and username
+    // does, along with the SQL in your open tabs. The default 0644 hands all
+    // of that to every other account on a shared machine.
+    const QString file = path();
+    WorkspaceStore store;
+    QVERIFY(store.open(file).isUsable());
+
+    db::ConnectionConfig config;
+    config.id = QStringLiteral("perm");
+    config.name = QStringLiteral("prod replica");
+    config.host = QStringLiteral("db.internal");
+    config.database = QStringLiteral("orders");
+    config.user = QStringLiteral("reader");
+    QVERIFY(store.saveConnection(config, 0));
+
+    constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
+                                                 QFileDevice::ReadOther | QFileDevice::WriteOther;
+
+    // The sidecars matter as much as the database: a WAL holds the same rows.
+    for (const QString& candidate :
+         {file, file + QStringLiteral("-wal"), file + QStringLiteral("-shm")}) {
+        if (!QFileInfo::exists(candidate)) {
+            continue;
+        }
+        const QFileDevice::Permissions permissions = QFile::permissions(candidate);
+        QVERIFY2((permissions & kOthers) == QFileDevice::Permissions{},
+                 qPrintable(QStringLiteral("%1 is %2")
+                                .arg(candidate)
+                                .arg(static_cast<int>(permissions), 0, 8)));
+        QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
+        QVERIFY(permissions.testFlag(QFileDevice::WriteOwner));
+    }
 }
 
 void TestWorkspaceStore::theConnectionIconRoundTrips() {

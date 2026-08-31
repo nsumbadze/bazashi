@@ -111,6 +111,43 @@ QString WorkspaceStore::defaultPath() {
     return directory + QStringLiteral("/workspace.db");
 }
 
+void WorkspaceStore::restrictPermissions(const QString& path) {
+    // The workspace holds no passwords -- those are in the Secret Service --
+    // but it does hold every hostname, database name and user you connect as,
+    // and the SQL sitting in your open tabs. On a shared machine the default
+    // 0644 makes all of that readable by every other account.
+    //
+    // The directory is restricted as well as the file, because SQLite creates
+    // `-wal` and `-shm` beside it with the same default and those hold the
+    // same rows. Locking the directory covers files we never open ourselves.
+    //
+    // Permissions are only ever *removed*, never granted. An earlier version
+    // of this set the directory to owner-rwx and thereby handed write access
+    // back to a directory that had deliberately been made read-only; masking
+    // off group and other cannot do that.
+    constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
+                                                 QFileDevice::ExeGroup | QFileDevice::ReadOther |
+                                                 QFileDevice::WriteOther | QFileDevice::ExeOther;
+
+    const auto tighten = [kOthers](const QString& target) {
+        if (!QFileInfo::exists(target)) {
+            return;
+        }
+        const QFileDevice::Permissions current = QFile::permissions(target);
+        const QFileDevice::Permissions wanted = current & ~kOthers;
+        if (wanted != current) {
+            // A failure is not worth reporting: the workspace still works, and
+            // the user may not own the directory it sits in.
+            static_cast<void>(QFile::setPermissions(target, wanted));
+        }
+    };
+
+    tighten(QFileInfo(path).absolutePath());
+    tighten(path);
+    tighten(path + QStringLiteral("-wal"));
+    tighten(path + QStringLiteral("-shm"));
+}
+
 void WorkspaceStore::close() {
     m_database.reset();
     m_path.clear();
@@ -208,6 +245,7 @@ WorkspaceOpenResult WorkspaceStore::openInternal(const QString& path) {
     m_path = path;
 
     const bool existed = QFileInfo::exists(path);
+    restrictPermissions(path);
 
     sqlite3* raw = nullptr;
     const int rc = sqlite3_open_v2(
@@ -260,6 +298,10 @@ WorkspaceOpenResult WorkspaceStore::openInternal(const QString& path) {
         m_database.reset();
         return result;
     }
+
+    // Applied again now the file exists: on a first run there was nothing to
+    // set permissions on before sqlite3_open created it.
+    restrictPermissions(m_path);
 
     if (existed && version > 0 && version < kSchemaVersion) {
         // Backed up before the schema is touched, so a failed migration is
