@@ -47,6 +47,7 @@ private slots:
     void layersDoNotIncludeAcrossTheirBoundary();
     void everySourceFileCarriesAnSpdxHeader();
     void noProductNameIsHardcodedOutsideBranding();
+    void noSourceFileSitsOutsideTheSourceTree();
 };
 
 void TestLayering::sourceTreeIsPresent() {
@@ -132,6 +133,21 @@ void TestLayering::noProductNameIsHardcodedOutsideBranding() {
                  qPrintable(QStringLiteral("%1 contains the literal %2; use branding.h")
                                 .arg(QDir(root).relativeFilePath(file), match.captured(0))));
     }
+}
+
+void TestLayering::noSourceFileSitsOutsideTheSourceTree() {
+    // Two stale copies of DbIoPool once sat at the repository root, committed
+    // by accident and compiled by nothing. They survived four days because
+    // nothing looked: the formatter scans src and tests, and clang-tidy only
+    // sees files the build knows about. A file no tool reads is a file that
+    // rots while looking authoritative to anyone browsing the repository.
+    const QDir root(QStringLiteral(BAZASHI_SOURCE_DIR));
+    const QStringList strays =
+        root.entryList({QStringLiteral("*.cpp"), QStringLiteral("*.h")}, QDir::Files);
+
+    QVERIFY2(strays.isEmpty(),
+             qPrintable(QStringLiteral("source files outside src/ and tests/: %1")
+                            .arg(strays.join(QStringLiteral(", ")))));
 }
 
 QTEST_GUILESS_MAIN(TestLayering)
