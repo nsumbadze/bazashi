@@ -220,37 +220,62 @@ void ThemeManager::reload() {
     m_sourcePath.clear();
 }
 
+void ThemeManager::refreshWatchPaths() {
+    if (!m_watcher) {
+        return;
+    }
+
+    // The theme directory itself, the directory it resolves to, the colours
+    // file, and -- the one that is easy to miss -- the parent of the symlink.
+    // Omarchy switches theme by replacing `current/theme`, which modifies
+    // `current/` and leaves the old target untouched, so watching only the
+    // theme directory sees nothing at all. A test proves this rather than the
+    // comment being the only record of it.
+    const QString directory = omarchyThemeDirectory();
+    QStringList wanted{QFileInfo(directory).absolutePath()};
+    if (QFileInfo::exists(directory)) {
+        wanted.append(directory);
+        const QString resolved = QFileInfo(directory).canonicalFilePath();
+        if (!resolved.isEmpty()) {
+            wanted.append(resolved);
+        }
+        const QString colorsPath = directory + QStringLiteral("/colors.toml");
+        if (QFileInfo::exists(colorsPath)) {
+            wanted.append(colorsPath);
+        }
+    }
+
+    const QStringList watched = m_watcher->directories() + m_watcher->files();
+    for (const QString& path : watched) {
+        if (!wanted.contains(path)) {
+            m_watcher->removePath(path);
+        }
+    }
+    for (const QString& path : wanted) {
+        if (!watched.contains(path) && QFileInfo::exists(path)) {
+            m_watcher->addPath(path);
+        }
+    }
+}
+
 void ThemeManager::startWatching() {
     const QString directory = omarchyThemeDirectory();
-    if (!QFileInfo::exists(directory)) {
+    if (!QFileInfo::exists(QFileInfo(directory).absolutePath())) {
+        // Not an Omarchy machine. There is nothing to watch, and creating a
+        // watcher on a path that does not exist would watch nothing anyway.
         return;
     }
 
     m_watcher = std::make_unique<QFileSystemWatcher>();
-
-    // Both the symlink Omarchy flips and the directory it points at. Watching
-    // only one of them misses either a theme switch or an in-place edit.
-    m_watcher->addPath(directory);
-    const QString resolved = QFileInfo(directory).canonicalFilePath();
-    if (!resolved.isEmpty() && resolved != directory) {
-        m_watcher->addPath(resolved);
-    }
-    const QString colorsPath = directory + QStringLiteral("/colors.toml");
-    if (QFileInfo::exists(colorsPath)) {
-        m_watcher->addPath(colorsPath);
-    }
+    refreshWatchPaths();
 
     const auto onChanged = [this](const QString&) {
         // Editors and theme switchers replace files rather than writing in
         // place, which drops the watch. A short delay lets the new file settle
-        // before it is read, and the path is re-added afterwards.
+        // before it is read, and the watched set is recomputed afterwards.
         QTimer::singleShot(120, this, [this] {
             reload();
-            const QString colorsPath = omarchyThemeDirectory() + QStringLiteral("/colors.toml");
-            if (m_watcher && !m_watcher->files().contains(colorsPath) &&
-                QFileInfo::exists(colorsPath)) {
-                m_watcher->addPath(colorsPath);
-            }
+            refreshWatchPaths();
             apply();
             emit themeChanged();
         });

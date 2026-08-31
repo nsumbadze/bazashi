@@ -37,3 +37,11 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/${BAZASHI_APP_ID}.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/${BAZASHI_APP_ID}.metainfo.xml"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo")
+
+# The icon is installed under the application id because that is the name the
+# .desktop file's Icon= key resolves against. A scalable SVG only: every size a
+# launcher asks for is rendered from it, and a set of hand-exported PNGs would
+# be four more files to keep in sync with one drawing.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/application.svg"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+        RENAME "${BAZASHI_APP_ID}.svg")

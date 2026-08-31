@@ -72,6 +72,11 @@ public:
     /// Applies the palette and the generated stylesheet to the application.
     void apply();
 
+    /// Re-reads the theme from disk into the palette. Called on construction
+    /// and by the watcher; public because a theme that appeared after startup
+    /// is otherwise unreachable without restarting.
+    void reload();
+
     /// Watches the Omarchy theme for changes, so switching theme re-themes a
     /// running bazashi rather than requiring a restart.
     void startWatching();
@@ -100,7 +105,10 @@ signals:
 private:
     ThemeManager();
 
-    void reload();
+    /// Syncs the watcher with the paths that currently matter: the theme
+    /// directory, what it resolves to, its colours file, and the parent the
+    /// theme symlink lives in.
+    void refreshWatchPaths();
 
     Palette m_palette;
     bool m_usingSystemTheme = false;

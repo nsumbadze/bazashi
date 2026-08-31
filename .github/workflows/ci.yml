@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master, main]
   pull_request:
   workflow_dispatch:
 
@@ -188,6 +188,34 @@ jobs:
         env:
           BAZASHI_TEST_PG_DSN: postgresql://bazashi:bazashi@127.0.0.1:5432/bazashi_test
         run: ctest --preset legacy-cancel -L integration
+
+  # The desktop entry and AppStream metadata are generated from templates, so
+  # a broken one is only visible after installing. Validating the install tree
+  # is what keeps "it appears in the launcher" from being an assumption.
+  packaging:
+    name: packaging
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake qt6-base-dev libpq-dev \
+            libsqlite3-dev libsecret-1-dev pkg-config desktop-file-utils appstream
+      - name: Configure
+        run: cmake --preset ci
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Install into a staging tree
+        run: DESTDIR="$PWD/stage" cmake --install build/ci --prefix /usr
+      - name: Validate the desktop entry
+        run: desktop-file-validate stage/usr/share/applications/*.desktop
+      - name: Validate the AppStream metadata
+        run: appstreamcli validate --no-net stage/usr/share/metainfo/*.metainfo.xml
+      - name: The icon the desktop entry names must exist
+        run: |
+          icon=$(sed -n 's/^Icon=//p' stage/usr/share/applications/*.desktop)
+          test -f "stage/usr/share/icons/hicolor/scalable/apps/$icon.svg"
 
   tidy:
     name: clang-tidy

@@ -216,3 +216,40 @@ can simply be abandoned at shutdown, which is exactly what quitting requires.
 
 Passwords reach libpq only through the `PQconnectStartParams` keyword/value array — never
 a URI, argv, or the environment.
+
+## Commands
+
+Every user-invocable action is one `app::CommandRegistry` entry: id, title, category,
+default shortcut, an enablement predicate and an invocation. The menu bar, the command
+palette and the shortcut are generated from that entry, so a command cannot exist in one
+place and be missing from another — `tests/gui/tst_commandpalette.cpp` fails when the menu
+bar and the registry disagree.
+
+Enablement is a predicate, re-asked whenever `contextChanged()` fires (focus, connections,
+tabs, execution state). A stored flag would have to be updated from every site that could
+change it, and the one site that forgets is the one that leaves Run greyed out with a
+connection open. `CommandRegistry::invoke()` is the only gate: disabling the `QAction`
+disables its shortcut too, so a greyed menu entry and a dead key are the same fact.
+
+Shortcuts are stored as portable text (`"Ctrl+Shift+P"`) rather than `QKeySequence`:
+`bazashi_app` links no Qt GUI, and the shortcut editor of Phase 6 has to persist that form
+into the workspace anyway.
+
+The palette ranks with a small dynamic program (`core/Fuzzy`) rather than greedy
+subsequence matching, because greedy matching ranks "Copy path" above "Command palette"
+for `cp`. Disabled commands are listed, dimmed and unselectable — hiding them would make
+an existing command look as though it does not exist.
+
+## Theme
+
+`ThemeManager` parses Omarchy's flat `key = "#rrggbb"` theme file into one `Palette`
+struct, from which both the `QPalette` and the generated stylesheet are produced. A
+built-in dark palette is the fallback, so the application is correct on plain Arch, GNOME
+or KDE.
+
+Live reload watches four paths, not one: the theme directory, the directory it resolves
+to, its `colors.toml`, and **the parent the theme symlink lives in**. Omarchy switches
+theme by replacing `~/.config/omarchy/current/theme`, which modifies `current/` and leaves
+the old target untouched — watching only the theme directory detects an in-place colour
+edit and misses every actual theme switch. That was a real bug, found by
+`tests/gui/tst_theme.cpp` performing the symlink replacement the way `ln -sfn` does.

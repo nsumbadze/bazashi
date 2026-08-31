@@ -38,7 +38,9 @@ private slots:
     void modelSatisfiesTheItemModelContract();
 
 private:
-    [[nodiscard]] QModelIndex expandAndWait(const QModelIndex& index, int timeoutMs = 15000);
+    /// Expands a node and waits for its children. Not [[nodiscard]]: half the
+    /// calls expand a node for its side effect and have no use for the index.
+    QModelIndex expandAndWait(const QModelIndex& index, int timeoutMs = 15000);
 
     std::unique_ptr<app::Connection> m_connection;
     std::unique_ptr<SchemaTreeModel> m_model;

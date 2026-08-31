@@ -16,6 +16,9 @@
       be cancelled for real, and report accurate errors with their position in your SQL.
     </p>
   </description>
+  <developer id="@BAZASHI_ORG_DOMAIN@">
+    <name>The @BAZASHI_DISPLAY_NAME@ contributors</name>
+  </developer>
   <launchable type="desktop-id">@BAZASHI_APP_ID@.desktop</launchable>
   <url type="homepage">@PROJECT_HOMEPAGE_URL@</url>
   <provides>

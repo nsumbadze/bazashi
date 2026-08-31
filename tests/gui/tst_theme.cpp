@@ -7,8 +7,12 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <cstdio>
 
 #include "support/TestSupport.h"
 #include "ui/Theme.h"
@@ -35,6 +39,8 @@ private slots:
     void productionAccentDoesNotComeFromTheTheme();
     void themeDirectoryHonoursXdgConfigHome();
     void styleSheetContainsThePaletteColours();
+    void anInPlaceEditReThemesARunningApplication();
+    void switchingTheOmarchyThemeReThemesARunningApplication();
 };
 
 void TestTheme::parsesAVendoredOmarchyTheme() {
@@ -135,6 +141,96 @@ void TestTheme::styleSheetContainsThePaletteColours() {
     const Palette& palette = ThemeManager::shared().palette();
     QVERIFY(sheet.contains(palette.background.name(QColor::HexRgb)));
     QVERIFY(sheet.contains(palette.accent.name(QColor::HexRgb)));
+}
+
+namespace {
+
+/// A minimal Omarchy colours file with the given background.
+QByteArray colorsToml(const QByteArray& background) {
+    return "background = \"" + background +
+           "\"\n"
+           "foreground = \"#e6e6e6\"\n"
+           "accent = \"#7aa2f7\"\n";
+}
+
+bool writeFile(const QString& path, const QByteArray& contents) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    return file.write(contents) == contents.size();
+}
+
+} // namespace
+
+void TestTheme::anInPlaceEditReThemesARunningApplication() {
+    // Editing the current theme's colours must re-theme a running bazashi.
+    // Without this the watcher can be wired up and still watch nothing, which
+    // no other test would notice.
+    const QString directory = ThemeManager::omarchyThemeDirectory();
+    QVERIFY(QDir().mkpath(directory));
+    QVERIFY(writeFile(directory + QStringLiteral("/colors.toml"), colorsToml("#101010")));
+
+    // The manager was constructed by an earlier test, before this file
+    // existed, so the first read has to be asked for explicitly.
+    ThemeManager& manager = ThemeManager::shared();
+    manager.reload();
+    manager.apply();
+    manager.startWatching();
+    QCOMPARE(manager.palette().background.name(), QStringLiteral("#101010"));
+
+    QSignalSpy spy(&manager, &ThemeManager::themeChanged);
+    QVERIFY(spy.isValid());
+    QVERIFY(writeFile(directory + QStringLiteral("/colors.toml"), colorsToml("#202020")));
+
+    QVERIFY(spy.wait(5000));
+    QCOMPARE(manager.palette().background.name(), QStringLiteral("#202020"));
+}
+
+void TestTheme::switchingTheOmarchyThemeReThemesARunningApplication() {
+    // How Omarchy actually switches theme: current/theme is a symlink and the
+    // switch re-points it. That changes the *parent* directory, not the theme
+    // directory itself, so watching only the theme directory sees nothing.
+    const QString directory = ThemeManager::omarchyThemeDirectory();
+    const QString current = QFileInfo(directory).absolutePath();
+    const QString themes = QFileInfo(current).absolutePath() + QStringLiteral("/themes");
+
+    // The previous test left a real directory at `directory`; the symlink can
+    // only be created once it is gone.
+    QVERIFY(!QFileInfo::exists(directory) || QDir(directory).removeRecursively());
+    QFile::remove(directory);
+
+    QVERIFY(QDir().mkpath(themes + QStringLiteral("/one")));
+    QVERIFY(QDir().mkpath(themes + QStringLiteral("/two")));
+    QVERIFY(writeFile(themes + QStringLiteral("/one/colors.toml"), colorsToml("#010101")));
+    QVERIFY(writeFile(themes + QStringLiteral("/two/colors.toml"), colorsToml("#020202")));
+    QVERIFY(QDir().mkpath(current));
+    QVERIFY(QFile::link(themes + QStringLiteral("/one"), directory));
+
+    // The manager was constructed by an earlier test, before this file
+    // existed, so the first read has to be asked for explicitly.
+    ThemeManager& manager = ThemeManager::shared();
+    manager.reload();
+    manager.apply();
+    manager.startWatching();
+    QCOMPARE(manager.palette().background.name(), QStringLiteral("#010101"));
+
+    QSignalSpy spy(&manager, &ThemeManager::themeChanged);
+    QVERIFY(spy.isValid());
+
+    // Replace the symlink the way a theme switcher does: new link, atomic
+    // rename over the old one.
+    // std::rename rather than QFile::rename: this is what `ln -sfn` does, and
+    // QFile::rename refuses to replace an existing target, so it would test a
+    // sequence no theme switcher performs.
+    const QString staging = current + QStringLiteral("/theme.new");
+    QVERIFY(QFile::link(themes + QStringLiteral("/two"), staging));
+    QCOMPARE(std::rename(QFile::encodeName(staging).constData(),
+                         QFile::encodeName(directory).constData()),
+             0);
+
+    QVERIFY2(spy.wait(5000), "switching the Omarchy theme did not re-theme the application");
+    QCOMPARE(manager.palette().background.name(), QStringLiteral("#020202"));
 }
 
 int main(int argc, char** argv) {

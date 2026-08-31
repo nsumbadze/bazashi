@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Database client</title>
+  <!-- A two-band relation stack with a prompt caret cut out of the lower band:
+       a database you are about to type a query into. Flat, one hue, and no
+       detail smaller than the caret, so it survives being drawn at 16px in a
+       launcher. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8ab0ff"/>
+      <stop offset="1" stop-color="#4c6ef5"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1a1b26"/>
+
+  <g fill="url(#body)">
+    <ellipse cx="64" cy="36" rx="33" ry="11"/>
+    <path d="M31 36v20c0 6.1 14.8 11 33 11s33-4.9 33-11V36c0 6.1-14.8 11-33 11S31 42.1 31 36z"/>
+    <path d="M31 64v24c0 6.1 14.8 11 33 11s33-4.9 33-11V64c0 6.1-14.8 11-33 11S31 70.1 31 64z"
+          opacity="0.7"/>
+  </g>
+
+  <!-- The caret sits inside the lower band with a full band's clearance on
+       every side; at small sizes it reads as a notch rather than as noise. -->
+  <path d="M53 79l9 7-9 7" fill="none" stroke="#1a1b26" stroke-width="7"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M71 93h9" fill="none" stroke="#1a1b26" stroke-width="7" stroke-linecap="round"/>
+</svg>
