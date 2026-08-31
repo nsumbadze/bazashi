@@ -56,3 +56,7 @@ bazashi_add_test(NAME tst_tablequery LABEL unit
 bazashi_add_test(NAME tst_settings LABEL unit
     SOURCES tst_settings.cpp
     LIBS bazashi_app bazashi_db bazashi_core SQLite::SQLite3)
+
+bazashi_add_test(NAME tst_rowedit LABEL unit
+    SOURCES tst_rowedit.cpp
+    LIBS bazashi_db bazashi_core)

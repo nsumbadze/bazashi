@@ -182,6 +182,26 @@ references nothing, so the jump is not offered for one. A composite key is not o
 either: following one column of a two-column key matches on half a key, which is a
 different row, and no row is better than the wrong one.
 
+### Editing rows
+
+Queued, not immediate. Edits accumulate as a change set and are applied together, because
+a grid that writes on every keystroke is a grid that writes a half-typed value.
+
+Two rules make it safe to offer at all:
+
+* **Every UPDATE and DELETE is qualified by a primary key.** A relation without one cannot
+  be edited here — an edit matched on the displayed values would rewrite every row that
+  happened to look the same, and outside a transaction there is no undo. The refusal names
+  the query console as the way to do it deliberately.
+* **Every statement must affect exactly one row.** Zero means the row moved underneath the
+  user between reading it and writing it; more than one means the identity was not unique
+  after all, and the other rows were never on screen. Either rolls the **whole set** back
+  rather than committing part of it.
+
+The set runs in one transaction of its own, and is refused outright while the user has a
+transaction of their own open — committing theirs as a side effect of saving a cell is not
+something a client gets to do. NULL and the empty string stay distinct throughout.
+
 ### Transactions
 
 A transaction belongs to the connection, so the status strip of **every** tab on it reads

@@ -14,6 +14,7 @@
 #include "db/api/ConnectionConfig.h"
 #include "db/api/QueryEvents.h"
 #include "db/api/ResultChunk.h"
+#include "db/api/RowEdit.h"
 #include "db/api/TableQuery.h"
 
 class QThread;
@@ -114,6 +115,22 @@ public:
     /// Counts the rows the same filters match, on the metadata session.
     quint64 browseCount(const db::TableQuery& query);
 
+    // --- editing -----------------------------------------------------------
+
+    /// Applies queued grid edits inside a transaction.
+    ///
+    /// Every statement must affect exactly one row. Zero means the row changed
+    /// underneath the user; more than one means the identity was not unique
+    /// after all. Either is a reason to roll the whole set back rather than to
+    /// commit part of it, so this drives the transaction itself instead of
+    /// handing the caller a list of statements and hoping.
+    ///
+    /// Reports `editsApplied` or `editsFailed`. Returns false when the plan
+    /// was refused before anything was sent.
+    bool applyChanges(const db::ChangeSet& changes);
+
+    [[nodiscard]] bool isApplyingChanges() const noexcept { return m_editStage != EditStage::Idle; }
+
     // --- schema browsing ---------------------------------------------------
     //
     // The interface asks for "the schemas" rather than composing catalog SQL
@@ -142,6 +159,13 @@ public:
     void cancel(quint64 executionId);
 
 signals:
+    /// Every queued change committed. `rowsAffected` is the total.
+    void editsApplied(int rowsAffected);
+
+    /// Nothing was committed. The transaction has been rolled back, or was
+    /// never opened.
+    void editsFailed(bazashi::core::Error error);
+
     /// The query session entered or left a transaction. Everything showing the
     /// connection re-reads it: the state belongs to the session, so every tab
     /// on this connection is inside the same transaction.
@@ -177,6 +201,15 @@ private:
     void wireSession(db::pg::PgSession* session, bool isQuerySession);
     void setTransactionState(db::TransactionState state);
     void pumpMetadataQueue();
+
+    /// Where an edit transaction has got to. Explicit because the sequence is
+    /// BEGIN, then one statement per change, then COMMIT -- and any of them
+    /// can fail, at which point the answer is always ROLLBACK.
+    enum class EditStage : std::uint8_t { Idle, Beginning, Applying, Committing, RollingBack };
+
+    void advanceEdit(quint64 executionId, const db::CommandSummary& summary);
+    void failEdit(core::Error error);
+    void sendNextEdit();
     quint64 endTransaction(const QString& statement);
     void pumpQueue();
     void finishExecution(quint64 executionId, const db::CommandSummary& summary);
@@ -195,6 +228,13 @@ private:
     bool m_openFailed = false;
 
     db::TransactionState m_transactionState = db::TransactionState::Unknown;
+
+    EditStage m_editStage = EditStage::Idle;
+    db::EditPlan m_editPlan;
+    int m_editIndex = 0;
+    int m_editRowsAffected = 0;
+    quint64 m_editExecution = 0;
+    core::Error m_editError;
     quint64 m_nextExecutionId = 1;
     quint64 m_running = 0;
     std::deque<Pending> m_queue;

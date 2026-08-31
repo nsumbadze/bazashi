@@ -9,6 +9,7 @@
 #include "app/DbIoPool.h"
 #include "db/pg/PgIdentifier.h"
 #include "db/pg/PgIntrospect.h"
+#include "db/pg/PgRowEdit.h"
 #include "db/pg/PgSession.h"
 #include "db/pg/PgTableQuery.h"
 
@@ -60,16 +61,25 @@ db::pg::PgSession* Connection::createSession(QThread* thread, bool isQuerySessio
 }
 
 void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
-    connect(
-        session, &db::pg::PgSession::opened, this, [this](const db::Capabilities& capabilities) {
-            m_capabilities = capabilities;
-            if (++m_openedSessions == 2 && !m_openFailed) {
-                m_open = true;
-                emit opened();
-                pumpQueue();
-                pumpMetadataQueue();
-            }
-        });
+    connect(session,
+            &db::pg::PgSession::opened,
+            this,
+            [this, isQuerySession](const db::Capabilities& capabilities) {
+                m_capabilities = capabilities;
+                if (isQuerySession) {
+                    // A session that has just finished connecting is idle, and
+                    // saying so beats reporting Unknown until the first
+                    // statement happens to run. The indicator and the Commit
+                    // command both read this.
+                    setTransactionState(db::TransactionState::Idle);
+                }
+                if (++m_openedSessions == 2 && !m_openFailed) {
+                    m_open = true;
+                    emit opened();
+                    pumpQueue();
+                    pumpMetadataQueue();
+                }
+            });
 
     connect(session, &db::pg::PgSession::openFailed, this, [this](const core::Error& error) {
         // One failure is enough; reporting the second would show the user two
@@ -262,6 +272,125 @@ void Connection::pumpMetadataQueue() {
         session, [session, request] { session->execute(request); }, Qt::QueuedConnection);
 }
 
+bool Connection::applyChanges(const db::ChangeSet& changes) {
+    if (m_editStage != EditStage::Idle) {
+        return false;
+    }
+    if (changes.isEmpty()) {
+        return false;
+    }
+
+    m_editPlan = db::pg::planEdits(changes);
+    if (!m_editPlan.isUsable()) {
+        emit editsFailed(core::Error(core::ErrorKind::Config,
+                                     QObject::tr("These changes cannot be applied: %1.")
+                                         .arg(QString::fromUtf8(db::toString(m_editPlan.refusal))))
+                             .withNextAction(QObject::tr(
+                                 "Edit through a query console, where you write the WHERE "
+                                 "clause yourself.")));
+        return false;
+    }
+    if (m_editPlan.statements.isEmpty()) {
+        return false;
+    }
+
+    // An open transaction of the user's own would make this set part of it,
+    // and our COMMIT would commit their work too.
+    if (db::isInTransaction(m_transactionState)) {
+        emit editsFailed(
+            core::Error(core::ErrorKind::Config,
+                        QObject::tr("This connection already has an open transaction."))
+                .withNextAction(QObject::tr("Commit or roll it back first.")));
+        return false;
+    }
+
+    m_editIndex = 0;
+    m_editRowsAffected = 0;
+    m_editError = {};
+    m_editStage = EditStage::Beginning;
+    m_editExecution = executeBound(QStringLiteral("BEGIN"), {});
+    return true;
+}
+
+void Connection::sendNextEdit() {
+    const db::BoundStatement& statement = m_editPlan.statements.at(m_editIndex);
+    m_editExecution = executeBound(statement.sql, statement.parameters);
+}
+
+void Connection::failEdit(core::Error error) {
+    m_editError = std::move(error);
+    m_editStage = EditStage::RollingBack;
+    m_editExecution = executeBound(QStringLiteral("ROLLBACK"), {});
+}
+
+void Connection::advanceEdit(quint64 executionId, const db::CommandSummary& summary) {
+    if (executionId != m_editExecution) {
+        return;
+    }
+
+    switch (m_editStage) {
+    case EditStage::Beginning:
+        if (summary.error.isError()) {
+            m_editStage = EditStage::Idle;
+            emit editsFailed(summary.error);
+            return;
+        }
+        m_editStage = EditStage::Applying;
+        sendNextEdit();
+        return;
+
+    case EditStage::Applying: {
+        if (summary.error.isError()) {
+            failEdit(summary.error);
+            return;
+        }
+
+        // The check that makes an edit safe. Zero rows means the row moved
+        // underneath the user between reading it and writing it; more than one
+        // means the identity was not unique after all, and the other rows were
+        // never looked at.
+        if (summary.affectedRows != m_editPlan.expectedRowsPerStatement) {
+            failEdit(core::Error(core::ErrorKind::Server,
+                                 QObject::tr("A change matched %1 rows instead of one, so nothing "
+                                             "was saved.")
+                                     .arg(summary.affectedRows))
+                         .withNextAction(QObject::tr("Refresh and try again -- the data changed "
+                                                     "since it was read.")));
+            return;
+        }
+
+        m_editRowsAffected += static_cast<int>(summary.affectedRows);
+        ++m_editIndex;
+        if (m_editIndex < m_editPlan.statements.size()) {
+            sendNextEdit();
+            return;
+        }
+        m_editStage = EditStage::Committing;
+        m_editExecution = executeBound(QStringLiteral("COMMIT"), {});
+        return;
+    }
+
+    case EditStage::Committing:
+        m_editStage = EditStage::Idle;
+        if (summary.error.isError()) {
+            emit editsFailed(summary.error);
+            return;
+        }
+        emit editsApplied(m_editRowsAffected);
+        return;
+
+    case EditStage::RollingBack:
+        m_editStage = EditStage::Idle;
+        // The rollback's own failure does not replace the reason we rolled
+        // back, which is what the user needs to read.
+        emit editsFailed(m_editError);
+        return;
+
+    case EditStage::Idle:
+        return;
+    }
+}
+
 quint64 Connection::requestForeignKeys(const QString& schema, const QString& relation) {
     return executeMetadata(db::pg::introspect::foreignKeysQuery(schema, relation));
 }
@@ -351,6 +480,8 @@ void Connection::cancel(quint64 executionId) {
 }
 
 void Connection::finishExecution(quint64 executionId, const db::CommandSummary& summary) {
+    advanceEdit(executionId, summary);
+
     if (m_running == executionId) {
         m_running = 0;
     }
