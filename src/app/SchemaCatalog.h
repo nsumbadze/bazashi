@@ -45,6 +45,18 @@ struct ColumnInfo {
                                                  const QString& schema);
 [[nodiscard]] QList<ColumnInfo> parseColumns(const QList<db::ResultChunkPtr>& chunks);
 
+/// One database on the server.
+struct DatabaseInfo {
+    QString name;
+    QString owner;
+    QString encoding;
+    /// Human-readable, or empty when this role cannot read its size.
+    QString size;
+    bool isTemplate = false;
+};
+
+[[nodiscard]] QList<DatabaseInfo> parseDatabases(const QList<db::ResultChunkPtr>& chunks);
+
 /// One column of one foreign key.
 struct ForeignKeyInfo {
     QString constraintName;

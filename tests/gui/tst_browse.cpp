@@ -34,6 +34,7 @@ private slots:
     void aValueThatLooksLikeSqlIsJustAValue();
     void aForeignKeyCanBeFollowedToTheRowItReferences();
     void aCompositeKeyIsNotOfferedAsFollowable();
+    void theServersDatabasesCanBeListed();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -315,6 +316,45 @@ void TestBrowse::aCompositeKeyIsNotOfferedAsFollowable() {
                             .referencedColumn = QStringLiteral("y"),
                             .position = 1}};
     QVERIFY(!app::followableKeyFor(ambiguous, QStringLiteral("a")).has_value());
+}
+
+void TestBrowse::theServersDatabasesCanBeListed() {
+    // A server hosts many databases and a connection reaches one of them.
+    // Listing the rest is what lets the user open another without retyping the
+    // server details.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    QList<db::ResultChunkPtr> chunks;
+    QSignalSpy finished(connection, &app::Connection::resultFinished);
+    const quint64 id = connection->requestDatabases();
+    QObject::connect(connection,
+                     &app::Connection::rowsChunk,
+                     this,
+                     [&chunks, id](quint64 chunkId, const db::ResultChunkPtr& chunk) {
+                         if (chunkId == id) {
+                             chunks.append(chunk);
+                         }
+                     });
+    QVERIFY(test::waitForCount(finished, 1, 20000));
+
+    const QList<app::DatabaseInfo> databases = app::parseDatabases(chunks);
+    QVERIFY2(!databases.isEmpty(), "the server should report at least one database");
+
+    // The one we are connected to is in the list, and templates are not.
+    bool sawOurs = false;
+    for (const app::DatabaseInfo& database : databases) {
+        QVERIFY2(
+            !database.isTemplate,
+            qPrintable(
+                QStringLiteral("%1 is a template and should not be offered").arg(database.name)));
+        QVERIFY(!database.owner.isEmpty());
+        if (database.name == connection->config().database) {
+            sawOurs = true;
+        }
+    }
+    QVERIFY2(sawOurs, "the connected database was missing from the list");
 }
 
 int main(int argc, char** argv) {

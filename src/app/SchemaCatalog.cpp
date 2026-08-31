@@ -78,6 +78,21 @@ QList<ColumnInfo> parseColumns(const QList<db::ResultChunkPtr>& chunks) {
     return columns;
 }
 
+QList<DatabaseInfo> parseDatabases(const QList<db::ResultChunkPtr>& chunks) {
+    const int rows = totalRows(chunks);
+    QList<DatabaseInfo> databases;
+    databases.reserve(rows);
+
+    for (int row = 0; row < rows; ++row) {
+        databases.append(DatabaseInfo{.name = cellAt(chunks, row, 0),
+                                      .owner = cellAt(chunks, row, 1),
+                                      .encoding = cellAt(chunks, row, 2),
+                                      .size = cellAt(chunks, row, 3),
+                                      .isTemplate = isTrue(cellAt(chunks, row, 4))});
+    }
+    return databases;
+}
+
 QList<ForeignKeyInfo> parseForeignKeys(const QList<db::ResultChunkPtr>& chunks) {
     const int rows = totalRows(chunks);
     QList<ForeignKeyInfo> keys;

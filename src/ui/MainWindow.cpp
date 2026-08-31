@@ -16,6 +16,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTreeView>
+#include <QUuid>
 #include <QVBoxLayout>
 
 #include "app/Connection.h"
@@ -24,6 +25,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
+#include "ui/DatabasePicker.h"
 #include "ui/EmptyState.h"
 #include "ui/HeaderBar.h"
 #include "ui/QueryTab.h"
@@ -231,6 +233,18 @@ void MainWindow::registerCommands() {
                            .alternateShortcuts = {},
                            .isEnabled = [this] { return selectedConnection() != nullptr; },
                            .invoke = [this] { editSelectedConnection(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("connection.databases"),
+                           .title = tr("Open another database\u2026"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && connection->isOpen();
+                               },
+                           .invoke = [this] { openMoreDatabases(); }});
 
     m_commands.add(Command{.id = QStringLiteral("connection.remove"),
                            .title = tr("Remove connection…"),
@@ -485,6 +499,43 @@ void MainWindow::browseSelectedRelation() {
         m_schemaModel->connectionForIndex(m_sidebar->currentIndex()), ref.schema, ref.relation);
 }
 
+void MainWindow::openMoreDatabases() {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr || !connection->isOpen()) {
+        return;
+    }
+
+    DatabasePicker picker(*connection, this);
+    if (picker.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const db::ConnectionConfig source = connection->config();
+    const QString password = passwordFor(source);
+
+    for (const QString& database : picker.chosen()) {
+        // A sibling connection to the same server, differing only in the
+        // database. It inherits the environment, the read-only flag and the
+        // icon, because those describe the server the user is talking to --
+        // forgetting them here is how a production database ends up looking
+        // like a development one.
+        db::ConnectionConfig config = source;
+        config.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        config.database = database;
+        config.name = QStringLiteral("%1 \u00b7 %2").arg(source.name, database);
+
+        rememberPassword(config, password);
+
+        if (m_workspaceUsable &&
+            !m_workspace.saveConnection(config, static_cast<int>(m_connections.size()))) {
+            statusBar()->showMessage(
+                tr("%1 opened, but could not be saved: %2").arg(database, m_workspace.lastError()),
+                12000);
+        }
+        addConnection(config, password);
+    }
+}
+
 void MainWindow::removeSelectedConnection() {
     app::Connection* connection = selectedConnection();
     if (connection == nullptr) {
@@ -684,6 +735,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
 
     addCommand(QStringLiteral("query.newConsole"));
     menu.addSeparator();
+    addCommand(QStringLiteral("connection.databases"));
     addCommand(QStringLiteral("connection.properties"));
     addCommand(QStringLiteral("connection.remove"));
 
@@ -888,6 +940,14 @@ app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
     updateEmptyState();
     m_commands.contextChanged();
     return connection;
+}
+
+QString MainWindow::passwordFor(const db::ConnectionConfig& config) {
+    // Only the in-memory copy. The keyring is read asynchronously elsewhere,
+    // and blocking on it here would freeze the interface on a locked keyring.
+    // An empty answer is fine: the new connection then prompts or relies on
+    // .pgpass, exactly as a fresh one would.
+    return app::SessionPasswords::shared().recall(config.id);
 }
 
 void MainWindow::rememberPassword(const db::ConnectionConfig& config, const QString& password) {

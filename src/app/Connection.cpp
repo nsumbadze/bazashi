@@ -411,6 +411,10 @@ quint64 Connection::browseCount(const db::TableQuery& query) {
     return executeMetadataBound(statement.sql, statement.parameters);
 }
 
+quint64 Connection::requestDatabases() {
+    return executeMetadata(db::pg::introspect::databasesQuery(false));
+}
+
 quint64 Connection::requestSchemas() {
     return executeMetadata(db::pg::introspect::schemasQuery(false));
 }

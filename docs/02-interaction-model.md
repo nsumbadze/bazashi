@@ -155,6 +155,32 @@ glyph is tinted with the environment accent, so the icon reinforces production r
 than competing with it. They are drawn from paths rather than shipped as image files:
 eight shapes stay sharp at every size, follow the theme, and add no dependency.
 
+### Several databases on one server
+
+A PostgreSQL server hosts many databases and a connection reaches exactly one — the
+protocol has no way to switch. **Open another database…** on a connection lists what the
+server has and opens each choice as a connection of its own, inheriting the server's
+environment, read-only flag and icon. Forgetting those would be how a production database
+ends up looking like a development one.
+
+Databases that refuse connections are not listed: offering one can only fail. Templates
+are hidden by default for the same reason they are hidden in `\l` — they are not places
+you work.
+
+### Passwords
+
+Where a password is kept is per connection, because the right answer differs by machine:
+
+| | |
+|---|---|
+| In the system keyring | survives a restart. The default, because it is what makes a saved connection reopen. |
+| Until bazashi quits | memory only, written nowhere. |
+| Never — ask every time | prompted at connect. |
+
+Choosing a weaker option **clears** what was already stored: "stop keeping this" has to
+mean it. The password field itself uses no echo rather than dots — a row of dots is a live
+readout of the password's length — with a reveal action for checking what you typed.
+
 ### Browsing without SQL
 
 Double-clicking a table opens a browse tab. Its state is a `db::TableQuery` — schema,

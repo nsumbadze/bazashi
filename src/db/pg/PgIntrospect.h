@@ -17,6 +17,13 @@ namespace bazashi::db::pg::introspect {
 /// lets the second adapter supply its own without touching the tree model.
 
 /// Schemas, ordered with the ones people actually use first.
+/// Every database on the server this connection is attached to.
+///
+/// PostgreSQL cannot switch database on an open connection, so browsing
+/// another one means opening another connection. This query is what lets the
+/// user pick which, rather than retyping the server details.
+[[nodiscard]] QString databasesQuery(bool includeTemplates);
+
 [[nodiscard]] QString schemasQuery(bool includeSystemSchemas);
 
 /// Relations in a schema: ordinary and partitioned tables, views, materialised

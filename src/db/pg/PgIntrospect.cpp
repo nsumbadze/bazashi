@@ -79,6 +79,25 @@ SELECT a.attname AS name,
         .arg(quoteLiteral(schema), quoteLiteral(relation));
 }
 
+QString databasesQuery(bool includeTemplates) {
+    // datallowconn matters: a database that refuses connections is one the
+    // picker must not offer, because choosing it can only fail.
+    return QStringLiteral(R"SQL(
+SELECT d.datname AS name,
+       pg_catalog.pg_get_userbyid(d.datdba) AS owner,
+       pg_catalog.pg_encoding_to_char(d.encoding) AS encoding,
+       CASE WHEN pg_catalog.has_database_privilege(d.datname, 'CONNECT')
+            THEN pg_catalog.pg_size_pretty(pg_catalog.pg_database_size(d.datname))
+            ELSE NULL END AS size,
+       d.datistemplate AS is_template
+  FROM pg_catalog.pg_database d
+ WHERE d.datallowconn
+   AND (%1 OR NOT d.datistemplate)
+ ORDER BY d.datname
+)SQL")
+        .arg(includeTemplates ? QStringLiteral("true") : QStringLiteral("false"));
+}
+
 QString foreignKeysQuery(QStringView schema, QStringView relation) {
     // unnest WITH ORDINALITY over both key arrays at once, so a referencing
     // column is paired with the referenced column at the *same* position. A

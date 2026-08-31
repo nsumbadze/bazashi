@@ -29,6 +29,7 @@ namespace bazashi::ui {
 
 class CommandPalette;
 class ConnectionDialog;
+class DatabasePicker;
 class EmptyState;
 class SettingsDialog;
 class TableTab;
@@ -100,6 +101,8 @@ public slots:
     void editSelectedConnection();
     /// Closes a connection and forgets it: workspace row, keyring entry, tabs.
     void removeSelectedConnection();
+    /// Opens further databases from the selected connection's server.
+    void openMoreDatabases();
     void showCommandPalette();
     void showSettings();
     /// Browses the relation selected in the sidebar.
@@ -135,6 +138,10 @@ private:
     void refreshConnectionPresentation(const app::Connection* connection);
     void testConnection(const db::ConnectionConfig& config, const QString& password);
     /// Stores the password wherever the connection's policy says it belongs.
+    /// The password already held for a connection, if any. Only the in-memory
+    /// one: the keyring is read asynchronously elsewhere, and blocking on it
+    /// here would freeze the interface on a locked keyring.
+    [[nodiscard]] static QString passwordFor(const db::ConnectionConfig& config);
     static void rememberPassword(const db::ConnectionConfig& config, const QString& password);
     [[nodiscard]] QString askForPassword(const db::ConnectionConfig& config);
 

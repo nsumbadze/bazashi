@@ -138,6 +138,9 @@ public:
     // boundary, so the sidebar does not have to change when a second engine
     // arrives.
 
+    /// The databases on this server, for the database picker.
+    quint64 requestDatabases();
+
     quint64 requestSchemas();
     quint64 requestRelations(const QString& schema);
     quint64 requestColumns(const QString& schema, const QString& relation);
