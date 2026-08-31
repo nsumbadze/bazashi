@@ -68,7 +68,7 @@ struct WorkspaceOpenResult {
 class WorkspaceStore {
 public:
     /// The schema this build writes. Bumping it means adding a migration.
-    static constexpr int kSchemaVersion = 2;
+    static constexpr int kSchemaVersion = 3;
 
     /// Format version for the opaque blobs the schema cannot describe --
     /// layout state and settings values. The schema version governs tables;

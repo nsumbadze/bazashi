@@ -53,6 +53,7 @@ private:
     QComboBox* m_sslMode = nullptr;
     QComboBox* m_environment = nullptr;
     QComboBox* m_icon = nullptr;
+    QComboBox* m_passwordPolicy = nullptr;
     QCheckBox* m_readOnly = nullptr;
     QLabel* m_environmentHint = nullptr;
     QLabel* m_readOnlyHint = nullptr;

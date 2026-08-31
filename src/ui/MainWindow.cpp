@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QHash>
+#include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QMenu>
@@ -746,12 +747,7 @@ void MainWindow::editSelectedConnection() {
         }
     }
 
-    if (!dialog.password().isEmpty()) {
-        app::SecretStore::shared().store(
-            connection->config().id,
-            tr("%1 (%2)").arg(connection->config().name, connection->config().displayTarget()),
-            dialog.password());
-    }
+    rememberPassword(connection->config(), dialog.password());
 
     if (db::requiresReconnect(before, after)) {
         // Said plainly rather than reconnecting behind the user's back: a
@@ -894,6 +890,49 @@ app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
     return connection;
 }
 
+void MainWindow::rememberPassword(const db::ConnectionConfig& config, const QString& password) {
+    // An empty password is not stored at all: there would be nothing to
+    // remember, and an empty keyring entry would mask a .pgpass entry that
+    // does work.
+    if (password.isEmpty()) {
+        return;
+    }
+
+    switch (config.passwordPolicy) {
+    case db::PasswordPolicy::Forever:
+        app::SecretStore::shared().store(
+            config.id,
+            QCoreApplication::translate("bazashi::ui::MainWindow", "%1 (%2)")
+                .arg(config.name, config.displayTarget()),
+            password);
+        return;
+    case db::PasswordPolicy::UntilRestart:
+        // Memory only. Anything already in the keyring for this connection is
+        // removed, because the user has just said not to keep it there.
+        app::SessionPasswords::shared().remember(config.id, password);
+        app::SecretStore::shared().clear(config.id);
+        return;
+    case db::PasswordPolicy::Never:
+        app::SessionPasswords::shared().forget(config.id);
+        app::SecretStore::shared().clear(config.id);
+        return;
+    }
+}
+
+QString MainWindow::askForPassword(const db::ConnectionConfig& config) {
+    // The prompt for a connection that keeps nothing. Modal on purpose: there
+    // is nothing to show until it is answered.
+    QInputDialog prompt(this);
+    prompt.setWindowTitle(tr("Password"));
+    prompt.setLabelText(tr("Password for %1").arg(config.displayTarget()));
+    prompt.setTextEchoMode(QLineEdit::NoEcho);
+    prompt.setInputMode(QInputDialog::TextInput);
+    if (prompt.exec() != QDialog::Accepted) {
+        return {};
+    }
+    return prompt.textValue();
+}
+
 app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& config) {
     auto* connection = new app::Connection(config);
     m_connections.push_back(connection);
@@ -903,6 +942,16 @@ app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& conf
     connect(connection, &app::Connection::openFailed, this, [this](const core::Error& error) {
         statusBar()->showMessage(tr("%1 — %2").arg(error.message(), error.nextAction()), 12000);
     });
+
+    if (config.passwordPolicy != db::PasswordPolicy::Forever) {
+        // Nothing to fetch: it is either in memory for this run, or the user
+        // asked to be prompted. Either way the keyring is not involved.
+        const QString remembered = app::SessionPasswords::shared().recall(config.id);
+        connection->open(remembered.isEmpty() ? askForPassword(config) : remembered);
+        updateEmptyState();
+        m_commands.contextChanged();
+        return connection;
+    }
 
     // The password is fetched asynchronously; the connection opens when it
     // arrives. A synchronous keyring read here would block the whole interface
@@ -1078,13 +1127,7 @@ void MainWindow::newConnection() {
                                  .arg(m_workspace.lastError(), m_workspace.path()));
     }
 
-    // Saved to the keyring, never to the workspace file. An empty password is
-    // not stored at all -- there would be nothing to remember, and an empty
-    // entry would mask a .pgpass entry that does work.
-    if (!dialog.password().isEmpty()) {
-        app::SecretStore::shared().store(
-            config.id, tr("%1 (%2)").arg(config.name, config.displayTarget()), dialog.password());
-    }
+    rememberPassword(config, dialog.password());
 
     app::Connection* connection = addConnection(config, dialog.password());
     addQueryTab(connection, QStringLiteral("SELECT version();"));

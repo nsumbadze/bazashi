@@ -134,6 +134,9 @@ private:
     void wireConnection(app::Connection* connection);
     void refreshConnectionPresentation(const app::Connection* connection);
     void testConnection(const db::ConnectionConfig& config, const QString& password);
+    /// Stores the password wherever the connection's policy says it belongs.
+    static void rememberPassword(const db::ConnectionConfig& config, const QString& password);
+    [[nodiscard]] QString askForPassword(const db::ConnectionConfig& config);
 
     void updateEmptyState();
 

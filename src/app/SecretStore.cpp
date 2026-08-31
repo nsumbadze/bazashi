@@ -72,4 +72,25 @@ void NoSecretStore::clear(const QString& connectionId) {
         0, this, [this, connectionId, result] { emit cleared(connectionId, result); });
 }
 
+SessionPasswords& SessionPasswords::shared() {
+    static SessionPasswords instance;
+    return instance;
+}
+
+void SessionPasswords::remember(const QString& connectionId, const QString& password) {
+    m_passwords.insert(connectionId, password);
+}
+
+QString SessionPasswords::recall(const QString& connectionId) const {
+    return m_passwords.value(connectionId);
+}
+
+bool SessionPasswords::has(const QString& connectionId) const {
+    return m_passwords.contains(connectionId);
+}
+
+void SessionPasswords::forget(const QString& connectionId) {
+    m_passwords.remove(connectionId);
+}
+
 } // namespace bazashi::app

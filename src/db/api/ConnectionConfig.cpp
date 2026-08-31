@@ -114,6 +114,30 @@ QString ConnectionConfig::displayTarget() const {
     return QStringLiteral("%1@%2:%3/%4").arg(user, host, QString::number(port), database);
 }
 
+const char* toString(PasswordPolicy policy) noexcept {
+    switch (policy) {
+    case PasswordPolicy::Never:
+        return "never";
+    case PasswordPolicy::UntilRestart:
+        return "until-restart";
+    case PasswordPolicy::Forever:
+        return "forever";
+    }
+    return "forever";
+}
+
+PasswordPolicy passwordPolicyFromString(QStringView text) noexcept {
+    if (text.compare(QLatin1StringView("never"), Qt::CaseInsensitive) == 0) {
+        return PasswordPolicy::Never;
+    }
+    if (text.compare(QLatin1StringView("until-restart"), Qt::CaseInsensitive) == 0) {
+        return PasswordPolicy::UntilRestart;
+    }
+    // Anything unrecognised keeps the connection working rather than silently
+    // forgetting a password the user asked to be remembered.
+    return PasswordPolicy::Forever;
+}
+
 bool requiresReconnect(const ConnectionConfig& before, const ConnectionConfig& after) noexcept {
     return before.host != after.host || before.port != after.port ||
            before.database != after.database || before.user != after.user ||

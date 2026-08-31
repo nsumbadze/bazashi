@@ -27,6 +27,25 @@ enum class Environment : std::uint8_t {
 [[nodiscard]] const char* toString(Environment environment) noexcept;
 [[nodiscard]] Environment environmentFromString(QStringView text) noexcept;
 
+/// How long a connection's password is kept.
+///
+/// A choice rather than a default, because the right answer differs by
+/// machine: a keyring entry on a laptop you own is convenient, and on a shared
+/// or forensically interesting machine it is a liability.
+enum class PasswordPolicy : std::uint8_t {
+    /// Never stored. Asked for each time the connection is opened.
+    Never,
+    /// Held in memory for as long as the application runs, and gone when it
+    /// quits. Never written anywhere.
+    UntilRestart,
+    /// In the system keyring, so it survives a restart. The default, because
+    /// it is what makes a saved connection actually reopen.
+    Forever,
+};
+
+[[nodiscard]] const char* toString(PasswordPolicy policy) noexcept;
+[[nodiscard]] PasswordPolicy passwordPolicyFromString(QStringView text) noexcept;
+
 enum class SslMode : std::uint8_t {
     Disable,
     Allow,
@@ -56,6 +75,10 @@ struct ConnectionConfig {
 
     SslMode sslMode = SslMode::Prefer;
     Environment environment = Environment::Development;
+
+    /// Where this connection's password lives. Never the password itself --
+    /// see the class comment.
+    PasswordPolicy passwordPolicy = PasswordPolicy::Forever;
 
     /// Optional marker so a connection is recognisable at a glance in a
     /// sidebar of eight. A name from ui::icons::connectionIconNames(), or

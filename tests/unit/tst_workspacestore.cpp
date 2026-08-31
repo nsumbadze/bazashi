@@ -46,6 +46,7 @@ private slots:
     void anUnwritableDirectoryIsNotTreatedAsCorruption();
     void moveAsideKeepsTheOldFileAndItsSidecars();
     void theConnectionIconRoundTrips();
+    void thePasswordPolicyRoundTripsAndDefaultsSafely();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
 
 private:
@@ -632,6 +633,38 @@ void TestWorkspaceStore::theConnectionIconRoundTrips() {
     QVERIFY(store.connections().at(0).icon.isEmpty());
 }
 
+void TestWorkspaceStore::thePasswordPolicyRoundTripsAndDefaultsSafely() {
+    WorkspaceStore store;
+    QVERIFY(store.open(path()).isUsable());
+
+    db::ConnectionConfig session;
+    session.id = QStringLiteral("session");
+    session.name = QStringLiteral("Session only");
+    session.database = QStringLiteral("app");
+    session.user = QStringLiteral("app");
+    session.passwordPolicy = db::PasswordPolicy::UntilRestart;
+    QVERIFY(store.saveConnection(session, 0));
+
+    db::ConnectionConfig asked;
+    asked.id = QStringLiteral("asked");
+    asked.name = QStringLiteral("Ask me");
+    asked.database = QStringLiteral("app");
+    asked.user = QStringLiteral("app");
+    asked.passwordPolicy = db::PasswordPolicy::Never;
+    QVERIFY(store.saveConnection(asked, 1));
+
+    const QList<db::ConnectionConfig> loaded = store.connections();
+    QCOMPARE(loaded.size(), 2);
+    QCOMPARE(loaded.at(0).passwordPolicy, db::PasswordPolicy::UntilRestart);
+    QCOMPARE(loaded.at(1).passwordPolicy, db::PasswordPolicy::Never);
+
+    // A value this build does not recognise keeps the connection working
+    // rather than silently forgetting a password the user asked to be kept.
+    QCOMPARE(db::passwordPolicyFromString(QStringLiteral("from-the-future")),
+             db::PasswordPolicy::Forever);
+    QCOMPARE(db::passwordPolicyFromString(QString()), db::PasswordPolicy::Forever);
+}
+
 void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections() {
     // The failure this guards against is a schema-2 build reading a schema-1
     // file: the icon column does not exist yet, and every SELECT naming it
@@ -676,8 +709,10 @@ void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnectio
     QCOMPARE(loaded.first().environment, db::Environment::Production);
     QVERIFY(loaded.first().readOnly);
     // Migrated rows have no icon, and that is the correct answer rather than
-    // an error.
+    // an error. The password policy defaults to the one that keeps saved
+    // connections working.
     QVERIFY(loaded.first().icon.isEmpty());
+    QCOMPARE(loaded.first().passwordPolicy, db::PasswordPolicy::Forever);
 
     // And the migrated file accepts an icon from here on.
     db::ConnectionConfig updated = loaded.first();

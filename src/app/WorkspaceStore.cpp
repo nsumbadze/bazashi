@@ -48,6 +48,11 @@ QString nowIso() {
 /// omission to be filled in later -- credentials live in the Secret Service,
 /// and this file is meant to be safe to copy, back up and paste into a bug
 /// report.
+/// Records how long each connection's password is kept.
+constexpr const char* kMigration3 = R"SQL(
+ALTER TABLE connections ADD COLUMN password_policy TEXT NOT NULL DEFAULT 'forever';
+)SQL";
+
 /// Adds the optional per-connection icon.
 ///
 /// A separate migration rather than an edit to kMigration1: an existing
@@ -248,6 +253,9 @@ bool WorkspaceStore::applyMigrations(QString* error) {
         case 2:
             ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration2), error);
             break;
+        case 3:
+            ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration3), error);
+            break;
         default:
             ok = false;
             if (error != nullptr) {
@@ -426,14 +434,15 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
         m_database.get(),
         QStringLiteral("INSERT INTO connections (id, name, host, port, database_name, username, "
                        "ssl_mode, environment, read_only, connect_timeout_ms, sort_order, "
-                       "created_at, icon) "
-                       "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) "
+                       "created_at, icon, password_policy) "
+                       "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) "
                        "ON CONFLICT(id) DO UPDATE SET name = excluded.name, host = excluded.host, "
                        "port = excluded.port, database_name = excluded.database_name, "
                        "username = excluded.username, ssl_mode = excluded.ssl_mode, "
                        "environment = excluded.environment, read_only = excluded.read_only, "
                        "connect_timeout_ms = excluded.connect_timeout_ms, "
-                       "sort_order = excluded.sort_order, icon = excluded.icon"));
+                       "sort_order = excluded.sort_order, icon = excluded.icon, "
+                       "password_policy = excluded.password_policy"));
     if (!statement.isValid()) {
         return false;
     }
@@ -450,7 +459,8 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
         .bind(10, static_cast<qint64>(config.connectTimeout.count()))
         .bind(11, sortOrder)
         .bind(12, nowIso())
-        .bind(13, config.icon);
+        .bind(13, config.icon)
+        .bind(14, QString::fromUtf8(db::toString(config.passwordPolicy)));
 
     return statement.execute();
 }
@@ -464,7 +474,7 @@ QList<db::ConnectionConfig> WorkspaceStore::connections() const {
     sqlite::Statement statement(
         m_database.get(),
         QStringLiteral("SELECT id, name, host, port, database_name, username, ssl_mode, "
-                       "environment, read_only, connect_timeout_ms, icon "
+                       "environment, read_only, connect_timeout_ms, icon, password_policy "
                        "FROM connections ORDER BY sort_order, name"));
     if (!statement.isValid()) {
         return result;
@@ -483,6 +493,7 @@ QList<db::ConnectionConfig> WorkspaceStore::connections() const {
         config.readOnly = statement.columnBool(8);
         config.connectTimeout = std::chrono::milliseconds(statement.columnInt64(9));
         config.icon = statement.columnText(10);
+        config.passwordPolicy = db::passwordPolicyFromString(statement.columnText(11));
         result.append(config);
     }
     return result;

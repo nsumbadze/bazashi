@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 
@@ -79,6 +80,24 @@ protected:
 /// It stores nothing, on purpose. Writing a password to a file because the
 /// keyring is missing would quietly turn "we never write credentials to disk"
 /// into a lie; the user is asked for the password each session instead.
+/// Passwords kept only for this run of the application.
+///
+/// Not a store at all in the persistence sense, which is the point: a
+/// connection set to `UntilRestart` has its password here and nowhere else,
+/// so quitting forgets it without anything having to be deleted.
+class SessionPasswords {
+public:
+    [[nodiscard]] static SessionPasswords& shared();
+
+    void remember(const QString& connectionId, const QString& password);
+    [[nodiscard]] QString recall(const QString& connectionId) const;
+    [[nodiscard]] bool has(const QString& connectionId) const;
+    void forget(const QString& connectionId);
+
+private:
+    QHash<QString, QString> m_passwords;
+};
+
 class NoSecretStore final : public SecretStore {
     Q_OBJECT
 

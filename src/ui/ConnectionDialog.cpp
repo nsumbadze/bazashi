@@ -90,12 +90,29 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
         m_icon->addItem(icons::connectionIconLabel(name), name);
     }
 
+    // Where the password is kept is the user's call, not ours. A keyring entry
+    // on a laptop you own is convenient; on a shared machine it is a
+    // liability, and "never" is a legitimate answer.
+    m_passwordPolicy = new QComboBox(this);
+    m_passwordPolicy->addItem(tr("In the system keyring"),
+                              static_cast<int>(db::PasswordPolicy::Forever));
+    m_passwordPolicy->addItem(tr("Until bazashi quits"),
+                              static_cast<int>(db::PasswordPolicy::UntilRestart));
+    m_passwordPolicy->addItem(tr("Never — ask every time"),
+                              static_cast<int>(db::PasswordPolicy::Never));
+    m_passwordPolicy->setToolTip(
+        tr("“Until bazashi quits” keeps it in memory only and writes it nowhere."));
+
     m_environmentHint = new QLabel(this);
     m_environmentHint->setWordWrap(true);
+    m_environmentHint->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);
 
     m_readOnly = new QCheckBox(tr("Read-only"), this);
     m_readOnlyHint = new QLabel(this);
     m_readOnlyHint->setWordWrap(true);
+    // A word-wrapped label reports a height-for-width that a form layout
+    // routinely under-allocates, which clipped the last line of this hint.
+    m_readOnlyHint->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::MinimumExpanding);
 
     m_testResult = new QLabel(this);
     m_testResult->setWordWrap(true);
@@ -111,6 +128,7 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     form->addRow(tr("Database"), m_database);
     form->addRow(tr("User"), m_user);
     form->addRow(tr("Password"), m_password);
+    form->addRow(tr("Remember it"), m_passwordPolicy);
     form->addRow(tr("SSL mode"), m_sslMode);
     form->addRow(tr("Environment"), m_environment);
     form->addRow(tr("Icon"), m_icon);
@@ -174,7 +192,7 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     // Sized to the form rather than to a guess: a dialog with eight fields and
     // 200px of nothing under them reads as unfinished.
     setSizeGripEnabled(false);
-    resize(520, sizeHint().height());
+    resize(560, sizeHint().height() + 40);
 }
 
 void ConnectionDialog::refreshIconChoices() {
@@ -275,6 +293,9 @@ void ConnectionDialog::setConfig(const db::ConnectionConfig& config) {
     m_environment->setCurrentIndex(m_environment->findData(static_cast<int>(config.environment)));
     // An unknown name -- from a workspace written by a newer release -- falls
     // back to the default rather than clearing the user's choice silently.
+    m_passwordPolicy->setCurrentIndex(
+        m_passwordPolicy->findData(static_cast<int>(config.passwordPolicy)));
+
     const int iconRow = m_icon->findData(config.icon);
     m_icon->setCurrentIndex(iconRow >= 0 ? iconRow : 0);
     refreshIconChoices();
@@ -296,6 +317,8 @@ db::ConnectionConfig ConnectionDialog::config() const {
     config.sslMode = static_cast<db::SslMode>(m_sslMode->currentData().toInt());
     config.environment = static_cast<db::Environment>(m_environment->currentData().toInt());
     config.icon = m_icon->currentData().toString();
+    config.passwordPolicy =
+        static_cast<db::PasswordPolicy>(m_passwordPolicy->currentData().toInt());
     config.readOnly = m_readOnly->isChecked();
     return config;
 }
