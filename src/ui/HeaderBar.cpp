@@ -24,6 +24,18 @@ QString glyphOr(char32_t codePoint, const QString& fallback) {
     return Typography::shared().glyphOr(codePoint, fallback);
 }
 
+/// Halfway between a colour and the surface behind it. Used for disabled
+/// controls, which have to read as *present but unavailable* -- an unavailable
+/// control the user cannot see is one they cannot ask about.
+QColor dimmed(const QColor& color, const QColor& surface) {
+    // Integer channels: QColor's float accessors are float, and mixing them
+    // through double round-trips for no benefit on a 0-255 value.
+    const auto mix = [](int a, int b) { return (a + b) / 2; };
+    return {mix(color.red(), surface.red()),
+            mix(color.green(), surface.green()),
+            mix(color.blue(), surface.blue())};
+}
+
 } // namespace
 
 HeaderBar::HeaderBar(app::CommandRegistry& commands, QWidget* parent)
@@ -153,7 +165,10 @@ void HeaderBar::applyTheme() {
             "QToolButton#headerButton { color: %4; border: none; padding: 2px 7px; "
             "font-family: \"%7\"; }"
             "QToolButton#headerButton:hover { color: %6; background: %2; }"
-            "QToolButton#headerButton:disabled { color: %2; }")
+            // Dimmed, not erased. %2 is the border colour, which is chosen to
+            // disappear into the background: a disabled button drawn in it is
+            // an empty gap the user cannot ask about.
+            "QToolButton#headerButton:disabled { color: %9; }")
             .arg(palette.surface.name(),
                  palette.border.name(),
                  palette.foreground.name(),
@@ -161,7 +176,8 @@ void HeaderBar::applyTheme() {
                  accent.name(),
                  palette.accent.name(),
                  type.monoFamily)
-            .arg(std::max(7, type.basePointSize - 2)));
+            .arg(std::max(7, type.basePointSize - 2))
+            .arg(dimmed(palette.muted, palette.surface).name()));
 
     const app::Command* palette_command = m_commands.find(QStringLiteral("view.commandPalette"));
     const QString shortcut =

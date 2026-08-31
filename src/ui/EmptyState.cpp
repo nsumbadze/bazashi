@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/EmptyState.h"
 
+#include <QGridLayout>
 #include <QKeySequence>
 #include <QLabel>
+#include <QPixmap>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QVBoxLayout>
@@ -24,6 +26,10 @@ constexpr int kHorizontalMargin = 16;
 // a no-op that reads like an optimisation.
 EmptyState::EmptyState(const QString& title, const QString& explanation, QWidget* parent)
     : QWidget(parent) {
+    m_mark = new QLabel(this);
+    m_mark->setAlignment(Qt::AlignCenter);
+    m_mark->setVisible(false);
+
     m_title = new QLabel(title, this);
     m_title->setAlignment(Qt::AlignCenter);
 
@@ -44,16 +50,34 @@ EmptyState::EmptyState(const QString& title, const QString& explanation, QWidget
     m_shortcut->setAlignment(Qt::AlignCenter);
     m_shortcut->setVisible(false);
 
-    auto* layout = new QVBoxLayout(this);
-    layout->addStretch(1);
+    // Key/description pairs, laid out as a two-column table so the keys line
+    // up in a column of their own rather than reading as prose.
+    m_hints = new QGridLayout;
+    m_hints->setHorizontalSpacing(14);
+    m_hints->setVerticalSpacing(5);
+    m_hints->setColumnStretch(0, 0);
+    m_hints->setColumnStretch(1, 1);
+
+    auto* hintHolder = new QWidget(this);
+    hintHolder->setLayout(m_hints);
+    hintHolder->setVisible(false);
+    m_hintHolder = hintHolder;
+
+    m_layout = new QVBoxLayout(this);
+    auto* layout = m_layout;
+    layout->addStretch(3);
+    layout->addWidget(m_mark);
+    layout->addSpacing(14);
     layout->addWidget(m_title);
     layout->addSpacing(8);
     layout->addWidget(m_explanation, 0, Qt::AlignHCenter);
-    layout->addSpacing(16);
+    layout->addSpacing(20);
     layout->addWidget(m_action, 0, Qt::AlignHCenter);
     layout->addSpacing(6);
     layout->addWidget(m_shortcut);
-    layout->addStretch(2);
+    layout->addSpacing(30);
+    layout->addWidget(hintHolder, 0, Qt::AlignHCenter);
+    layout->addStretch(4);
 
     applyTheme();
 }
@@ -70,6 +94,36 @@ void EmptyState::setAction(const QString& text, const QKeySequence& shortcut) {
     }
 }
 
+void EmptyState::setMark(const QPixmap& mark) {
+    m_mark->setPixmap(mark);
+    m_mark->setVisible(!m_compact && !mark.isNull());
+}
+
+void EmptyState::addHint(const QKeySequence& shortcut, const QString& description) {
+    auto* key = new QLabel(shortcut.toString(QKeySequence::NativeText), this);
+    key->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto* what = new QLabel(description, this);
+
+    const int row = m_hints->rowCount();
+    m_hints->addWidget(key, row, 0);
+    m_hints->addWidget(what, row, 1);
+    m_hintRows.append(Hint{.key = key, .description = what});
+    m_hintHolder->setVisible(true);
+    applyTheme();
+}
+
+void EmptyState::setCompact(bool compact) {
+    m_compact = compact;
+    if (compact) {
+        m_mark->setVisible(false);
+        // Sits under the panel title rather than floating in the middle of a
+        // column that is mostly empty by definition.
+        m_layout->setContentsMargins(0, 26, 0, 0);
+        m_layout->setStretch(0, 0);
+    }
+    applyTheme();
+}
+
 void EmptyState::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
 
@@ -81,15 +135,39 @@ void EmptyState::resizeEvent(QResizeEvent* event) {
 
 void EmptyState::applyTheme() {
     const Palette& palette = ThemeManager::shared().palette();
+    const Typography& type = Typography::shared();
 
-    QFont titleFont = font();
-    titleFont.setPointSizeF(font().pointSizeF() * 1.35);
-    titleFont.setWeight(QFont::DemiBold);
-    m_title->setFont(titleFont);
-    m_title->setStyleSheet(QStringLiteral("color: %1;").arg(palette.foreground.name()));
+    // Set through the stylesheet, not setFont(): the application sheet gives
+    // QWidget a font-size, and a stylesheet property beats a QFont every time.
+    // A heading assigned with setFont() came out the same size as body text.
+    const int titleSize = m_compact ? type.basePointSize : type.basePointSize * 2;
+    m_title->setStyleSheet(QStringLiteral("color: %1; font-size: %2pt; font-weight: %3;")
+                               .arg(palette.foreground.name())
+                               .arg(titleSize)
+                               .arg(m_compact ? 600 : 700));
 
     m_explanation->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
     m_shortcut->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
+
+    // The primary action carries the accent. It is the only place in an empty
+    // window where anything is meant to happen.
+    // outline: none removes the focus rectangle the platform style draws
+    // across the label, which read as a strikethrough.
+    m_action->setStyleSheet(
+        QStringLiteral("QPushButton { color: %1; border: 1px solid %1; padding: 9px 22px; "
+                       "outline: none; }"
+                       "QPushButton:hover { background: %1; color: %2; }"
+                       "QPushButton:focus { border: 1px solid %1; }")
+            .arg(palette.accent.name(), palette.background.name()));
+
+    for (const Hint& hint : m_hintRows) {
+        // Keys in the monospace face, so a column of them lines up and reads
+        // as keys rather than as words.
+        hint.key->setStyleSheet(QStringLiteral("color: %1; font-family: \"%2\";")
+                                    .arg(palette.foreground.name(), type.monoFamily));
+        hint.description->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
+    }
+
     setStyleSheet(QStringLiteral("background: %1;").arg(palette.background.name()));
 }
 

@@ -76,13 +76,23 @@ MainWindow::MainWindow(QWidget* parent)
 
     // No button here on purpose: the main panel already offers the action, and
     // two identical calls to action side by side is clutter, not helpfulness.
-    m_sidebarEmpty = new EmptyState(
-        tr("No connections"), tr("Connections appear here, with their schemas and tables."), this);
+    // Compact: a second full-sized composition beside the main one would be
+    // two things competing to be the first thing read.
+    m_sidebarEmpty =
+        new EmptyState(tr("No connections"), tr("They will appear here with their schemas."), this);
+    m_sidebarEmpty->setCompact(true);
+
+    // A titled panel rather than a bare tree. The label is the only thing
+    // saying what the column is for before anything is in it.
+    m_sidebarTitle = new QLabel(tr("CONNECTIONS"), this);
+    m_sidebarTitle->setObjectName(QStringLiteral("panelTitle"));
 
     m_sidebarStack = new QWidget(this);
     m_sidebarStack->setMinimumWidth(220);
     auto* sidebarLayout = new QVBoxLayout(m_sidebarStack);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
+    sidebarLayout->setSpacing(0);
+    sidebarLayout->addWidget(m_sidebarTitle);
     sidebarLayout->addWidget(m_sidebar);
     sidebarLayout->addWidget(m_sidebarEmpty);
 
@@ -105,10 +115,12 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     m_tabsEmpty = new EmptyState(
-        tr("Nothing open"),
-        tr("Add a PostgreSQL connection to browse its schema and run queries. "
-           "Your connection details are saved; the password goes to your system keyring."),
+        QString::fromUtf8(branding::kDisplayName),
+        tr("Connect to PostgreSQL to browse its schema and run queries. "
+           "Connection details are saved; the password goes to your system keyring."),
         this);
+    m_tabsEmpty->setMark(icons::connectionPixmap(
+        QStringLiteral("database"), ThemeManager::shared().palette().accent, 56));
     m_tabsEmpty->setAction(tr("New connection…"), QKeySequence::New);
     connect(m_tabsEmpty, &EmptyState::actionTriggered, this, &MainWindow::newConnection);
 
@@ -128,6 +140,18 @@ MainWindow::MainWindow(QWidget* parent)
 
     registerCommands();
     buildActions();
+
+    // The keyboard reference is built from the registry, so it can never
+    // advertise a binding the application does not actually have.
+    for (const char* id : {"query.newConsole", "query.run", "view.commandPalette"}) {
+        const app::Command* command = m_commands.find(QString::fromUtf8(id));
+        if (command == nullptr || command->defaultShortcut.isEmpty()) {
+            continue;
+        }
+        m_tabsEmpty->addHint(
+            QKeySequence::fromString(command->defaultShortcut, QKeySequence::PortableText),
+            command->title);
+    }
 
     m_header = new HeaderBar(m_commands, this);
 

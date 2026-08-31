@@ -3,6 +3,7 @@
 
 #include <QColor>
 #include <QIcon>
+#include <QPixmap>
 #include <QString>
 #include <QStringList>
 
@@ -28,5 +29,12 @@ namespace bazashi::ui::icons {
 /// The icon for a name, tinted. An empty or unknown name draws the default,
 /// so a connection always has an icon and the sidebar never has a hole in it.
 [[nodiscard]] QIcon connectionIcon(const QString& name, const QColor& tint);
+
+/// The same glyph at one exact size, drawn rather than scaled.
+///
+/// QIcon only carries the sizes it was given and upscales anything larger from
+/// the biggest it has, which turned a 52px mark into a blurry 32px one. Paths
+/// have no such limit, so a mark asks for its size directly.
+[[nodiscard]] QPixmap connectionPixmap(const QString& name, const QColor& tint, int size);
 
 } // namespace bazashi::ui::icons

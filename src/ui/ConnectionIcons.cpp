@@ -199,6 +199,10 @@ bool isKnownConnectionIcon(const QString& name) {
         glyphs(), [&name](const Glyph& glyph) { return name == QLatin1StringView(glyph.name); });
 }
 
+QPixmap connectionPixmap(const QString& name, const QColor& tint, int size) {
+    return render(glyphFor(name), tint, size);
+}
+
 QIcon connectionIcon(const QString& name, const QColor& tint) {
     const Glyph& glyph = glyphFor(name);
     QIcon icon;

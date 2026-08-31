@@ -12,6 +12,7 @@
 #include "db/api/ConnectionConfig.h"
 
 class QAction;
+class QLabel;
 class QPoint;
 class QSplitter;
 class QTabWidget;
@@ -116,6 +117,7 @@ private:
     QSplitter* m_splitter = nullptr;
     QWidget* m_sidebarStack = nullptr;
     QTreeView* m_sidebar = nullptr;
+    QLabel* m_sidebarTitle = nullptr;
     EmptyState* m_sidebarEmpty = nullptr;
     SchemaTreeModel* m_schemaModel = nullptr;
     QTabWidget* m_tabs = nullptr;

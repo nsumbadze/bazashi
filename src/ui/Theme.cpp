@@ -444,6 +444,13 @@ QHeaderView::section {
 }
 QHeaderView::section:hover { color: %2; }
 
+/* A panel's own title: small caps, muted, with the hairline that separates it
+   from the content doing the work a heavier heading would do badly. */
+QLabel#panelTitle {
+    color: %8; background: %3; padding: 7px 10px 6px 10px;
+    border-bottom: 1px solid %5; letter-spacing: 1px; font-size: 8pt; font-weight: 700;
+}
+
 QTableView, QTreeView { border: none; alternate-background-color: %10; }
 QTableView { font-family: "%11"; gridline-color: %5; }
 /* The corner above the row numbers is a button, and an unstyled one shows up
@@ -487,7 +494,7 @@ QGroupBox { border: 1px solid %5; margin-top: 8px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: %8; }
 
 QPushButton {
-    background: %3; color: %2; border: 1px solid %5; padding: 5px 14px;
+    background: %3; color: %2; border: 1px solid %5; padding: 5px 14px; outline: none;
 }
 QPushButton:hover { background: %9; border: 1px solid %4; }
 QPushButton:pressed { background: %6; color: %7; }
