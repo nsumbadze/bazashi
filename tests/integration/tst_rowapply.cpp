@@ -9,6 +9,7 @@
 // difference between an editable grid and a way to quietly rewrite a table.
 
 #include <QCoreApplication>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -70,7 +71,10 @@ db::ChangeSet TestRowApply::against(const QList<db::RowChange>& changes) {
 }
 
 void TestRowApply::init() {
-    QTest::failOnWarning();
+    // The pattern form, not the zero-argument overload: that one arrived in
+    // Qt 6.8 and this project supports 6.4. It also scopes the check to the
+    // warnings that matter here -- thread affinity and object lifetime.
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
     auto connection = open();
     QVERIFY(connection);
     // Dropped first: a run that failed part-way leaves its table behind, and

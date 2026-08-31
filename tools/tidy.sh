@@ -55,14 +55,22 @@ PY
 # Generated moc sources are not ours to lint.
 mapfile -t files < <(find src -type f -name '*.cpp' | sort)
 
-echo "clang-tidy over ${#files[@]} files (build: $build_dir)"
+echo "clang-tidy over ${#files[@]} files (build: $build_dir, ${BAZASHI_TIDY_JOBS:-$(nproc)} jobs)"
 
 # clang-tidy exits 0 for any check not listed in WarningsAsErrors, so its exit
 # code alone would report success while printing warnings. Count them.
+#
+# Run in parallel. One clang-tidy process per file, serially, re-parses every Qt
+# header fifty times over and took nine minutes on a CI runner; the work is
+# embarrassingly parallel and nothing shared is written.
+jobs="${BAZASHI_TIDY_JOBS:-$(nproc)}"
 output_file="$filtered_dir/output.txt"
+
 set +e
-"$tidy" -p "$filtered_dir" --quiet "${files[@]}" 2>&1 | tee "$output_file"
-tidy_status=${PIPESTATUS[0]}
+printf '%s\n' "${files[@]}" \
+    | xargs -P "$jobs" -I{} "$tidy" -p "$filtered_dir" --quiet {} 2>&1 \
+    | tee "$output_file"
+tidy_status=${PIPESTATUS[1]}
 set -e
 
 warnings=$(grep -cE '^[^ ].*: (warning|error): ' "$output_file" || true)

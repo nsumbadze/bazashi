@@ -132,6 +132,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   did exactly that and broke all ten CI jobs while every local check passed. Check the "This
   function was introduced in Qt X.Y" line in the docs before using anything unfamiliar, and
   prefer a constructor or an older equivalent when in doubt.
+* **Run `./tools/qt-compat.sh` before pushing.** It is a blocklist of APIs newer than
+  Qt 6.4, seeded from every one CI has caught. When CI finds another, add it there in the
+  same commit as the fix — the entry costs a line and saves the next person a four-minute
+  round trip.
 * **`cmake --preset ci` is the build that matters; `dev` is not.** `dev` has no `-Werror`,
   so warnings that fail CI are invisible in the default workflow. Run the `ci` preset before
   claiming a change is portable.

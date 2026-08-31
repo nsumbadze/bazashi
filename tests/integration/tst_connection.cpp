@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTest>
@@ -65,7 +66,10 @@ void TestConnection::init() {
     //
     // Set per test function, not in initTestCase: Qt resets the policy at the
     // end of every test function, so doing it once would only guard the first.
-    QTest::failOnWarning();
+    // The pattern form, not the zero-argument overload: that one arrived in
+    // Qt 6.8 and this project supports 6.4. It also scopes the check to the
+    // warnings that matter here -- thread affinity and object lifetime.
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
 }
 
 void TestConnection::poolIsBoundedAndAtLeastOne() {

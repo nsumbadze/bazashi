@@ -24,6 +24,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang-format
       - name: Check formatting
         run: ./tools/format.sh --check
+      # Runs in the cheapest job on purpose. A Qt API newer than the supported
+      # minimum otherwise surfaces four minutes into a full build, one API at
+      # a time.
+      - name: Check Qt API compatibility
+        run: ./tools/qt-compat.sh
 
   # Every declared minimum is built. A support claim that is never compiled is
   # a support claim that is false; GCC 13 and Clang 17 are the documented floor,
