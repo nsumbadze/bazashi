@@ -125,6 +125,14 @@ void Connection::close() {
     emit closed();
 }
 
+void Connection::applyConfig(db::ConnectionConfig config) {
+    // The id is the Secret Service key and the workspace primary key; an edit
+    // that changed it would orphan both.
+    config.id = m_config.id;
+    m_config = std::move(config);
+    emit configChanged();
+}
+
 quint64 Connection::execute(const QString& sql, const core::QuerySourceSpan& span) {
     db::ExecuteRequest request;
     request.executionId = m_nextExecutionId++;

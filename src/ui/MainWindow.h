@@ -12,6 +12,7 @@
 #include "db/api/ConnectionConfig.h"
 
 class QAction;
+class QPoint;
 class QSplitter;
 class QTabWidget;
 class QTreeView;
@@ -51,6 +52,8 @@ public:
     QueryTab* addQueryTab(app::Connection* connection, const QString& sql = {});
 
     [[nodiscard]] QueryTab* currentTab() const;
+    /// The tab at a position in the tab bar, or nullptr when out of range.
+    [[nodiscard]] QueryTab* tabAt(int index) const;
     [[nodiscard]] int tabCount() const;
 
     /// Restores the previous session: window geometry, splitter sizes, saved
@@ -73,8 +76,13 @@ public:
 
 public slots:
     void newConnection();
+    /// Opens the properties of the connection selected in the sidebar, or of
+    /// the current tab's connection when the sidebar has no selection.
+    void editSelectedConnection();
     void showCommandPalette();
     void closeCurrentTab();
+    void nextTab();
+    void previousTab();
     void runCurrentTab() const;
     void cancelCurrentTab() const;
     void applyTheme();
@@ -89,6 +97,11 @@ private:
     void refreshCommandStates();
     void addTabForCurrentConnection();
     void updateWindowTitle();
+    /// The connection the user is acting on: the sidebar selection first, the
+    /// current tab second. Null when there is neither.
+    [[nodiscard]] app::Connection* selectedConnection() const;
+    void showSidebarMenu(const QPoint& position);
+    void refreshConnectionPresentation(const app::Connection* connection);
     void testConnection(const db::ConnectionConfig& config, const QString& password);
 
     void updateEmptyState();

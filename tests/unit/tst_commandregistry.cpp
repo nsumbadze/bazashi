@@ -42,6 +42,7 @@ void TestCommandRegistry::addingRegistersACommand() {
                                  .title = QStringLiteral("Run statement"),
                                  .category = CommandCategory::Query,
                                  .defaultShortcut = QStringLiteral("Ctrl+Return"),
+                                 .alternateShortcuts = {},
                                  .isEnabled = {},
                                  .invoke = [] {}}));
 
@@ -58,6 +59,7 @@ void TestCommandRegistry::anEmptyIdIsRefused() {
                                   .title = QStringLiteral("Nameless"),
                                   .category = CommandCategory::View,
                                   .defaultShortcut = {},
+                                  .alternateShortcuts = {},
                                   .isEnabled = {},
                                   .invoke = [] {}}));
     QVERIFY(registry.commands().empty());
@@ -70,6 +72,7 @@ void TestCommandRegistry::aCommandWithNothingToInvokeIsRefused() {
                                   .title = QStringLiteral("Run statement"),
                                   .category = CommandCategory::Query,
                                   .defaultShortcut = {},
+                                  .alternateShortcuts = {},
                                   .isEnabled = {},
                                   .invoke = {}}));
     QVERIFY(registry.commands().empty());
@@ -85,12 +88,14 @@ void TestCommandRegistry::aDuplicateIdIsRefusedAndKeepsTheFirst() {
                                  .title = QStringLiteral("First"),
                                  .category = CommandCategory::Query,
                                  .defaultShortcut = {},
+                                 .alternateShortcuts = {},
                                  .isEnabled = {},
                                  .invoke = [&first] { ++first; }}));
     QVERIFY(!registry.add(Command{.id = QStringLiteral("query.run"),
                                   .title = QStringLiteral("Second"),
                                   .category = CommandCategory::Query,
                                   .defaultShortcut = {},
+                                  .alternateShortcuts = {},
                                   .isEnabled = {},
                                   .invoke = [&second] { ++second; }}));
 
@@ -107,6 +112,7 @@ void TestCommandRegistry::aCommandWithoutAnEnablementRuleIsAlwaysEnabled() {
                          .title = QStringLiteral("New connection"),
                          .category = CommandCategory::Connection,
                          .defaultShortcut = {},
+                         .alternateShortcuts = {},
                          .isEnabled = {},
                          .invoke = [] {}});
     QVERIFY(registry.isEnabled(QStringLiteral("connection.new")));
@@ -121,6 +127,7 @@ void TestCommandRegistry::enablementIsReEvaluatedRatherThanCached() {
                          .title = QStringLiteral("Cancel"),
                          .category = CommandCategory::Query,
                          .defaultShortcut = QStringLiteral("Esc"),
+                         .alternateShortcuts = {},
                          .isEnabled = [&running] { return running; },
                          .invoke = [] {}});
 
@@ -138,6 +145,7 @@ void TestCommandRegistry::aDisabledCommandCannotBeInvoked() {
                          .title = QStringLiteral("Cancel"),
                          .category = CommandCategory::Query,
                          .defaultShortcut = {},
+                         .alternateShortcuts = {},
                          .isEnabled = [] { return false; },
                          .invoke = [&invoked] { ++invoked; }});
 
@@ -170,6 +178,7 @@ void TestCommandRegistry::registrationOrderIsPreserved() {
                              .title = QString::fromUtf8(id),
                              .category = CommandCategory::View,
                              .defaultShortcut = {},
+                             .alternateShortcuts = {},
                              .isEnabled = {},
                              .invoke = [] {}});
     }

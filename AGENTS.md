@@ -89,6 +89,9 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * **`CommandRegistry::invoke()` is the only gate.** Disabling the `QAction`
   disables its shortcut too, so a greyed menu entry and a dead key stay the same
   fact.
+* **Never edit a shipped migration.** Every installed workspace has already run it and
+  never will again; a new column means a new migration and a bumped
+  `WorkspaceStore::kSchemaVersion`, with a test that opens a file at the old version.
 * Shortcuts are stored as portable text (`"Ctrl+Shift+P"`), not `QKeySequence`:
   `bazashi_app` links no Qt GUI, and the shortcut editor will persist that form.
 

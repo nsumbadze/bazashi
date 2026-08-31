@@ -7,6 +7,8 @@
 
 #include <memory>
 
+#include "db/api/ConnectionConfig.h"
+
 class QFileSystemWatcher;
 class QApplication;
 
@@ -48,6 +50,12 @@ struct Palette {
     [[nodiscard]] static QColor developmentAccent();
     [[nodiscard]] static QColor stagingAccent();
     [[nodiscard]] static QColor productionAccent();
+
+    /// The accent for an environment. One function rather than a switch in
+    /// each widget, because the sidebar icon, the tab text and the dialog
+    /// preview disagreeing about which red production is would be worse than
+    /// having no colour at all.
+    [[nodiscard]] static QColor environmentAccent(db::Environment environment);
 };
 
 /// Loads the Omarchy theme, watches it, and falls back to a built-in dark

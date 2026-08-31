@@ -43,3 +43,7 @@ set_property(TEST tst_workspacerestore APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATF
 bazashi_add_test(NAME tst_commandpalette LABEL gui
     SOURCES tst_commandpalette.cpp
     LIBS bazashi_ui bazashi_app bazashi_core)
+
+bazashi_add_test(NAME tst_connectionicons LABEL gui
+    SOURCES tst_connectionicons.cpp
+    LIBS bazashi_ui bazashi_db bazashi_core)

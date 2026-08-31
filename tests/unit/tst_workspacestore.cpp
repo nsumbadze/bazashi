@@ -38,6 +38,8 @@ private slots:
     void aNonDatabaseFileIsReportedAsCorrupt();
     void anUnwritableDirectoryIsNotTreatedAsCorruption();
     void moveAsideKeepsTheOldFileAndItsSidecars();
+    void theConnectionIconRoundTrips();
+    void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
 
 private:
     QTemporaryDir m_dir;
@@ -91,6 +93,7 @@ void TestWorkspaceStore::connectionsRoundTrip() {
     config.environment = db::Environment::Production;
     config.readOnly = true;
     config.connectTimeout = std::chrono::milliseconds(7500);
+    config.icon = QStringLiteral("shield");
 
     QVERIFY(store.saveConnection(config, 3));
 
@@ -110,6 +113,7 @@ void TestWorkspaceStore::connectionsRoundTrip() {
     QCOMPARE(back.environment, db::Environment::Production);
     QCOMPARE(back.readOnly, true);
     QCOMPARE(back.connectTimeout.count(), 7500);
+    QCOMPARE(back.icon, QStringLiteral("shield"));
 }
 
 void TestWorkspaceStore::savingTheSameConnectionTwiceUpdatesRatherThanDuplicates() {
@@ -387,6 +391,95 @@ void TestWorkspaceStore::moveAsideKeepsTheOldFileAndItsSidecars() {
     // from damaged data is not recovery.
     QVERIFY(QFile::exists(recovered.backupPath));
     QCOMPARE(store.schemaVersion(), WorkspaceStore::kSchemaVersion);
+}
+
+void TestWorkspaceStore::theConnectionIconRoundTrips() {
+    WorkspaceStore store;
+    QVERIFY(store.open(path()).isUsable());
+
+    db::ConnectionConfig withIcon;
+    withIcon.id = QStringLiteral("with-icon");
+    withIcon.name = QStringLiteral("Marked");
+    withIcon.database = QStringLiteral("app");
+    withIcon.user = QStringLiteral("app");
+    withIcon.icon = QStringLiteral("bolt");
+
+    db::ConnectionConfig withoutIcon;
+    withoutIcon.id = QStringLiteral("no-icon");
+    withoutIcon.name = QStringLiteral("Unmarked");
+    withoutIcon.database = QStringLiteral("app");
+    withoutIcon.user = QStringLiteral("app");
+
+    QVERIFY(store.saveConnection(withIcon, 0));
+    QVERIFY(store.saveConnection(withoutIcon, 1));
+
+    const QList<db::ConnectionConfig> loaded = store.connections();
+    QCOMPARE(loaded.size(), 2);
+    QCOMPARE(loaded.at(0).icon, QStringLiteral("bolt"));
+    // Not chosen is stored as not chosen, not as the default name: a later
+    // change of default would otherwise be pinned to whatever it was the day
+    // the connection was created.
+    QVERIFY(loaded.at(1).icon.isEmpty());
+
+    // Clearing it again is a real edit, not a no-op.
+    db::ConnectionConfig cleared = withIcon;
+    cleared.icon.clear();
+    QVERIFY(store.saveConnection(cleared, 0));
+    QVERIFY(store.connections().at(0).icon.isEmpty());
+}
+
+void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections() {
+    // The failure this guards against is a schema-2 build reading a schema-1
+    // file: the icon column does not exist yet, and every SELECT naming it
+    // fails, so the user's saved connections silently disappear.
+    const QString file = path();
+    {
+        sqlite3* raw = nullptr;
+        QCOMPARE(sqlite3_open(file.toUtf8().constData(), &raw), SQLITE_OK);
+        const char* schemaOne =
+            "PRAGMA user_version = 1;"
+            "CREATE TABLE connections (id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT "
+            "NULL, port INTEGER NOT NULL, database_name TEXT NOT NULL, username TEXT NOT NULL, "
+            "ssl_mode TEXT NOT NULL, environment TEXT NOT NULL, read_only INTEGER NOT NULL "
+            "DEFAULT 0, connect_timeout_ms INTEGER NOT NULL DEFAULT 10000, sort_order INTEGER "
+            "NOT NULL DEFAULT 0, created_at TEXT NOT NULL);"
+            "CREATE TABLE tabs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id TEXT "
+            "REFERENCES connections(id) ON DELETE CASCADE, position INTEGER NOT NULL, sql_text "
+            "TEXT NOT NULL DEFAULT '', cursor_position INTEGER NOT NULL DEFAULT 0, "
+            "splitter_state BLOB, is_current INTEGER NOT NULL DEFAULT 0);"
+            "CREATE INDEX tabs_position_idx ON tabs (position);"
+            "CREATE TABLE layout_state (key TEXT PRIMARY KEY, value BLOB NOT NULL, "
+            "format_version INTEGER NOT NULL DEFAULT 1);"
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, format_version "
+            "INTEGER NOT NULL DEFAULT 1);"
+            "INSERT INTO connections VALUES ('old-1','Legacy','db.internal',5432,'orders',"
+            "'reader','prefer','production',1,10000,0,'2026-01-01T00:00:00Z');";
+        char* message = nullptr;
+        QCOMPARE(sqlite3_exec(raw, schemaOne, nullptr, nullptr, &message), SQLITE_OK);
+        sqlite3_free(message);
+        sqlite3_close(raw);
+    }
+
+    WorkspaceStore store;
+    const app::WorkspaceOpenResult result = store.open(file);
+    QVERIFY(result.isUsable());
+    QCOMPARE(result.outcome, WorkspaceOutcome::Opened);
+    QCOMPARE(store.schemaVersion(), WorkspaceStore::kSchemaVersion);
+
+    const QList<db::ConnectionConfig> loaded = store.connections();
+    QCOMPARE(loaded.size(), 1);
+    QCOMPARE(loaded.first().name, QStringLiteral("Legacy"));
+    QCOMPARE(loaded.first().environment, db::Environment::Production);
+    QVERIFY(loaded.first().readOnly);
+    // Migrated rows have no icon, and that is the correct answer rather than
+    // an error.
+    QVERIFY(loaded.first().icon.isEmpty());
+
+    // And the migrated file accepts an icon from here on.
+    db::ConnectionConfig updated = loaded.first();
+    updated.icon = QStringLiteral("star");
+    QVERIFY(store.saveConnection(updated, 0));
+    QCOMPARE(store.connections().first().icon, QStringLiteral("star"));
 }
 
 QTEST_GUILESS_MAIN(TestWorkspaceStore)

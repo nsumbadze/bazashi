@@ -78,6 +78,8 @@ private slots:
     void invokingThroughThePaletteRespectsEnablement();
     void thePaletteRebuildsWhenTheContextChangesWhileOpen();
     void theRowsAreActuallyPainted();
+    void tabsCanBeReachedFromTheKeyboard();
+    void theConsoleAnswersToEveryBindingItAdvertises();
 };
 
 void TestCommandPalette::init() {
@@ -137,7 +139,7 @@ void TestCommandPalette::commandsThatNeedAConnectionStartDisabled() {
     // that is what disabling the QAction buys, and why enablement is not
     // merely a grey label.
     MainWindow window;
-    for (const char* id : {"query.run", "query.cancel", "query.newTab", "query.closeTab"}) {
+    for (const char* id : {"query.run", "query.cancel", "query.newConsole", "query.closeTab"}) {
         const QString commandId = QString::fromUtf8(id);
         QVERIFY2(!window.commands().isEnabled(commandId), id);
 
@@ -151,6 +153,8 @@ void TestCommandPalette::commandsThatNeedAConnectionStartDisabled() {
     // The two that always apply stay available with nothing open, or the
     // window would offer the user no way forward at all.
     QVERIFY(window.commands().isEnabled(QStringLiteral("connection.new")));
+    QVERIFY2(!window.commands().isEnabled(QStringLiteral("connection.properties")),
+             "there is no connection to show properties for");
     QVERIFY(window.commands().isEnabled(QStringLiteral("view.commandPalette")));
 }
 
@@ -300,6 +304,56 @@ void TestCommandPalette::theRowsAreActuallyPainted() {
     QVERIFY2(
         colours.size() > 100,
         qPrintable(QStringLiteral("only %1 distinct colours were painted").arg(colours.size())));
+}
+
+void TestCommandPalette::tabsCanBeReachedFromTheKeyboard() {
+    // The editor consumes Tab, so QTabWidget's built-in Ctrl+Tab never
+    // arrives; without these commands the tab bar is mouse-only, which a
+    // keyboard-first client cannot be.
+    MainWindow window;
+    QVERIFY(!window.commands().isEnabled(QStringLiteral("query.nextTab")));
+
+    window.addQueryTab(nullptr);
+    QVERIFY2(!window.commands().isEnabled(QStringLiteral("query.nextTab")),
+             "one tab is not somewhere to move to");
+
+    window.addQueryTab(nullptr);
+    window.addQueryTab(nullptr);
+    QVERIFY(window.commands().isEnabled(QStringLiteral("query.nextTab")));
+    QCOMPARE(window.tabCount(), 3);
+
+    // Third tab is current after adding; forward wraps to the first.
+    QVERIFY(window.commands().invoke(QStringLiteral("query.nextTab")));
+    QCOMPARE(window.currentTab(), window.tabAt(0));
+    QVERIFY(window.commands().invoke(QStringLiteral("query.previousTab")));
+    QCOMPARE(window.currentTab(), window.tabAt(2));
+    QVERIFY(window.commands().invoke(QStringLiteral("query.previousTab")));
+    QCOMPARE(window.currentTab(), window.tabAt(1));
+}
+
+void TestCommandPalette::theConsoleAnswersToEveryBindingItAdvertises() {
+    // Ctrl+` is the console key, Ctrl+~ is the same physical key as people
+    // describe it, and Ctrl+T is the tabbed-client habit. All three have to
+    // parse into real key sequences and reach one command -- an alternate that
+    // silently fails to parse would be a shortcut documented but absent.
+    MainWindow window;
+    const Command* console = window.commands().find(QStringLiteral("query.newConsole"));
+    QVERIFY(console != nullptr);
+    QCOMPARE(console->defaultShortcut, QStringLiteral("Ctrl+`"));
+
+    const QAction* action = actionWithText(window.menuBar(), console->title);
+    QVERIFY(action != nullptr);
+
+    QList<QKeySequence> expected;
+    expected.append(QKeySequence::fromString(console->defaultShortcut, QKeySequence::PortableText));
+    for (const QString& alternate : console->alternateShortcuts) {
+        const QKeySequence sequence =
+            QKeySequence::fromString(alternate, QKeySequence::PortableText);
+        QVERIFY2(!sequence.isEmpty(), qPrintable(alternate));
+        expected.append(sequence);
+    }
+    QCOMPARE(action->shortcuts(), expected);
+    QCOMPARE(action->shortcuts().size(), 3);
 }
 
 int main(int argc, char** argv) {

@@ -202,6 +202,10 @@ as corruption. Permission errors, full disks, lock contention and general I/O fa
 report the real problem and never rename the user's database. Even on genuine corruption
 the move-aside is user-confirmed.
 
+Migrations are forward-only and append-only: schema 2 adds the connection icon column in
+its own migration rather than editing schema 1, because every installed copy has already
+run migration 1 and will never run it again.
+
 The SQLite `schema_version` governs table shape; a JSON `format_version` rides only on the
 opaque blobs the schema cannot describe (`layout_state`, `settings` values).
 

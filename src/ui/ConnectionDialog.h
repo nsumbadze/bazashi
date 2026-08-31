@@ -40,6 +40,8 @@ public slots:
 
 private:
     void updateEnvironmentHint();
+    /// Redraws the icon choices in the accent of the selected environment.
+    void refreshIconChoices();
     void updateReadOnlyHint();
 
     QLineEdit* m_name = nullptr;
@@ -50,6 +52,7 @@ private:
     QLineEdit* m_password = nullptr;
     QComboBox* m_sslMode = nullptr;
     QComboBox* m_environment = nullptr;
+    QComboBox* m_icon = nullptr;
     QCheckBox* m_readOnly = nullptr;
     QLabel* m_environmentHint = nullptr;
     QLabel* m_readOnlyHint = nullptr;

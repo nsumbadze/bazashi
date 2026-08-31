@@ -4,6 +4,7 @@ add_library(bazashi_ui STATIC
     MainWindow.cpp
     CommandPalette.cpp
     ConnectionDialog.cpp
+    ConnectionIcons.cpp
     EmptyState.cpp
     QueryTab.cpp
     ResultGrid.cpp

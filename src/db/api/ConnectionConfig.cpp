@@ -114,6 +114,14 @@ QString ConnectionConfig::displayTarget() const {
     return QStringLiteral("%1@%2:%3/%4").arg(user, host, QString::number(port), database);
 }
 
+bool requiresReconnect(const ConnectionConfig& before, const ConnectionConfig& after) noexcept {
+    return before.host != after.host || before.port != after.port ||
+           before.database != after.database || before.user != after.user ||
+           before.sslMode != after.sslMode || before.readOnly != after.readOnly ||
+           before.connectTimeout != after.connectTimeout ||
+           before.extraParameters != after.extraParameters;
+}
+
 ConnectionParameters::~ConnectionParameters() {
     wipeSecrets();
 }

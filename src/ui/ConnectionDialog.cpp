@@ -13,6 +13,7 @@
 #include <QVBoxLayout>
 
 #include "app/SecretStore.h"
+#include "ui/ConnectionIcons.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -60,6 +61,14 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     m_environment->addItem(tr("Staging"), static_cast<int>(db::Environment::Staging));
     m_environment->addItem(tr("Production"), static_cast<int>(db::Environment::Production));
 
+    // Optional by design: a connection with no icon chosen still gets the
+    // default one, so the sidebar never has a row that is missing something
+    // its neighbours have.
+    m_icon = new QComboBox(this);
+    for (const QString& name : icons::connectionIconNames()) {
+        m_icon->addItem(icons::connectionIconLabel(name), name);
+    }
+
     m_environmentHint = new QLabel(this);
     m_environmentHint->setWordWrap(true);
 
@@ -80,6 +89,7 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     form->addRow(tr("Password"), m_password);
     form->addRow(tr("SSL mode"), m_sslMode);
     form->addRow(tr("Environment"), m_environment);
+    form->addRow(tr("Icon"), m_icon);
     form->addRow(QString(), m_environmentHint);
     form->addRow(QString(), m_readOnly);
     form->addRow(QString(), m_readOnlyHint);
@@ -99,6 +109,12 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
         emit testRequested(config(), password());
     });
 
+    // The icons are tinted with the environment accent, so changing the
+    // environment repaints them: what the picker shows is what the sidebar
+    // will show, including the production red.
+    connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int) {
+        refreshIconChoices();
+    });
     connect(m_environment, &QComboBox::currentIndexChanged, this, [this](int) {
         updateEnvironmentHint();
         // Production defaults to read-only. The user can untick it, but they
@@ -112,6 +128,20 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     updateEnvironmentHint();
     updateReadOnlyHint();
     resize(520, 560);
+}
+
+void ConnectionDialog::refreshIconChoices() {
+    const auto environment = static_cast<db::Environment>(m_environment->currentData().toInt());
+    QColor tint = Palette::developmentAccent();
+    if (environment == db::Environment::Staging) {
+        tint = Palette::stagingAccent();
+    } else if (environment == db::Environment::Production) {
+        tint = Palette::productionAccent();
+    }
+
+    for (int row = 0; row < m_icon->count(); ++row) {
+        m_icon->setItemIcon(row, icons::connectionIcon(m_icon->itemData(row).toString(), tint));
+    }
 }
 
 void ConnectionDialog::updateEnvironmentHint() {
@@ -162,6 +192,11 @@ void ConnectionDialog::setConfig(const db::ConnectionConfig& config) {
     m_user->setText(config.user);
     m_sslMode->setCurrentIndex(m_sslMode->findData(static_cast<int>(config.sslMode)));
     m_environment->setCurrentIndex(m_environment->findData(static_cast<int>(config.environment)));
+    // An unknown name -- from a workspace written by a newer release -- falls
+    // back to the default rather than clearing the user's choice silently.
+    const int iconRow = m_icon->findData(config.icon);
+    m_icon->setCurrentIndex(iconRow >= 0 ? iconRow : 0);
+    refreshIconChoices();
     m_readOnly->setChecked(config.readOnly);
     updateEnvironmentHint();
     updateReadOnlyHint();
@@ -179,6 +214,7 @@ db::ConnectionConfig ConnectionDialog::config() const {
     config.user = m_user->text().trimmed();
     config.sslMode = static_cast<db::SslMode>(m_sslMode->currentData().toInt());
     config.environment = static_cast<db::Environment>(m_environment->currentData().toInt());
+    config.icon = m_icon->currentData().toString();
     config.readOnly = m_readOnly->isChecked();
     return config;
 }

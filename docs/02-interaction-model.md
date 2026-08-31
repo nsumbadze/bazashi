@@ -63,14 +63,21 @@ Every action is a registry entry:
 
 ```cpp
 struct Command {
-    CommandId          id;              // stable, e.g. "query.run"
-    QString            title;           // "Run statement"
-    QString            category;        // "Query"
-    QKeySequence       defaultShortcut; // Ctrl+Return
+    QString            id;                  // stable, e.g. "query.run"
+    QString            title;               // "Run statement"
+    CommandCategory    category;            // Connection / Query / View
+    QString            defaultShortcut;     // portable text: "Ctrl+Return"
+    QStringList        alternateShortcuts;  // further keys reaching the same command
     std::function<bool()> isEnabled;
     std::function<void()> invoke;
 };
 ```
+
+Shortcuts are portable text rather than `QKeySequence` because the layer holding the
+registry links no Qt GUI, and because the shortcut editor has to persist that exact form.
+`alternateShortcuts` exists so one command can answer to several keys — `Ctrl+``,
+`Ctrl+~` and `Ctrl+T` all open a query console — without two registry entries that drift
+apart.
 
 Menus, context menus, the command palette, and the eventual shortcut editor are all
 generated from this one registry. That is what makes "every command is assignable to a
@@ -79,6 +86,40 @@ shortcut" true by construction instead of by promise.
 `isEnabled()` is re-evaluated whenever the registry emits `contextChanged()`, which fires
 when focus, the active connection, or execution state changes. Without that, actions go
 stale and the menu lies about what is possible.
+
+### The commands v0.1 ships
+
+| Command | Keys | Enabled when |
+|---|---|---|
+| New connection… | `Ctrl+N` | always |
+| Connection properties… | `Alt+Return` | a connection is selected in the sidebar, or a tab has one |
+| Quit | `Ctrl+Q` | always |
+| New query console | `` Ctrl+` ``, `Ctrl+~`, `Ctrl+T` | at least one connection is open |
+| Next / Previous tab | `Ctrl+PgDown` / `Ctrl+PgUp` | more than one tab |
+| Close tab | `Ctrl+W` | there is a tab |
+| Run statement | `Ctrl+Return` | the tab has a connection and nothing running |
+| Cancel | `Esc` | the tab is running something |
+| Command palette | `Ctrl+Shift+P` | always |
+
+Right-clicking in the sidebar acts on the node clicked, not on whatever was selected
+before. A relation offers "Open in a query console" with a bounded preview already
+written; a connection offers a new console and its properties. The entries are the
+registry's, so a context menu cannot offer a command the palette does not have.
+
+Editing a connection distinguishes what a live session can adopt from what it cannot.
+Name, environment and icon change immediately. Host, port, database, user, SSL mode,
+read-only and the connect timeout belong to the session that is already open: they are
+saved, and the dialog says the new settings apply on the next start rather than silently
+reconnecting and discarding a running query.
+
+### Connection icons
+
+A connection can carry one of eight drawn glyphs — database, server, cloud, container,
+flask, shield, star, bolt — shown in the sidebar and on its tabs. They are optional: not
+choosing one gives the default, so no row is ever missing what its neighbours have. Every
+glyph is tinted with the environment accent, so the icon reinforces production red rather
+than competing with it. They are drawn from paths rather than shipped as image files:
+eight shapes stay sharp at every size, follow the theme, and add no dependency.
 
 ## Production safety in the interface
 

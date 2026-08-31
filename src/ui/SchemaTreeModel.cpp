@@ -11,6 +11,7 @@
 
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
+#include "ui/ConnectionIcons.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -79,6 +80,23 @@ void SchemaTreeModel::removeConnection(app::Connection* connection) {
 }
 
 void SchemaTreeModel::wireConnection(app::Connection* connection) {
+    // Renaming a connection or changing its icon has to show up here without
+    // rebuilding the tree, which would collapse everything the user expanded.
+    connect(connection, &app::Connection::configChanged, this, [this, connection] {
+        for (std::size_t row = 0; row < m_root->children.size(); ++row) {
+            Node* node = m_root->children[row].get();
+            if (node->connection != connection) {
+                continue;
+            }
+            node->name = connection->config().name;
+            node->detail = connection->config().displayTarget();
+            const QModelIndex changed = index(static_cast<int>(row), 0);
+            emit dataChanged(
+                changed, changed, {Qt::DisplayRole, Qt::ToolTipRole, Qt::DecorationRole});
+            return;
+        }
+    });
+
     connect(connection,
             &app::Connection::rowsChunk,
             this,
@@ -390,6 +408,16 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         return node->kind == NodeKind::Relation ? node->name : QString();
     case kRelationKindRole:
         return node->relationKind;
+
+    case Qt::DecorationRole: {
+        // Read from the connection rather than cached on the node: editing a
+        // connection's icon or environment then has one place to take effect.
+        if (node->kind != NodeKind::Connection || node->connection == nullptr) {
+            return {};
+        }
+        const db::ConnectionConfig& config = node->connection->config();
+        return icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment));
+    }
 
     case Qt::FontRole: {
         if (node->kind == NodeKind::Column && node->isPrimaryKey) {

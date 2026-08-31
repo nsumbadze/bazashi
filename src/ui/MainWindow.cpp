@@ -4,12 +4,15 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QHash>
+#include <QItemSelectionModel>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -19,6 +22,7 @@
 #include "bazashi/branding.h"
 #include "ui/CommandPalette.h"
 #include "ui/ConnectionDialog.h"
+#include "ui/ConnectionIcons.h"
 #include "ui/EmptyState.h"
 #include "ui/QueryTab.h"
 #include "ui/SchemaTreeModel.h"
@@ -26,21 +30,6 @@
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
-namespace {
-
-QColor environmentColor(db::Environment environment) {
-    switch (environment) {
-    case db::Environment::Development:
-        return Palette::developmentAccent();
-    case db::Environment::Staging:
-        return Palette::stagingAccent();
-    case db::Environment::Production:
-        return Palette::productionAccent();
-    }
-    return Palette::developmentAccent();
-}
-
-} // namespace
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent) {
@@ -54,6 +43,12 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_schemaModel = new SchemaTreeModel(this);
     m_sidebar->setModel(m_schemaModel);
+    m_sidebar->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_sidebar, &QTreeView::customContextMenuRequested, this, &MainWindow::showSidebarMenu);
+    connect(m_sidebar->selectionModel(),
+            &QItemSelectionModel::currentChanged,
+            this,
+            [this](const QModelIndex&, const QModelIndex&) { m_commands.contextChanged(); });
 
     connect(m_schemaModel,
             &SchemaTreeModel::loadFailed,
@@ -170,37 +165,75 @@ void MainWindow::registerCommands() {
                            .title = tr("New connection…"),
                            .category = CommandCategory::Connection,
                            .defaultShortcut = QStringLiteral("Ctrl+N"),
+                           .alternateShortcuts = {},
                            .isEnabled = {},
                            .invoke = [this] { newConnection(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("connection.properties"),
+                           .title = tr("Connection properties…"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = QStringLiteral("Alt+Return"),
+                           .alternateShortcuts = {},
+                           .isEnabled = [this] { return selectedConnection() != nullptr; },
+                           .invoke = [this] { editSelectedConnection(); }});
 
     m_commands.add(Command{.id = QStringLiteral("connection.quit"),
                            .title = tr("Quit"),
                            .category = CommandCategory::Connection,
                            .defaultShortcut = QStringLiteral("Ctrl+Q"),
+                           .alternateShortcuts = {},
                            .isEnabled = {},
                            .invoke = [this] { close(); }});
 
-    m_commands.add(Command{.id = QStringLiteral("query.newTab"),
-                           .title = tr("New tab"),
-                           .category = CommandCategory::Query,
-                           .defaultShortcut = QStringLiteral("Ctrl+T"),
-                           .isEnabled = hasConnection,
-                           .invoke = [this] { addTabForCurrentConnection(); }});
+    // Ctrl+` is the console key every other developer tool uses; Ctrl+~ is the
+    // same physical key with Shift, which is what people actually press when
+    // they say "control tilde", and Ctrl+T is the habit from tabbed clients.
+    // All three reach one command rather than three that drift apart.
+    m_commands.add(
+        Command{.id = QStringLiteral("query.newConsole"),
+                .title = tr("New query console"),
+                .category = CommandCategory::Query,
+                .defaultShortcut = QStringLiteral("Ctrl+`"),
+                .alternateShortcuts = {QStringLiteral("Ctrl+~"), QStringLiteral("Ctrl+T")},
+                .isEnabled = hasConnection,
+                .invoke = [this] { addTabForCurrentConnection(); }});
 
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
                            .category = CommandCategory::Query,
                            .defaultShortcut = QStringLiteral("Ctrl+W"),
+                           .alternateShortcuts = {},
                            .isEnabled = hasTab,
                            .invoke = [this] { closeCurrentTab(); }});
 
     // Run and Cancel are mutually exclusive on purpose: one tab has at most
     // one execution in flight, so exactly one of the two is live at any moment
     // and the shortcut cannot do the wrong one.
+    // Without these, tabs are reachable only with the mouse: the editor
+    // consumes Tab, so QTabWidget's own Ctrl+Tab never arrives.
+    const auto hasSeveralTabs = [this] { return m_tabs->count() > 1; };
+
+    m_commands.add(Command{.id = QStringLiteral("query.nextTab"),
+                           .title = tr("Next tab"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+PgDown"),
+                           .alternateShortcuts = {},
+                           .isEnabled = hasSeveralTabs,
+                           .invoke = [this] { nextTab(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("query.previousTab"),
+                           .title = tr("Previous tab"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+PgUp"),
+                           .alternateShortcuts = {},
+                           .isEnabled = hasSeveralTabs,
+                           .invoke = [this] { previousTab(); }});
+
     m_commands.add(Command{.id = QStringLiteral("query.run"),
                            .title = tr("Run statement"),
                            .category = CommandCategory::Query,
                            .defaultShortcut = QStringLiteral("Ctrl+Return"),
+                           .alternateShortcuts = {},
                            .isEnabled =
                                [this] {
                                    const QueryTab* tab = currentTab();
@@ -213,6 +246,7 @@ void MainWindow::registerCommands() {
                            .title = tr("Cancel"),
                            .category = CommandCategory::Query,
                            .defaultShortcut = QStringLiteral("Esc"),
+                           .alternateShortcuts = {},
                            .isEnabled =
                                [this] {
                                    const QueryTab* tab = currentTab();
@@ -224,6 +258,7 @@ void MainWindow::registerCommands() {
                            .title = tr("Command palette"),
                            .category = CommandCategory::View,
                            .defaultShortcut = QStringLiteral("Ctrl+Shift+P"),
+                           .alternateShortcuts = {},
                            .isEnabled = {},
                            .invoke = [this] { showCommandPalette(); }});
 }
@@ -257,10 +292,22 @@ void MainWindow::buildMenus() {
 
     for (const app::Command& command : m_commands.commands()) {
         QAction* action = menuFor(command.category)->addAction(command.title);
+        QList<QKeySequence> shortcuts;
         if (!command.defaultShortcut.isEmpty()) {
-            action->setShortcut(
+            shortcuts.append(
                 QKeySequence::fromString(command.defaultShortcut, QKeySequence::PortableText));
         }
+        for (const QString& alternate : command.alternateShortcuts) {
+            const QKeySequence sequence =
+                QKeySequence::fromString(alternate, QKeySequence::PortableText);
+            if (!sequence.isEmpty()) {
+                shortcuts.append(sequence);
+            }
+        }
+        // The menu shows the first; the rest still work. QAction::setShortcuts
+        // is what makes one command answer to several keys without a second
+        // registry entry that could drift out of step with this one.
+        action->setShortcuts(shortcuts);
         const QString id = command.id;
         connect(action, &QAction::triggered, this, [this, id] {
             // The action is disabled exactly when the command is, so this
@@ -293,6 +340,23 @@ void MainWindow::showCommandPalette() {
     m_palette->openPalette();
 }
 
+void MainWindow::nextTab() {
+    if (m_tabs->count() < 2) {
+        return;
+    }
+    // Wrapping on purpose: with two tabs, a shortcut that stops at the end is
+    // a shortcut the user has to think about.
+    m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count());
+}
+
+void MainWindow::previousTab() {
+    if (m_tabs->count() < 2) {
+        return;
+    }
+    const int count = m_tabs->count();
+    m_tabs->setCurrentIndex(((m_tabs->currentIndex() - 1) + count) % count);
+}
+
 void MainWindow::closeCurrentTab() {
     const int index = m_tabs->currentIndex();
     if (index < 0) {
@@ -304,6 +368,154 @@ void MainWindow::closeCurrentTab() {
     updateEmptyState();
     updateWindowTitle();
     m_commands.contextChanged();
+}
+
+app::Connection* MainWindow::selectedConnection() const {
+    if (m_sidebar->isVisible()) {
+        if (app::Connection* fromTree =
+                m_schemaModel->connectionForIndex(m_sidebar->currentIndex());
+            fromTree != nullptr) {
+            return fromTree;
+        }
+    }
+    if (QueryTab* tab = currentTab()) {
+        return tab->connection();
+    }
+    return nullptr;
+}
+
+void MainWindow::showSidebarMenu(const QPoint& position) {
+    const QModelIndex index = m_sidebar->indexAt(position);
+    if (index.isValid()) {
+        // Right-clicking acts on what was clicked, not on whatever happened to
+        // be selected before.
+        m_sidebar->setCurrentIndex(index);
+        m_commands.contextChanged();
+    }
+
+    QMenu menu(this);
+    const auto addCommand = [this, &menu](const QString& id) {
+        const app::Command* command = m_commands.find(id);
+        if (command == nullptr) {
+            return;
+        }
+        QAction* action = menu.addAction(command->title);
+        action->setEnabled(m_commands.isEnabled(id));
+        connect(action, &QAction::triggered, this, [this, id] {
+            static_cast<void>(m_commands.invoke(id));
+        });
+    };
+
+    // A relation node gets its own first entry; everything else is about the
+    // connection the node belongs to.
+    const QString preview = m_schemaModel->previewStatementFor(index);
+    if (!preview.isEmpty()) {
+        QAction* action = menu.addAction(tr("Open in a query console"));
+        app::Connection* connection = m_schemaModel->connectionForIndex(index);
+        action->setEnabled(connection != nullptr);
+        connect(action, &QAction::triggered, this, [this, connection, preview] {
+            addQueryTab(connection, preview);
+        });
+        menu.addSeparator();
+    }
+
+    addCommand(QStringLiteral("query.newConsole"));
+    menu.addSeparator();
+    addCommand(QStringLiteral("connection.properties"));
+
+    menu.exec(m_sidebar->viewport()->mapToGlobal(position));
+}
+
+void MainWindow::editSelectedConnection() {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr) {
+        return;
+    }
+
+    const db::ConnectionConfig before = connection->config();
+
+    ConnectionDialog dialog(this);
+    dialog.setConfig(before);
+    // The password is in the keyring, not here. An empty field means "leave it
+    // alone"; the placeholder says so rather than looking like a lost password.
+    dialog.setPasswordPlaceholder(tr("unchanged — stored in the keyring"));
+    m_dialog = &dialog;
+
+    connect(&dialog,
+            &ConnectionDialog::testRequested,
+            this,
+            [this](const db::ConnectionConfig& config, const QString& password) {
+                testConnection(config, password);
+            });
+
+    const int result = dialog.exec();
+    m_dialog = nullptr;
+    m_testConnection.reset();
+    if (result != QDialog::Accepted) {
+        return;
+    }
+
+    const db::ConnectionConfig after = dialog.config();
+    const QString validationError = after.validationError();
+    if (!validationError.isEmpty()) {
+        QMessageBox::warning(this, tr("Incomplete connection"), validationError);
+        return;
+    }
+
+    connection->applyConfig(after);
+    refreshConnectionPresentation(connection);
+
+    if (m_workspaceUsable) {
+        int order = 0;
+        for (const app::Connection* existing : m_connections) {
+            if (existing == connection) {
+                break;
+            }
+            ++order;
+        }
+        if (!m_workspace.saveConnection(connection->config(), order)) {
+            QMessageBox::warning(this,
+                                 tr("Changes not saved"),
+                                 tr("The connection was updated for this session, but could "
+                                    "not be written to the workspace: %1")
+                                     .arg(m_workspace.lastError()));
+        }
+    }
+
+    if (!dialog.password().isEmpty()) {
+        app::SecretStore::shared().store(
+            connection->config().id,
+            tr("%1 (%2)").arg(connection->config().name, connection->config().displayTarget()),
+            dialog.password());
+    }
+
+    if (db::requiresReconnect(before, after)) {
+        // Said plainly rather than reconnecting behind the user's back: a
+        // reconnect would discard a running query and any session state.
+        QMessageBox::information(
+            this,
+            tr("Reconnect to apply"),
+            tr("Where the connection points is saved, but this session is still "
+               "using the settings it was opened with.\n\nThe new settings apply "
+               "the next time %1 starts.")
+                .arg(QString::fromUtf8(branding::kDisplayName)));
+    }
+}
+
+void MainWindow::refreshConnectionPresentation(const app::Connection* connection) {
+    for (int index = 0; index < m_tabs->count(); ++index) {
+        auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index));
+        if (tab == nullptr || tab->connection() != connection) {
+            continue;
+        }
+        const db::ConnectionConfig& config = connection->config();
+        m_tabs->setTabText(index, config.name);
+        m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
+        m_tabs->setTabIcon(
+            index,
+            icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment)));
+    }
+    updateWindowTitle();
 }
 
 void MainWindow::updateEmptyState() {
@@ -423,10 +635,14 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     const int index = m_tabs->addTab(tab, label);
 
     if (connection != nullptr) {
-        // The environment colour is on the tab itself, so it is visible before
-        // the user types rather than after they press Run.
-        m_tabs->tabBar()->setTabTextColor(index,
-                                          environmentColor(connection->config().environment));
+        // The environment colour and the chosen icon are on the tab itself, so
+        // both are visible before the user types rather than after they press
+        // Run.
+        const db::ConnectionConfig& config = connection->config();
+        m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
+        m_tabs->setTabIcon(
+            index,
+            icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment)));
     }
 
     // While a statement runs, Run must be unavailable and Cancel available.
@@ -443,6 +659,10 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
 
 QueryTab* MainWindow::currentTab() const {
     return qobject_cast<QueryTab*>(m_tabs->currentWidget());
+}
+
+QueryTab* MainWindow::tabAt(int index) const {
+    return qobject_cast<QueryTab*>(m_tabs->widget(index));
 }
 
 int MainWindow::tabCount() const {

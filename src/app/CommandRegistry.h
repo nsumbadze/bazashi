@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 #include <functional>
@@ -37,6 +38,11 @@ struct Command {
     /// because this layer links no Qt GUI, and because a shortcut editor has
     /// to write this exact form into the workspace anyway.
     QString defaultShortcut;
+
+    /// Further bindings that invoke the same command. Menus and the palette
+    /// show `defaultShortcut` only; these exist so a habit from another client
+    /// keeps working without a second command doing the same thing.
+    QStringList alternateShortcuts;
 
     /// Whether the command can run right now. An empty function means always.
     std::function<bool()> isEnabled;

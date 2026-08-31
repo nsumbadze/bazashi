@@ -57,6 +57,14 @@ struct ConnectionConfig {
     SslMode sslMode = SslMode::Prefer;
     Environment environment = Environment::Development;
 
+    /// Optional marker so a connection is recognisable at a glance in a
+    /// sidebar of eight. A name from ui::icons::connectionIconNames(), or
+    /// empty for the default. Stored as a name rather than an index so that
+    /// reordering the set does not silently repaint every saved connection,
+    /// and kept here rather than in a UI-side map so it travels with the
+    /// connection into the workspace like everything else describing it.
+    QString icon;
+
     /// Enforced at the session level and re-asserted before every execution.
     /// Defence in depth, not a guarantee -- only a read-only database role is
     /// authoritative. See docs/adr/0008.
@@ -75,6 +83,17 @@ struct ConnectionConfig {
     /// no credential by construction.
     [[nodiscard]] QString displayTarget() const;
 };
+
+/// Whether an edit changes something a live session cannot adopt.
+///
+/// Name, environment and icon are descriptions and change freely. Host, port,
+/// database, user, SSL mode, read-only and the connect timeout are properties
+/// of the session itself, and an open session keeps the ones it was opened
+/// with. Telling the user which of the two they just did is the difference
+/// between an honest client and one that appears to have moved to another
+/// server without doing anything.
+[[nodiscard]] bool requiresReconnect(const ConnectionConfig& before,
+                                     const ConnectionConfig& after) noexcept;
 
 /// The NULL-terminated keyword and value arrays that PQconnectStartParams wants,
 /// with storage that outlives the call.

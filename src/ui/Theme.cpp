@@ -64,6 +64,18 @@ QColor Palette::productionAccent() {
     return {0xD0, 0x3A, 0x3A};
 }
 
+QColor Palette::environmentAccent(db::Environment environment) {
+    switch (environment) {
+    case db::Environment::Development:
+        return developmentAccent();
+    case db::Environment::Staging:
+        return stagingAccent();
+    case db::Environment::Production:
+        return productionAccent();
+    }
+    return developmentAccent();
+}
+
 Palette ThemeManager::builtInDark() {
     Palette palette;
     palette.isDark = true;

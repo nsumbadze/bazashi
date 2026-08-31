@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QTest>
 
+#include <functional>
+#include <vector>
+
 #include "db/api/Capabilities.h"
 #include "db/api/ConnectionConfig.h"
 #include "support/TestSupport.h"
@@ -62,6 +65,7 @@ private slots:
     void movedParametersRemainUsable();
     void serverVersionRenderingHandlesBothSchemes();
     void compiledCapabilitiesMatchTheBuild();
+    void onlySessionPropertiesRequireAReconnect();
 };
 
 void TestConnectionConfig::validationRejectsIncompleteConfigurations() {
@@ -227,6 +231,53 @@ void TestConnectionConfig::compiledCapabilitiesMatchTheBuild() {
     const Capabilities capabilities = Capabilities::forCompiledLibpq();
     QCOMPARE(capabilities.asyncCancel, BAZASHI_LIBPQ_ASYNC_CANCEL != 0);
     QCOMPARE(capabilities.chunkedRows, BAZASHI_LIBPQ_CHUNK_MODE != 0);
+}
+
+void TestConnectionConfig::onlySessionPropertiesRequireAReconnect() {
+    // The point of this function is that editing a connection tells the truth:
+    // renaming it takes effect at once, moving it to another host does not,
+    // and the user is told which of the two they just did.
+    ConnectionConfig base;
+    base.id = QStringLiteral("id");
+    base.name = QStringLiteral("Orders");
+    base.host = QStringLiteral("db.internal");
+    base.port = 5432;
+    base.database = QStringLiteral("orders");
+    base.user = QStringLiteral("reader");
+
+    QVERIFY(!requiresReconnect(base, base));
+
+    // Descriptions: adopted by the live session.
+    ConnectionConfig renamed = base;
+    renamed.name = QStringLiteral("Orders (EU)");
+    QVERIFY(!requiresReconnect(base, renamed));
+
+    ConnectionConfig recoloured = base;
+    recoloured.environment = Environment::Production;
+    QVERIFY(!requiresReconnect(base, recoloured));
+
+    ConnectionConfig marked = base;
+    marked.icon = QStringLiteral("shield");
+    QVERIFY(!requiresReconnect(base, marked));
+
+    // Session properties: the open session keeps what it was opened with.
+    const auto changes = std::vector<std::function<void(ConnectionConfig&)>>{
+        [](ConnectionConfig& c) { c.host = QStringLiteral("elsewhere"); },
+        [](ConnectionConfig& c) { c.port = 6432; },
+        [](ConnectionConfig& c) { c.database = QStringLiteral("other"); },
+        [](ConnectionConfig& c) { c.user = QStringLiteral("writer"); },
+        [](ConnectionConfig& c) { c.sslMode = SslMode::VerifyFull; },
+        [](ConnectionConfig& c) { c.readOnly = true; },
+        [](ConnectionConfig& c) { c.connectTimeout = std::chrono::milliseconds(1); },
+        [](ConnectionConfig& c) {
+            c.extraParameters.insert(QStringLiteral("application_name"), QStringLiteral("x"));
+        },
+    };
+    for (const auto& change : changes) {
+        ConnectionConfig edited = base;
+        change(edited);
+        QVERIFY(requiresReconnect(base, edited));
+    }
 }
 
 QTEST_GUILESS_MAIN(TestConnectionConfig)

@@ -62,6 +62,14 @@ public:
     void open(const QString& password);
     void close();
 
+    /// Replaces the stored configuration after the user edits it.
+    ///
+    /// Only the description of the connection changes; an open session keeps
+    /// the parameters it was opened with. Ask db::requiresReconnect() whether
+    /// the edit needs a new session, and say so rather than pretending a live
+    /// connection quietly moved to another host.
+    void applyConfig(db::ConnectionConfig config);
+
     /// Queues one statement and returns its execution id immediately. The id is
     /// how everything afterwards -- results, cancellation, the status strip --
     /// refers to this run.
@@ -96,6 +104,10 @@ public:
     void cancel(quint64 executionId);
 
 signals:
+    /// The stored configuration was edited. Anything showing the connection's
+    /// name, environment or icon re-reads it.
+    void configChanged();
+
     void opened();
     void openFailed(bazashi::core::Error error);
     void closed();
