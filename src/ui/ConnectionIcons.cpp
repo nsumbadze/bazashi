@@ -242,6 +242,14 @@ bool isKnownConnectionIcon(const QString& name) {
         glyphs(), [&name](const Glyph& glyph) { return name == QLatin1StringView(glyph.name); });
 }
 
+bool isDistinctlyDrawn(const QString& name) {
+    const Glyph& glyph = glyphFor(name);
+    if (glyph.codePoint == 0) {
+        return true; // A drawn shape is always its own drawing.
+    }
+    return Typography::shared().hasGlyph(glyph.codePoint);
+}
+
 QPixmap connectionPixmap(const QString& name, const QColor& tint, int size) {
     return render(glyphFor(name), tint, size);
 }

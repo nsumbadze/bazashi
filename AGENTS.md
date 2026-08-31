@@ -148,8 +148,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 
 ## Code conventions
 
-* C++23, but only features available in **GCC 13 and Clang 17**. This machine has
-  GCC 16 — do not let that mislead you. CI builds both minimums.
+* **C++20**, not 23. Nothing here needs a C++23 feature, and asking for one broke the
+  Clang 17 job: with libstdc++ 14 in C++23 mode it fails inside `<utility>` on code GCC 13
+  accepts. This machine has GCC 16 — do not let that mislead you. Raise the standard only
+  when a feature actually needs it, and check both supported compilers when you do.
 * Every source file starts with `// SPDX-License-Identifier: GPL-3.0-or-later`.
 * RAII for every resource. `PGconn`, `PGresult`, `sqlite3`, `sqlite3_stmt`, `GCancellable`
   all have owning wrappers already — use them, do not hand-roll another.

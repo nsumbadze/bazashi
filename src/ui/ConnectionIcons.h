@@ -30,6 +30,13 @@ namespace bazashi::ui::icons {
 /// so a connection always has an icon and the sidebar never has a hole in it.
 [[nodiscard]] QIcon connectionIcon(const QString& name, const QColor& tint);
 
+/// Whether this name draws something of its own on this machine.
+///
+/// False for a vendor mark whose glyph the resolved font does not have: those
+/// share one drawn fallback, so several names legitimately render identically.
+/// On a machine with no Nerd Font -- every CI runner -- that is most of them.
+[[nodiscard]] bool isDistinctlyDrawn(const QString& name);
+
 /// The same glyph at one exact size, drawn rather than scaled.
 ///
 /// QIcon only carries the sizes it was given and upscales anything larger from

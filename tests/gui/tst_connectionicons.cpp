@@ -81,15 +81,29 @@ void TestConnectionIcons::everyGlyphActuallyDrawsSomething() {
 void TestConnectionIcons::noTwoGlyphsAreTheSameDrawing() {
     // A picker whose entries look identical is a picker with a copy-paste bug
     // in it, and the user is the one who finds out.
+    //
+    // Vendor marks are font glyphs and fall back to one shared drawing when the
+    // font has none -- the case on any machine without a Nerd Font, including
+    // every CI runner. Identical drawings are correct there, so the claim
+    // applies only to what this machine can actually draw distinctly.
     QSet<QByteArray> seen;
+    int checked = 0;
     for (const QString& name : icons::connectionIconNames()) {
+        if (!icons::isDistinctlyDrawn(name)) {
+            continue;
+        }
         const QImage image = rendered(name, Qt::white);
         QByteArray key(reinterpret_cast<const char*>(image.constBits()),
                        static_cast<qsizetype>(image.sizeInBytes()));
         QVERIFY2(!seen.contains(key),
                  qPrintable(QStringLiteral("%1 duplicates another glyph").arg(name)));
         seen.insert(key);
+        ++checked;
     }
+
+    // The drawn shapes are always distinct regardless of fonts, so finding
+    // fewer than those means this inspected nothing.
+    QVERIFY2(checked >= 8, qPrintable(QStringLiteral("only %1 glyphs checked").arg(checked)));
 }
 
 void TestConnectionIcons::anUnknownOrEmptyNameFallsBackToTheDefault() {

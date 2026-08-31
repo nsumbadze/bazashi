@@ -12,7 +12,12 @@ project(bazashi
 # product means editing cmake/Branding.cmake and the project() call above.
 # ---------------------------------------------------------------------------
 
-set(CMAKE_CXX_STANDARD 23)
+# C++20, not 23. Nothing here uses a C++23 feature, and asking for one costs
+# real portability: Clang 17 with libstdc++ 14 -- Ubuntu 24.04's pairing, and
+# one of our two supported compilers -- fails inside <utility> in C++23 mode on
+# code GCC 13 compiles without complaint. Raise this when a feature actually
+# needs it, and check both supported compilers when you do.
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
