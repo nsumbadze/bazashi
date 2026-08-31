@@ -14,6 +14,8 @@
 #include "app/WorkspaceStore.h"
 #include "support/TestSupport.h"
 
+#include <sys/stat.h>
+
 using namespace bazashi;
 using bazashi::app::WorkspaceOutcome;
 using bazashi::app::WorkspaceStore;
@@ -32,6 +34,9 @@ private slots:
     void aCredentialInExtraParametersIsRefusedAtTheBoundary();
     void everyWorkspaceArtifactIsOwnerOnly();
     void tighteningNeverGrantsPermissionItDidNotFind();
+    void aPermissiveUmaskDoesNotLeakTheWorkspace();
+    void anUnsecurableArtifactIsReportedRatherThanIgnored();
+    void onlyOurOwnDataDirectoryHasItsPermissionsChanged();
     void tabsRoundTripAndAreReplacedAtomically();
     void deletingAConnectionDetachesItsTabs();
     void layoutStateRoundTrips();
@@ -497,6 +502,99 @@ void TestWorkspaceStore::moveAsideKeepsTheOldFileAndItsSidecars() {
     // from damaged data is not recovery.
     QVERIFY(QFile::exists(recovered.backupPath));
     QCOMPARE(store.schemaVersion(), WorkspaceStore::kSchemaVersion);
+}
+
+void TestWorkspaceStore::aPermissiveUmaskDoesNotLeakTheWorkspace() {
+    // 0022 is the common default, and it is what makes a freshly created
+    // SQLite file world-readable. The window between creation and the
+    // restricting pass is real; this asserts the state the user is left in.
+    const mode_t previous = ::umask(022);
+
+    const QString file = path();
+    WorkspaceStore store;
+    const app::WorkspaceOpenResult result = store.open(file);
+    ::umask(previous);
+
+    QVERIFY(result.isUsable());
+    QVERIFY2(result.confidentialityWarning.isEmpty(), qPrintable(result.confidentialityWarning));
+    QVERIFY(store.setSetting(QStringLiteral("k"), QStringLiteral("v")));
+    store.close();
+
+    constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
+                                                 QFileDevice::ReadOther | QFileDevice::WriteOther;
+    for (const QString& candidate :
+         {file, file + QStringLiteral("-wal"), file + QStringLiteral("-shm")}) {
+        if (!QFileInfo::exists(candidate)) {
+            continue;
+        }
+        QVERIFY2((QFile::permissions(candidate) & kOthers) == QFileDevice::Permissions{},
+                 qPrintable(candidate));
+    }
+}
+
+void TestWorkspaceStore::anUnsecurableArtifactIsReportedRatherThanIgnored() {
+    // Failing to secure a file must be reported, not swallowed: documentation
+    // claiming a confidentiality this build could not establish is the thing
+    // to avoid.
+    //
+    // A file we do not own is the only unsecurable case a test can create
+    // without root. It is reached through a symlink named like one of our
+    // artifacts, because setPermissions follows symlinks -- which also means
+    // this covers the collection logic that decides what counts as ours.
+    // Guarded: on a system where this file is already owner-only there is
+    // nothing to change, restrictOne correctly returns true, and the check
+    // would be testing the wrong thing rather than failing honestly.
+    constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
+                                                 QFileDevice::ExeGroup | QFileDevice::ReadOther |
+                                                 QFileDevice::WriteOther | QFileDevice::ExeOther;
+    const QString foreign = QStringLiteral("/etc/hostname");
+    const bool foreignIsPermissive =
+        QFileInfo::exists(foreign) &&
+        (QFile::permissions(foreign) & kOthers) != QFileDevice::Permissions{};
+    if (foreignIsPermissive) {
+        QVERIFY2(!WorkspaceStore::restrictOne(foreign),
+                 "chmod on a file owned by root should not have succeeded");
+    }
+
+    // A path that does not exist is not a failure: there is nothing to secure.
+    QVERIFY(WorkspaceStore::restrictOne(path() + QStringLiteral(".absent")));
+
+    const QString file = path();
+    {
+        WorkspaceStore store;
+        QVERIFY(store.open(file).isUsable());
+    }
+    if (!foreignIsPermissive) {
+        QSKIP("no world-readable root-owned file to stand in for an unsecurable artifact");
+    }
+
+    QVERIFY(QFile::link(foreign, file + QStringLiteral(".bak-vFake")));
+    const QStringList unsecured = WorkspaceStore::restrictWorkspaceArtifacts(file);
+    QFile::remove(file + QStringLiteral(".bak-vFake"));
+
+    QVERIFY2(unsecured.contains(file + QStringLiteral(".bak-vFake")),
+             qPrintable(QStringLiteral("unsecured: %1").arg(unsecured.join(QStringLiteral(", ")))));
+}
+
+void TestWorkspaceStore::onlyOurOwnDataDirectoryHasItsPermissionsChanged() {
+    // A caller can name any path. Changing the permissions of a directory
+    // because somebody pointed us at a file inside it is not ours to do --
+    // the tests themselves pass temporary directories, and a user could
+    // reasonably point the workspace at one they share.
+    const QString file = path();
+    const QString directory = QFileInfo(file).absolutePath();
+
+    QVERIFY(QFile::setPermissions(directory,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                      QFileDevice::ExeOwner | QFileDevice::ReadGroup |
+                                      QFileDevice::ExeGroup));
+    const QFileDevice::Permissions before = QFile::permissions(directory);
+
+    WorkspaceStore store;
+    QVERIFY(store.open(file).isUsable());
+    store.close();
+
+    QCOMPARE(QFile::permissions(directory), before);
 }
 
 void TestWorkspaceStore::theConnectionIconRoundTrips() {

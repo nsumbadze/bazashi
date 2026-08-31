@@ -129,17 +129,15 @@ public:
     /// "only ever subtracts" property is worth a test of its own.
     [[nodiscard]] static bool restrictOne(const QString& path);
 
+    /// Restricts the database and every artifact beside it, returning the
+    /// paths it could not secure.
+    [[nodiscard]] static QStringList restrictWorkspaceArtifacts(const QString& path);
+
 private:
     [[nodiscard]] WorkspaceOpenResult openInternal(const QString& path);
     [[nodiscard]] bool applyMigrations(QString* error);
     [[nodiscard]] bool takeBackup(QString* backupPath, QString* error);
     [[nodiscard]] bool configure(QString* error);
-
-    /// Restricts the database and every artifact beside it, returning the
-    /// paths it could not secure. The directory is included only when it is
-    /// this application's own data directory: tightening an arbitrary parent
-    /// the caller happened to name is not ours to do.
-    [[nodiscard]] static QStringList restrictWorkspaceArtifacts(const QString& path);
 
     sqlite::DatabasePtr m_database;
     /// Artifacts created after the open-time pass that could not be secured.
