@@ -48,3 +48,7 @@ bazashi_add_test(NAME tst_classifier LABEL unit
 bazashi_add_test(NAME tst_safetypolicy LABEL unit
     SOURCES tst_safetypolicy.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_tablequery LABEL unit
+    SOURCES tst_tablequery.cpp
+    LIBS bazashi_db bazashi_core)

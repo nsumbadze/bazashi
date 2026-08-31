@@ -192,6 +192,26 @@ quint64 Connection::execute(const QString& sql, const core::QuerySourceSpan& spa
     return executionId;
 }
 
+quint64 Connection::executeBound(const QString& sql, QList<std::optional<QByteArray>> parameters) {
+    core::QuerySourceSpan span;
+    span.submittedText = sql;
+    span.editorLengthUtf16 = static_cast<int>(sql.size());
+
+    db::ExecuteRequest request;
+    request.executionId = m_nextExecutionId++;
+    request.sql = sql.toUtf8();
+    request.span = span;
+    request.parameters = std::move(parameters);
+
+    m_queue.push_back(Pending{.request = std::move(request), .queuedAtNs = nowNs()});
+    const quint64 executionId = m_queue.back().request.executionId;
+    if (m_running != 0 || !m_open) {
+        emit executionQueued(executionId, static_cast<int>(m_queue.size()));
+    }
+    pumpQueue();
+    return executionId;
+}
+
 quint64 Connection::executeMetadata(const QString& sql) {
     db::ExecuteRequest request;
     request.executionId = m_nextExecutionId++;

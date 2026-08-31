@@ -2,6 +2,7 @@
 #include "ui/ConnectionIcons.h"
 
 #include <QCoreApplication>
+#include <QFont>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -9,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+
+#include "ui/Theme.h"
 
 namespace bazashi::ui::icons {
 namespace {
@@ -124,14 +127,39 @@ QPainterPath boltPath() {
 struct Glyph {
     const char* name;
     const char* label;
+    /// Drawn form. Always present, because it is also the fallback for a
+    /// vendor mark on a machine whose font has no Nerd Font glyphs.
     QPainterPath (*path)();
+    /// Nerd Font code point, or 0 for the drawn shapes. Vendor marks are
+    /// glyphs rather than paths on purpose: nobody wants a hand-traced
+    /// elephant, and the fonts already ship the real ones.
+    char32_t codePoint = 0;
 };
 
-const std::array<Glyph, 8>& glyphs() {
-    static const std::array<Glyph, 8> table{{
+const std::array<Glyph, 12>& glyphs() {
+    static const std::array<Glyph, 12> table{{
         {.name = "database",
          .label = QT_TRANSLATE_NOOP("bazashi::ui::icons", "Database"),
          .path = databasePath},
+        {.name = "postgres",
+         .label = QT_TRANSLATE_NOOP("bazashi::ui::icons", "PostgreSQL"),
+         .path = databasePath,
+         .codePoint = U'\ue76e'},
+        {.name = "mysql",
+         .label = QT_TRANSLATE_NOOP("bazashi::ui::icons", "MySQL"),
+         .path = databasePath,
+         .codePoint = U'\ue704'},
+        {.name = "mariadb",
+         .label = QT_TRANSLATE_NOOP("bazashi::ui::icons", "MariaDB"),
+         .path = databasePath,
+         // Nerd Fonts has no MariaDB mark, so this is a neutral database
+         // glyph distinct from the MySQL one. Labelling it MariaDB while
+         // drawing MySQL's dolphin would be worse than not being a logo.
+         .codePoint = U'\uebb7'},
+        {.name = "sqlite",
+         .label = QT_TRANSLATE_NOOP("bazashi::ui::icons", "SQLite"),
+         .path = databasePath,
+         .codePoint = U'\ue7c4'},
         {.name = "server",
          .label = QT_TRANSLATE_NOOP("bazashi::ui::icons", "Server"),
          .path = serverPath},
@@ -172,6 +200,21 @@ QPixmap render(const Glyph& glyph, const QColor& tint, int size) {
 
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+
+    // A vendor mark is a font glyph when the font has it. Checked per code
+    // point rather than per family: Nerd Font patches differ, and a missing
+    // glyph draws a tofu box, which is the one thing worse than the plain
+    // shape below.
+    if (glyph.codePoint != 0 && Typography::shared().hasGlyph(glyph.codePoint)) {
+        QFont font(Typography::shared().monoFamily);
+        font.setPixelSize(static_cast<int>(size * 0.86));
+        painter.setFont(font);
+        painter.setPen(tint);
+        painter.drawText(
+            QRect(0, 0, size, size), Qt::AlignCenter, QString::fromUcs4(&glyph.codePoint, 1));
+        return pixmap;
+    }
+
     painter.scale(size / kDesignSize, size / kDesignSize);
     painter.setPen(Qt::NoPen);
     painter.setBrush(tint);

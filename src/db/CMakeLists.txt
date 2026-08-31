@@ -6,12 +6,14 @@ add_library(bazashi_db STATIC
     api/Capabilities.cpp
     api/ConnectionConfig.cpp
     api/ResultChunk.cpp
+    api/TableQuery.cpp
     api/TransactionState.cpp
     pg/PgBlockingWorker.cpp
     pg/PgError.cpp
     pg/PgIdentifier.cpp
     pg/PgIntrospect.cpp
     pg/PgSession.cpp
+    pg/PgTableQuery.cpp
 )
 
 target_include_directories(bazashi_db PUBLIC "${CMAKE_SOURCE_DIR}/src")

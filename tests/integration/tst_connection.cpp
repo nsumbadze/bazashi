@@ -45,6 +45,7 @@ private slots:
     void openFailureIsReportedOnce();
     void connectDeadlineFiresOnAPoolThread();
     void concurrentCatalogQueriesQueueRatherThanCollide();
+    void boundParametersReachTheServerAsValues();
 
 private:
     std::unique_ptr<app::Connection> makeConnection(bool readOnly = false);
@@ -283,6 +284,41 @@ void TestConnection::concurrentCatalogQueriesQueueRatherThanCollide() {
     for (const quint64 id : ids) {
         QVERIFY2(answered.contains(id), qPrintable(QStringLiteral("id %1 never finished").arg(id)));
     }
+}
+
+void TestConnection::boundParametersReachTheServerAsValues() {
+    // The composition is unit-tested; this checks the other half -- that the
+    // values actually travel as parameters and come back intact, including a
+    // value that would be SQL if it were pasted into the statement.
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    QString received;
+    QObject::connect(connection.get(),
+                     &app::Connection::rowsChunk,
+                     this,
+                     [&received](quint64, const db::ResultChunkPtr& chunk) {
+                         received = chunk->value(0, 0).text;
+                     });
+
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+
+    const QString hostile = QStringLiteral("x'; DROP TABLE app.customer; --");
+    const QString sql = QStringLiteral("SELECT $1::text");
+    connection->executeBound(sql, {hostile.toUtf8()});
+    QVERIFY(test::waitForCount(finished, 1, 15000));
+
+    const auto summary = finished.at(0).at(1).value<db::CommandSummary>();
+    QVERIFY2(!summary.error.isError(), qPrintable(summary.error.toDisplayString()));
+    QCOMPARE(received, hostile);
+
+    // And the table it names is still there.
+    connection->execute(QStringLiteral("SELECT count(*) FROM app.customer"),
+                        wholeBuffer(QStringLiteral("SELECT count(*) FROM app.customer")));
+    QVERIFY(test::waitForCount(finished, 2, 15000));
+    QVERIFY(!finished.at(1).at(1).value<db::CommandSummary>().error.isError());
 }
 
 BAZASHI_INTEGRATION_MAIN(TestConnection)

@@ -697,17 +697,32 @@ void PgSession::startUserStatement() {
 
     m_execution->sendStartedNs = m_execution->timer.nsecsElapsed();
 
-    // The extended protocol, with zero parameters. PostgreSQL rejects
-    // multi-statement text here, which makes the statement splitter one layer
-    // of defence rather than the only one: a splitter bug cannot silently
-    // execute an extra destructive statement. See docs/adr/0009.
+    // The extended protocol. PostgreSQL rejects multi-statement text here,
+    // which makes the statement splitter one layer of defence rather than the
+    // only one: a splitter bug cannot silently execute an extra destructive
+    // statement. See docs/adr/0009.
+    //
+    // Parameters are sent as parameters. A browsed table's filter values are
+    // user input, and a value that never reaches the parser cannot change what
+    // the statement does -- which is a stronger guarantee than any amount of
+    // escaping. Statements the user typed carry no parameters and take the
+    // same path with nParams = 0.
+    const QList<std::optional<QByteArray>>& parameters = m_execution->request.parameters;
+    std::vector<const char*> values;
+    values.reserve(parameters.size());
+    for (const std::optional<QByteArray>& parameter : parameters) {
+        // A null pointer is SQL NULL; an empty QByteArray is the empty string.
+        // The QByteArrays live in the request, which outlives this call.
+        values.push_back(parameter.has_value() ? parameter->constData() : nullptr);
+    }
+
     const int sent = PQsendQueryParams(m_conn.get(),
                                        m_execution->request.sql.constData(),
-                                       /*nParams=*/0,
-                                       nullptr,
-                                       nullptr,
-                                       nullptr,
-                                       nullptr,
+                                       static_cast<int>(values.size()),
+                                       /*paramTypes=*/nullptr,
+                                       values.empty() ? nullptr : values.data(),
+                                       /*paramLengths=*/nullptr,
+                                       /*paramFormats=*/nullptr,
                                        /*resultFormat=*/0);
     if (sent == 0) {
         failExecution(errorFromConnection(m_conn.get(), QStringLiteral("while sending the query")),

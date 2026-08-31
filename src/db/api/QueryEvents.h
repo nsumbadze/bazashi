@@ -2,9 +2,11 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QMetaType>
 
 #include <chrono>
+#include <optional>
 
 #include "core/QuerySourceSpan.h"
 #include "db/api/ResultChunk.h"
@@ -30,6 +32,16 @@ struct ExecuteRequest {
     /// How long this request waited for the connection's query session. Filled
     /// in by whoever queued it; the session cannot know.
     std::chrono::microseconds queueWait{0};
+
+    /// Values for `$1`, `$2`, … in the SQL above, sent as parameters rather
+    /// than pasted into the text.
+    ///
+    /// A browsed table's filters are user input, and escaping user input into
+    /// SQL is a defence that has to be right every time. Binding is right by
+    /// construction: the value never reaches the parser. Empty for statements
+    /// the user typed, which carry their own literals. `std::nullopt` is SQL
+    /// NULL, which is not the same as an empty string.
+    QList<std::optional<QByteArray>> parameters;
 
     /// Rows per chunk. Also bounds how much work one pass of the reactor does.
     int chunkRows = 2000;
