@@ -13,7 +13,11 @@ namespace {
 /// user would paste back into a query.
 QString toHexLiteral(QByteArrayView bytes) {
     constexpr qsizetype kPreviewBytes = 64;
-    const QByteArrayView preview = bytes.left(kPreviewBytes);
+    // Constructed rather than sliced: QByteArrayView::left() does not exist in
+    // Qt 6.4, which is this project's declared minimum and what Ubuntu 24.04
+    // ships. It compiled locally against a much newer Qt and broke every CI
+    // job. A constructor is available in every version we support.
+    const QByteArrayView preview(bytes.data(), qMin(kPreviewBytes, bytes.size()));
 
     QString rendered = QStringLiteral("\\x") + QString::fromLatin1(preview.toByteArray().toHex());
     if (bytes.size() > kPreviewBytes) {

@@ -49,6 +49,21 @@ include(Branding)
 # Minimum Qt is 6.4 (Ubuntu 24.04 ships 6.4.2). Do not raise this without
 # updating docs/06-development.md and the CI matrix.
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
+
+# Building against a newer Qt than the declared minimum compiles code that will
+# not build for anyone on the minimum. That is not hypothetical: a
+# QByteArrayView::left() call -- added after 6.4 -- passed every local check and
+# broke all ten CI jobs. Nothing in the toolchain can hide the newer APIs, so
+# the next best thing is to say so, loudly, every time it configures.
+set(BAZASHI_QT_MINIMUM "6.4")
+if(Qt6_VERSION VERSION_GREATER "${BAZASHI_QT_MINIMUM}.99")
+    message(WARNING
+        "Building against Qt ${Qt6_VERSION}, but the supported minimum is "
+        "${BAZASHI_QT_MINIMUM}. Anything added to Qt after ${BAZASHI_QT_MINIMUM} "
+        "will compile here and fail in CI. CI is the authority on portability; "
+        "check the Qt docs for the version an API was introduced in before "
+        "using it.")
+endif()
 if(BAZASHI_BUILD_TESTS)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Test Network)
     enable_testing()

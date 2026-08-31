@@ -127,6 +127,14 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * **Anything the platform style draws for us is a bug waiting to be seen.** The floppy
   disk on Save, the red cross on Cancel and the boxed +/- in the tree all came from there.
   `ui::AppStyle` overrides those primitives; extend it rather than tolerating them.
+* **This machine's Qt is far newer than the supported minimum (6.4).** An API added
+  after 6.4 compiles here and fails for every user on the minimum — `QByteArrayView::left()`
+  did exactly that and broke all ten CI jobs while every local check passed. Check the "This
+  function was introduced in Qt X.Y" line in the docs before using anything unfamiliar, and
+  prefer a constructor or an older equivalent when in doubt.
+* **`cmake --preset ci` is the build that matters; `dev` is not.** `dev` has no `-Werror`,
+  so warnings that fail CI are invisible in the default workflow. Run the `ci` preset before
+  claiming a change is portable.
 * **Never name a font you have not checked is installed.** `ui::Typography::shared()`
   resolves against `QFontDatabase::families()`; a missing family becomes a silent Qt
   substitution, which is how an application looks different for everyone but its author.
