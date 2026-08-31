@@ -3,6 +3,7 @@
 # Orchestration and local state. Knows about db; knows nothing about widgets.
 
 add_library(bazashi_app STATIC
+    CommandRegistry.cpp
     Connection.cpp
     DbIoPool.cpp
     LibsecretStore.cpp

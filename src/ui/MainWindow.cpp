@@ -17,6 +17,7 @@
 #include "app/Connection.h"
 #include "app/SecretStore.h"
 #include "bazashi/branding.h"
+#include "ui/CommandPalette.h"
 #include "ui/ConnectionDialog.h"
 #include "ui/EmptyState.h"
 #include "ui/QueryTab.h"
@@ -121,10 +122,16 @@ MainWindow::MainWindow(QWidget* parent)
     m_splitter->setChildrenCollapsible(false);
 
     setCentralWidget(m_splitter);
+    registerCommands();
     buildMenus();
     statusBar()->setSizeGripEnabled(true);
 
-    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int) { updateWindowTitle(); });
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int) {
+        updateWindowTitle();
+        // Run and Cancel belong to whichever tab is in front, so switching
+        // tabs is a context change like any other.
+        m_commands.contextChanged();
+    });
 
     connect(&ThemeManager::shared(), &ThemeManager::themeChanged, this, &MainWindow::applyTheme);
     updateEmptyState();
@@ -140,39 +147,163 @@ MainWindow::~MainWindow() {
     m_connections.clear();
 }
 
+void MainWindow::addTabForCurrentConnection() {
+    // A new tab joins the connection the current tab uses, or the first
+    // open connection when there is no current tab.
+    app::Connection* connection = nullptr;
+    if (QueryTab* tab = currentTab()) {
+        connection = tab->connection();
+    } else if (!m_connections.empty()) {
+        connection = m_connections.front();
+    }
+    addQueryTab(connection);
+}
+
+void MainWindow::registerCommands() {
+    using app::Command;
+    using app::CommandCategory;
+
+    const auto hasConnection = [this] { return !m_connections.empty(); };
+    const auto hasTab = [this] { return currentTab() != nullptr; };
+
+    m_commands.add(Command{.id = QStringLiteral("connection.new"),
+                           .title = tr("New connection…"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = QStringLiteral("Ctrl+N"),
+                           .isEnabled = {},
+                           .invoke = [this] { newConnection(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("connection.quit"),
+                           .title = tr("Quit"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = QStringLiteral("Ctrl+Q"),
+                           .isEnabled = {},
+                           .invoke = [this] { close(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("query.newTab"),
+                           .title = tr("New tab"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+T"),
+                           .isEnabled = hasConnection,
+                           .invoke = [this] { addTabForCurrentConnection(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
+                           .title = tr("Close tab"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+W"),
+                           .isEnabled = hasTab,
+                           .invoke = [this] { closeCurrentTab(); }});
+
+    // Run and Cancel are mutually exclusive on purpose: one tab has at most
+    // one execution in flight, so exactly one of the two is live at any moment
+    // and the shortcut cannot do the wrong one.
+    m_commands.add(Command{.id = QStringLiteral("query.run"),
+                           .title = tr("Run statement"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Return"),
+                           .isEnabled =
+                               [this] {
+                                   const QueryTab* tab = currentTab();
+                                   return tab != nullptr && tab->connection() != nullptr &&
+                                          !tab->isRunning();
+                               },
+                           .invoke = [this] { runCurrentTab(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("query.cancel"),
+                           .title = tr("Cancel"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Esc"),
+                           .isEnabled =
+                               [this] {
+                                   const QueryTab* tab = currentTab();
+                                   return tab != nullptr && tab->isRunning();
+                               },
+                           .invoke = [this] { cancelCurrentTab(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("view.commandPalette"),
+                           .title = tr("Command palette"),
+                           .category = CommandCategory::View,
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+P"),
+                           .isEnabled = {},
+                           .invoke = [this] { showCommandPalette(); }});
+}
+
 void MainWindow::buildMenus() {
-    QMenu* connectionMenu = menuBar()->addMenu(tr("&Connection"));
-    QAction* newConnection = connectionMenu->addAction(tr("&New connection…"));
-    newConnection->setShortcut(QKeySequence::New);
-    connect(newConnection, &QAction::triggered, this, &MainWindow::newConnection);
-
-    connectionMenu->addSeparator();
-    QAction* quit = connectionMenu->addAction(tr("&Quit"));
-    quit->setShortcut(QKeySequence::Quit);
-    connect(quit, &QAction::triggered, this, &QWidget::close);
-
-    QMenu* queryMenu = menuBar()->addMenu(tr("&Query"));
-    QAction* newTab = queryMenu->addAction(tr("New &tab"));
-    newTab->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
-    connect(newTab, &QAction::triggered, this, [this] {
-        // A new tab joins the connection the current tab uses, or the first
-        // open connection when there is no current tab.
-        app::Connection* connection = nullptr;
-        if (QueryTab* tab = currentTab()) {
-            connection = tab->connection();
-        } else if (!m_connections.empty()) {
-            connection = m_connections.front();
+    // One menu per category, in registration order, generated from the
+    // registry. Adding a command to registerCommands() is therefore the only
+    // step needed to reach the menu bar, the palette and the shortcut at once.
+    QHash<int, QMenu*> menus;
+    const auto menuFor = [this, &menus](app::CommandCategory category) {
+        const int key = static_cast<int>(category);
+        if (QMenu* existing = menus.value(key, nullptr)) {
+            return existing;
         }
-        addQueryTab(connection);
-    });
+        QString title;
+        switch (category) {
+        case app::CommandCategory::Connection:
+            title = tr("&Connection");
+            break;
+        case app::CommandCategory::Query:
+            title = tr("&Query");
+            break;
+        case app::CommandCategory::View:
+            title = tr("&View");
+            break;
+        }
+        QMenu* menu = menuBar()->addMenu(title);
+        menus.insert(key, menu);
+        return menu;
+    };
 
-    QAction* run = queryMenu->addAction(tr("&Run statement"));
-    run->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
-    connect(run, &QAction::triggered, this, &MainWindow::runCurrentTab);
+    for (const app::Command& command : m_commands.commands()) {
+        QAction* action = menuFor(command.category)->addAction(command.title);
+        if (!command.defaultShortcut.isEmpty()) {
+            action->setShortcut(
+                QKeySequence::fromString(command.defaultShortcut, QKeySequence::PortableText));
+        }
+        const QString id = command.id;
+        connect(action, &QAction::triggered, this, [this, id] {
+            // The action is disabled exactly when the command is, so this
+            // cannot be refused here. The return value matters to the palette,
+            // which can hold a selection the context has since invalidated.
+            static_cast<void>(m_commands.invoke(id));
+        });
+        m_actions.insert(id, action);
+    }
 
-    QAction* cancel = queryMenu->addAction(tr("&Cancel"));
-    cancel->setShortcut(QKeySequence(Qt::Key_Escape));
-    connect(cancel, &QAction::triggered, this, &MainWindow::cancelCurrentTab);
+    connect(&m_commands,
+            &app::CommandRegistry::contextInvalidated,
+            this,
+            &MainWindow::refreshCommandStates);
+    refreshCommandStates();
+}
+
+void MainWindow::refreshCommandStates() {
+    // Disabling the QAction disables its shortcut too, so a greyed menu entry
+    // and a dead key are the same fact rather than two that can disagree.
+    for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it) {
+        it.value()->setEnabled(m_commands.isEnabled(it.key()));
+    }
+}
+
+void MainWindow::showCommandPalette() {
+    if (m_palette == nullptr) {
+        m_palette = new CommandPalette(m_commands, this);
+    }
+    m_palette->openPalette();
+}
+
+void MainWindow::closeCurrentTab() {
+    const int index = m_tabs->currentIndex();
+    if (index < 0) {
+        return;
+    }
+    QWidget* widget = m_tabs->widget(index);
+    m_tabs->removeTab(index);
+    delete widget;
+    updateEmptyState();
+    updateWindowTitle();
+    m_commands.contextChanged();
 }
 
 void MainWindow::updateEmptyState() {
@@ -190,6 +321,9 @@ void MainWindow::updateEmptyState() {
 
 void MainWindow::applyTheme() {
     ThemeManager::shared().apply();
+    if (m_palette != nullptr) {
+        m_palette->applyTheme();
+    }
     m_sidebarEmpty->applyTheme();
     m_tabsEmpty->applyTheme();
     for (int i = 0; i < m_tabs->count(); ++i) {
@@ -239,6 +373,7 @@ app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
     m_schemaModel->addConnection(connection);
     connection->open(password);
     updateEmptyState();
+    m_commands.contextChanged();
     return connection;
 }
 
@@ -274,6 +409,7 @@ app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& conf
 
     secrets.lookup(connectionId);
     updateEmptyState();
+    m_commands.contextChanged();
     return connection;
 }
 
@@ -293,10 +429,15 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
                                           environmentColor(connection->config().environment));
     }
 
+    // While a statement runs, Run must be unavailable and Cancel available.
+    // Deriving both from one signal is what stops them from disagreeing.
+    connect(tab, &QueryTab::runningChanged, this, [this](bool) { m_commands.contextChanged(); });
+
     m_tabs->setCurrentIndex(index);
     tab->editor()->setFocus();
     updateEmptyState();
     updateWindowTitle();
+    m_commands.contextChanged();
     return tab;
 }
 

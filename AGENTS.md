@@ -76,6 +76,22 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * Query history is redacted conservatively and can be disabled. Redaction is
   best-effort by construction; do not write documentation implying it is complete.
 
+## Commands and enablement
+
+* **Every user-invocable action goes through `app::CommandRegistry`.** Menus, the
+  palette and the shortcut belong to one entry; a `QAction` wired straight to a
+  slot is invisible to the palette, and `tests/gui/tst_commandpalette.cpp` fails
+  when the menu bar and the registry disagree.
+* **Enablement is a predicate, never a stored flag.** `Command::isEnabled` is
+  re-asked whenever `CommandRegistry::contextChanged()` fires. Emit it when
+  focus, connections, tabs or execution state move — the failure mode of a flag
+  is Run staying greyed out with a connection open.
+* **`CommandRegistry::invoke()` is the only gate.** Disabling the `QAction`
+  disables its shortcut too, so a greyed menu entry and a dead key stay the same
+  fact.
+* Shortcuts are stored as portable text (`"Ctrl+Shift+P"`), not `QKeySequence`:
+  `bazashi_app` links no Qt GUI, and the shortcut editor will persist that form.
+
 ## Code conventions
 
 * C++23, but only features available in **GCC 13 and Clang 17**. This machine has

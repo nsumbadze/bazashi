@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QHash>
 #include <QMainWindow>
 
 #include <memory>
 #include <vector>
 
+#include "app/CommandRegistry.h"
 #include "app/WorkspaceStore.h"
 #include "db/api/ConnectionConfig.h"
 
+class QAction;
 class QSplitter;
 class QTabWidget;
 class QTreeView;
@@ -19,6 +22,7 @@ class Connection;
 
 namespace bazashi::ui {
 
+class CommandPalette;
 class ConnectionDialog;
 class EmptyState;
 class QueryTab;
@@ -59,8 +63,18 @@ public:
 
     [[nodiscard]] app::WorkspaceStore& workspace() noexcept { return m_workspace; }
 
+    /// Every user-invocable action. Menus and the palette are generated from
+    /// it, and tests drive the window through it rather than through widgets.
+    [[nodiscard]] app::CommandRegistry& commands() noexcept { return m_commands; }
+
+    /// Not named palette(): QWidget already has one, and a shadowing
+    /// accessor for an unrelated thing is a trap for the next reader.
+    [[nodiscard]] CommandPalette* commandPalette() const noexcept { return m_palette; }
+
 public slots:
     void newConnection();
+    void showCommandPalette();
+    void closeCurrentTab();
     void runCurrentTab() const;
     void cancelCurrentTab() const;
     void applyTheme();
@@ -69,7 +83,11 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    void registerCommands();
     void buildMenus();
+    /// Re-asks the registry which commands are usable and greys the rest.
+    void refreshCommandStates();
+    void addTabForCurrentConnection();
     void updateWindowTitle();
     void testConnection(const db::ConnectionConfig& config, const QString& password);
 
@@ -84,6 +102,10 @@ private:
     EmptyState* m_tabsEmpty = nullptr;
     QWidget* m_tabsStack = nullptr;
     ConnectionDialog* m_dialog = nullptr;
+    CommandPalette* m_palette = nullptr;
+
+    app::CommandRegistry m_commands;
+    QHash<QString, QAction*> m_actions;
 
     std::vector<app::Connection*> m_connections;
     std::unique_ptr<app::Connection> m_testConnection;
