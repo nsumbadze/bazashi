@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 
@@ -40,6 +41,14 @@ struct WorkspaceOpenResult {
     core::Error error;
     /// Where the pre-migration backup was written, when one was taken.
     QString backupPath;
+
+    /// Set when the workspace could not be made owner-only.
+    ///
+    /// Not a failure to open: a filesystem that does not carry Unix
+    /// permissions is a real place to keep a workspace. It *is* something the
+    /// user has to be told, because the alternative is documentation claiming
+    /// a confidentiality this build could not establish.
+    QString confidentialityWarning;
 
     [[nodiscard]] bool isUsable() const noexcept {
         return outcome == WorkspaceOutcome::Opened || outcome == WorkspaceOutcome::CreatedNew;
@@ -115,16 +124,26 @@ public:
     /// false. A caller that wants to keep the text must copy it.
     [[nodiscard]] QString lastError() const;
 
+    /// Removes group and world access from one file. False when the file
+    /// exists and the permissions could not be changed. Public because the
+    /// "only ever subtracts" property is worth a test of its own.
+    [[nodiscard]] static bool restrictOne(const QString& path);
+
 private:
     [[nodiscard]] WorkspaceOpenResult openInternal(const QString& path);
     [[nodiscard]] bool applyMigrations(QString* error);
     [[nodiscard]] bool takeBackup(QString* backupPath, QString* error);
     [[nodiscard]] bool configure(QString* error);
 
-    /// Makes the workspace and its sidecars readable only by their owner.
-    static void restrictPermissions(const QString& path);
+    /// Restricts the database and every artifact beside it, returning the
+    /// paths it could not secure. The directory is included only when it is
+    /// this application's own data directory: tightening an arbitrary parent
+    /// the caller happened to name is not ours to do.
+    [[nodiscard]] static QStringList restrictWorkspaceArtifacts(const QString& path);
 
     sqlite::DatabasePtr m_database;
+    /// Artifacts created after the open-time pass that could not be secured.
+    QStringList m_unsecuredArtifacts;
     QString m_path;
 };
 

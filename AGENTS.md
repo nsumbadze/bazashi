@@ -65,9 +65,16 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 
 ## Safety rules
 
-* **Passwords never touch disk in this project.** Not in SQLite, not in config files,
-  not in logs, not in argv, not in the environment. They go to the Secret Service and
-  reach libpq only through the `PQconnectStartParams` keyword/value array.
+* **bazashi does not persist connection-authentication passwords through its own
+  persistence APIs.** Not in SQLite, not in config files, not in logs, not in argv, not in
+  the environment. They go to the Secret Service and reach libpq only through the
+  `PQconnectStartParams` keyword/value array. Stated this precisely because "passwords
+  never touch disk" is indefensible: a user can save SQL containing a password literal,
+  and `.pgpass` is a file. See ADR-0004.
+* **A security test that does not exercise the thing it protects is worse than none.** The
+  password-persistence test once generated a password and never used it, so its scan of the
+  workspace was guaranteed to pass. Any test of this kind must be shown to fail when the
+  protection is removed — do that, and say so in the commit.
 * **`core::sql::classify` is advisory.** It drives confirmation dialogs through
   `app::SafetyPolicy`. It is *not* a security boundary and must never be the thing
   standing between a read-only connection and a write. Read-only is enforced by the server.

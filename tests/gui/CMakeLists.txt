@@ -57,3 +57,14 @@ bazashi_add_test(NAME tst_browse LABEL integration
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 target_include_directories(tst_browse PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
 set_property(TEST tst_browse APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Needs both a database and a Secret Service, and skips cleanly without either.
+bazashi_add_test(NAME tst_credentialpath LABEL integration
+    SOURCES tst_credentialpath.cpp ../integration/PgTestFixture.cpp
+    LIBS bazashi_app bazashi_db bazashi_core SQLite::SQLite3 Qt6::Widgets)
+target_include_directories(tst_credentialpath PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
+set_property(TEST tst_credentialpath APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+bazashi_add_test(NAME tst_connectiondialog LABEL gui
+    SOURCES tst_connectiondialog.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)

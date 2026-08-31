@@ -186,20 +186,37 @@ void ConnectionDialog::updateEnvironmentHint() {
                   "destructive statements always ask first.");
     }
 
-    // `prefer` and `allow` fall back to an unencrypted connection without
-    // saying so, and `disable` never tries. That is libpq's default and it is
-    // fine on a socket to localhost; on something marked production it means
-    // the password and every row cross the network in the clear. Said here
-    // rather than left for the user to know.
+    // Three distinct states, said precisely, because "use SSL" is not one
+    // decision:
+    //
+    //   disable/allow/prefer  may end up unencrypted, and say nothing when
+    //                         they do.
+    //   require               encrypted, but the server is not authenticated:
+    //                         anyone who can redirect the connection can
+    //                         present a certificate of their own.
+    //   verify-ca/verify-full checked against a CA, and for verify-full the
+    //                         hostname as well.
+    //
+    // Note what is deliberately *not* claimed: with SCRAM the password itself
+    // is not sent in the clear even without TLS. What an unencrypted
+    // connection exposes is the authentication exchange and every row after
+    // it, which is quite bad enough without overstating it.
     const db::SslMode ssl = config().sslMode;
-    const bool encryptionOptional =
-        ssl == db::SslMode::Disable || ssl == db::SslMode::Allow || ssl == db::SslMode::Prefer;
-    if (environment != db::Environment::Development && encryptionOptional) {
-        color = palette.warning;
-        text += QStringLiteral("\n") +
-                tr("SSL mode “%1” allows an unencrypted connection. Use “require” or "
-                   "“verify-full” for anything crossing a network.")
-                    .arg(QString::fromUtf8(db::toLibpqValue(ssl)));
+    if (environment != db::Environment::Development) {
+        const bool mayBeUnencrypted =
+            ssl == db::SslMode::Disable || ssl == db::SslMode::Allow || ssl == db::SslMode::Prefer;
+        if (mayBeUnencrypted) {
+            color = palette.warning;
+            text += QStringLiteral("\n") +
+                    tr("SSL mode “%1” may connect without encryption, and will not say so when "
+                       "it does. The authentication exchange and every row are then readable "
+                       "by anyone on the network.")
+                        .arg(QString::fromUtf8(db::toLibpqValue(ssl)));
+        } else if (ssl == db::SslMode::Require) {
+            text += QStringLiteral("\n") +
+                    tr("“require” encrypts but does not check who answered. Use “verify-full” "
+                       "to authenticate the server as well.");
+        }
     }
 
     m_environmentHint->setText(text);

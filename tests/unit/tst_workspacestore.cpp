@@ -28,8 +28,10 @@ private slots:
     void reopeningAnExistingWorkspaceIsNotNew();
     void connectionsRoundTrip();
     void savingTheSameConnectionTwiceUpdatesRatherThanDuplicates();
-    void noColumnAnywhereCouldHoldAPassword();
-    void aPasswordNeverReachesTheFileOnDisk();
+    void connectionSerialisationCarriesNoCredential();
+    void aCredentialInExtraParametersIsRefusedAtTheBoundary();
+    void everyWorkspaceArtifactIsOwnerOnly();
+    void tighteningNeverGrantsPermissionItDidNotFind();
     void tabsRoundTripAndAreReplacedAtomically();
     void deletingAConnectionDetachesItsTabs();
     void layoutStateRoundTrips();
@@ -38,7 +40,6 @@ private slots:
     void aNonDatabaseFileIsReportedAsCorrupt();
     void anUnwritableDirectoryIsNotTreatedAsCorruption();
     void moveAsideKeepsTheOldFileAndItsSidecars();
-    void theWorkspaceIsNotReadableByOtherAccounts();
     void theConnectionIconRoundTrips();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
 
@@ -139,69 +140,173 @@ void TestWorkspaceStore::savingTheSameConnectionTwiceUpdatesRatherThanDuplicates
     QCOMPARE(loaded.first().port, 5555);
 }
 
-void TestWorkspaceStore::noColumnAnywhereCouldHoldAPassword() {
-    // A structural check, not a hopeful one. If someone adds a password column
-    // in a future migration, this fails before anybody's credentials reach a
-    // file that gets backed up and pasted into bug reports.
+void TestWorkspaceStore::connectionSerialisationCarriesNoCredential() {
+    // The previous version of this scanned the file for the words "password",
+    // "secret" and so on. That proved nothing in either direction: `settings`
+    // and `tabs.sql_text` are TEXT columns holding arbitrary strings, so no
+    // column *name* has ever been what keeps credentials out -- and a user who
+    // saves `CREATE ROLE x PASSWORD 'y'` in a tab would have failed it.
+    //
+    // The real boundary is that ConnectionConfig has no field for a password
+    // and no route for one. That is what is checked here.
     WorkspaceStore store;
     QVERIFY(store.open(path()).isUsable());
-    store.close();
 
-    const QStringList forbidden = {QStringLiteral("password"),
-                                   QStringLiteral("passwd"),
-                                   QStringLiteral("secret"),
-                                   QStringLiteral("credential")};
-
-    // sqlite_master holds the full CREATE TABLE text for every table.
-    QFile file(path());
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    const QByteArray contents = file.readAll();
-    file.close();
-
-    for (const QString& word : forbidden) {
-        QVERIFY2(!contents.toLower().contains(word.toUtf8()),
-                 qPrintable(QStringLiteral("the workspace schema mentions '%1'").arg(word)));
-    }
-}
-
-void TestWorkspaceStore::aPasswordNeverReachesTheFileOnDisk() {
-    // Regression evidence rather than proof, and the documentation says so.
-    // The password is generated at runtime so that finding it in the file
-    // cannot be a false positive from this source text.
-    const QString password = test::uniqueTestPassword();
-
-    WorkspaceStore store;
-    QVERIFY(store.open(path()).isUsable());
+    const QString secret = test::uniqueTestPassword();
 
     db::ConnectionConfig config;
-    config.id = QStringLiteral("leak-check");
-    config.name = QStringLiteral("Leak check");
-    config.host = QStringLiteral("localhost");
-    config.database = QStringLiteral("db");
-    config.user = QStringLiteral("user");
+    config.id = QStringLiteral("boundary");
+    config.name = QStringLiteral("Boundary");
+    config.host = QStringLiteral("db.internal");
+    config.database = QStringLiteral("orders");
+    config.user = QStringLiteral("reader");
+    // Every field a caller could try to smuggle one through. None of them is
+    // an authentication credential, and all of them come back verbatim.
+    config.extraParameters.insert(QStringLiteral("password"), secret);
+    config.extraParameters.insert(QStringLiteral("application_name"), QStringLiteral("bazashi"));
+
     QVERIFY(store.saveConnection(config, 0));
 
-    // There is no API that could store it -- which is the point -- so the
-    // check is that nothing else smuggled it in either.
-    QVERIFY(store.setSetting(QStringLiteral("last.connection"), config.id));
-    QVERIFY(store.replaceTabs({app::TabState{.connectionId = config.id,
-                                             .position = 0,
-                                             .sql = QStringLiteral("SELECT 1"),
-                                             .cursorPosition = 0,
-                                             .splitterState = {},
-                                             .isCurrent = true}}));
+    const QList<db::ConnectionConfig> loaded = store.connections();
+    QCOMPARE(loaded.size(), 1);
+
+    // extraParameters is not persisted at all today. If that changes, this
+    // fails and whoever changed it has to decide what to do about the
+    // credential-bearing keys before shipping it.
+    QVERIFY2(loaded.first().extraParameters.isEmpty(),
+             "extra parameters are now persisted -- decide about credential keys first");
+
+    store.close();
+    QFile file(path());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY2(!file.readAll().contains(secret.toUtf8()),
+             "a value passed through extraParameters reached the workspace file");
+}
+
+void TestWorkspaceStore::aCredentialInExtraParametersIsRefusedAtTheBoundary() {
+    // The other half: even in memory, a caller-supplied "password" must not
+    // reach libpq's parameter array, because that is the path that would make
+    // it a credential this application accepted responsibility for.
+    const QString secret = test::uniqueTestPassword();
+
+    db::ConnectionConfig config;
+    config.id = QStringLiteral("boundary");
+    config.host = QStringLiteral("db.internal");
+    config.database = QStringLiteral("orders");
+    config.user = QStringLiteral("reader");
+    config.extraParameters.insert(QStringLiteral("password"), secret);
+    config.extraParameters.insert(QStringLiteral("options"),
+                                  QStringLiteral("-c default_transaction_read_only=off"));
+
+    const db::ConnectionParameters parameters = db::ConnectionParameters::build(config, QString());
+
+    bool sawSecret = false;
+    bool sawOptions = false;
+    for (int i = 0; parameters.keywords()[i] != nullptr; ++i) {
+        const QByteArray keyword(parameters.keywords()[i]);
+        const QByteArray value(parameters.values()[i] == nullptr ? "" : parameters.values()[i]);
+        if (value.contains(secret.toUtf8())) {
+            sawSecret = true;
+        }
+        if (keyword == "options") {
+            sawOptions = true;
+        }
+    }
+    QVERIFY2(!sawSecret, "a password in extraParameters reached the libpq parameter array");
+    QVERIFY2(!sawOptions, "a caller-supplied options would have replaced read-only enforcement");
+}
+
+void TestWorkspaceStore::everyWorkspaceArtifactIsOwnerOnly() {
+    // The confidentiality claim covers every file that holds workspace rows,
+    // not only the database: the WAL holds commits it has not absorbed, and
+    // the migration backup is a whole copy of it. An earlier version of this
+    // checked the database alone.
+    const QString file = path();
+
+    // Written at schema 1 so opening it takes a migration, which is what
+    // creates the backup.
+    {
+        sqlite3* raw = nullptr;
+        QCOMPARE(sqlite3_open(file.toUtf8().constData(), &raw), SQLITE_OK);
+        const char* schemaOne =
+            "PRAGMA user_version = 1;"
+            "CREATE TABLE connections (id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT "
+            "NULL, port INTEGER NOT NULL, database_name TEXT NOT NULL, username TEXT NOT NULL, "
+            "ssl_mode TEXT NOT NULL, environment TEXT NOT NULL, read_only INTEGER NOT NULL "
+            "DEFAULT 0, connect_timeout_ms INTEGER NOT NULL DEFAULT 10000, sort_order INTEGER "
+            "NOT NULL DEFAULT 0, created_at TEXT NOT NULL);"
+            "CREATE TABLE tabs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id TEXT, "
+            "position INTEGER NOT NULL, sql_text TEXT NOT NULL DEFAULT '', cursor_position "
+            "INTEGER NOT NULL DEFAULT 0, splitter_state BLOB, is_current INTEGER NOT NULL "
+            "DEFAULT 0);"
+            "CREATE TABLE layout_state (key TEXT PRIMARY KEY, value BLOB NOT NULL, "
+            "format_version INTEGER NOT NULL DEFAULT 1);"
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, format_version "
+            "INTEGER NOT NULL DEFAULT 1);";
+        char* message = nullptr;
+        QCOMPARE(sqlite3_exec(raw, schemaOne, nullptr, nullptr, &message), SQLITE_OK);
+        sqlite3_free(message);
+        sqlite3_close(raw);
+    }
+
+    // Group- and world-readable to begin with, the way the process umask
+    // leaves it. If the pass does nothing, this test fails.
+    QVERIFY(QFile::setPermissions(file,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                      QFileDevice::ReadGroup | QFileDevice::ReadOther));
+
+    WorkspaceStore store;
+    const app::WorkspaceOpenResult result = store.open(file);
+    QVERIFY(result.isUsable());
+    QVERIFY2(result.confidentialityWarning.isEmpty(), qPrintable(result.confidentialityWarning));
+    QVERIFY2(!result.backupPath.isEmpty(), "the migration should have taken a backup");
+
+    QVERIFY(store.setSetting(QStringLiteral("k"), QStringLiteral("v")));
     store.close();
 
-    // The sidecars too: a WAL file holds recent commits that the main database
-    // has not absorbed yet.
-    for (const QString& suffix : {QString(), QStringLiteral("-wal"), QStringLiteral("-shm")}) {
-        QFile file(path() + suffix);
-        if (!file.open(QIODevice::ReadOnly)) {
+    constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
+                                                 QFileDevice::ReadOther | QFileDevice::WriteOther;
+
+    QStringList checked;
+    for (const QString& candidate :
+         {file, file + QStringLiteral("-wal"), file + QStringLiteral("-shm"), result.backupPath}) {
+        if (!QFileInfo::exists(candidate)) {
             continue;
         }
-        QVERIFY2(!file.readAll().contains(password.toUtf8()),
-                 qPrintable(QStringLiteral("the password appears in %1").arg(file.fileName())));
+        const QFileDevice::Permissions permissions = QFile::permissions(candidate);
+        QVERIFY2((permissions & kOthers) == QFileDevice::Permissions{},
+                 qPrintable(QStringLiteral("%1 is %2")
+                                .arg(candidate)
+                                .arg(static_cast<int>(permissions), 0, 8)));
+        QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
+        checked.append(candidate);
     }
+
+    // The backup is the one that used to be missed, so its presence in the
+    // list is part of what this asserts.
+    QVERIFY2(checked.contains(result.backupPath), "the migration backup was never checked");
+    QVERIFY(checked.size() >= 2);
+}
+
+void TestWorkspaceStore::tighteningNeverGrantsPermissionItDidNotFind() {
+    // An earlier version set an explicit owner-rwx mask, which handed write
+    // access back to a file whose owner permission had deliberately been
+    // removed. Restricting must only ever subtract.
+    const QString file = path();
+    {
+        WorkspaceStore store;
+        QVERIFY(store.open(file).isUsable());
+    }
+
+    // Owner-read only: no write, for anyone.
+    QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner));
+    QVERIFY(WorkspaceStore::restrictOne(file));
+    const QFileDevice::Permissions after = QFile::permissions(file);
+    QVERIFY2(!after.testFlag(QFileDevice::WriteOwner),
+             "restricting granted a write permission that was deliberately removed");
+    QVERIFY(after.testFlag(QFileDevice::ReadOwner));
+
+    QVERIFY(QFile::setPermissions(file, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
 }
 
 void TestWorkspaceStore::tabsRoundTripAndAreReplacedAtomically() {
@@ -392,41 +497,6 @@ void TestWorkspaceStore::moveAsideKeepsTheOldFileAndItsSidecars() {
     // from damaged data is not recovery.
     QVERIFY(QFile::exists(recovered.backupPath));
     QCOMPARE(store.schemaVersion(), WorkspaceStore::kSchemaVersion);
-}
-
-void TestWorkspaceStore::theWorkspaceIsNotReadableByOtherAccounts() {
-    // No passwords live here, but every hostname, database name and username
-    // does, along with the SQL in your open tabs. The default 0644 hands all
-    // of that to every other account on a shared machine.
-    const QString file = path();
-    WorkspaceStore store;
-    QVERIFY(store.open(file).isUsable());
-
-    db::ConnectionConfig config;
-    config.id = QStringLiteral("perm");
-    config.name = QStringLiteral("prod replica");
-    config.host = QStringLiteral("db.internal");
-    config.database = QStringLiteral("orders");
-    config.user = QStringLiteral("reader");
-    QVERIFY(store.saveConnection(config, 0));
-
-    constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
-                                                 QFileDevice::ReadOther | QFileDevice::WriteOther;
-
-    // The sidecars matter as much as the database: a WAL holds the same rows.
-    for (const QString& candidate :
-         {file, file + QStringLiteral("-wal"), file + QStringLiteral("-shm")}) {
-        if (!QFileInfo::exists(candidate)) {
-            continue;
-        }
-        const QFileDevice::Permissions permissions = QFile::permissions(candidate);
-        QVERIFY2((permissions & kOthers) == QFileDevice::Permissions{},
-                 qPrintable(QStringLiteral("%1 is %2")
-                                .arg(candidate)
-                                .arg(static_cast<int>(permissions), 0, 8)));
-        QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
-        QVERIFY(permissions.testFlag(QFileDevice::WriteOwner));
-    }
 }
 
 void TestWorkspaceStore::theConnectionIconRoundTrips() {

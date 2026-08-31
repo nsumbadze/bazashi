@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/WorkspaceStore.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -111,41 +112,65 @@ QString WorkspaceStore::defaultPath() {
     return directory + QStringLiteral("/workspace.db");
 }
 
-void WorkspaceStore::restrictPermissions(const QString& path) {
-    // The workspace holds no passwords -- those are in the Secret Service --
-    // but it does hold every hostname, database name and user you connect as,
-    // and the SQL sitting in your open tabs. On a shared machine the default
-    // 0644 makes all of that readable by every other account.
-    //
-    // The directory is restricted as well as the file, because SQLite creates
-    // `-wal` and `-shm` beside it with the same default and those hold the
-    // same rows. Locking the directory covers files we never open ourselves.
-    //
-    // Permissions are only ever *removed*, never granted. An earlier version
-    // of this set the directory to owner-rwx and thereby handed write access
-    // back to a directory that had deliberately been made read-only; masking
-    // off group and other cannot do that.
+bool WorkspaceStore::restrictOne(const QString& path) {
+    if (!QFileInfo::exists(path)) {
+        return true;
+    }
+
     constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
                                                  QFileDevice::ExeGroup | QFileDevice::ReadOther |
                                                  QFileDevice::WriteOther | QFileDevice::ExeOther;
 
-    const auto tighten = [kOthers](const QString& target) {
-        if (!QFileInfo::exists(target)) {
-            return;
-        }
-        const QFileDevice::Permissions current = QFile::permissions(target);
-        const QFileDevice::Permissions wanted = current & ~kOthers;
-        if (wanted != current) {
-            // A failure is not worth reporting: the workspace still works, and
-            // the user may not own the directory it sits in.
-            static_cast<void>(QFile::setPermissions(target, wanted));
-        }
-    };
+    const QFileDevice::Permissions current = QFile::permissions(path);
+    const QFileDevice::Permissions wanted = current & ~kOthers;
+    if (wanted == current) {
+        return true;
+    }
+    if (!QFile::setPermissions(path, wanted)) {
+        return false;
+    }
+    // Verified rather than assumed: setPermissions can report success on a
+    // filesystem that silently ignores the request, and "we asked" is not the
+    // same claim as "it is owner-only".
+    return (QFile::permissions(path) & kOthers) == QFileDevice::Permissions{};
+}
 
-    tighten(QFileInfo(path).absolutePath());
-    tighten(path);
-    tighten(path + QStringLiteral("-wal"));
-    tighten(path + QStringLiteral("-shm"));
+QStringList WorkspaceStore::restrictWorkspaceArtifacts(const QString& path) {
+    // Every file that holds workspace rows, not just the database. The WAL
+    // holds commits the database has not absorbed; the migration backup is a
+    // whole copy of it; the damaged-file backup is the copy kept when a
+    // workspace is moved aside.
+    QStringList unsecured;
+
+    QStringList targets{path, path + QStringLiteral("-wal"), path + QStringLiteral("-shm")};
+
+    const QFileInfo info(path);
+    const QDir directory = info.absoluteDir();
+    const QString prefix = info.fileName();
+    for (const QFileInfo& sibling :
+         directory.entryInfoList(QDir::Files | QDir::Hidden, QDir::Name)) {
+        // `.bak-vN`, `.damaged-<stamp>` and that backup's own sidecars.
+        if (sibling.fileName().startsWith(prefix) &&
+            !targets.contains(sibling.absoluteFilePath())) {
+            targets.append(sibling.absoluteFilePath());
+        }
+    }
+
+    // The containing directory is tightened only when it is this application's
+    // own data directory. A caller can name any path -- tests do -- and
+    // changing the permissions of somebody's home directory because they
+    // pointed us at a file inside it is not ours to do.
+    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!appData.isEmpty() && QFileInfo(appData).absoluteFilePath() == directory.absolutePath()) {
+        targets.prepend(directory.absolutePath());
+    }
+
+    for (const QString& target : targets) {
+        if (!restrictOne(target)) {
+            unsecured.append(target);
+        }
+    }
+    return unsecured;
 }
 
 void WorkspaceStore::close() {
@@ -185,6 +210,15 @@ bool WorkspaceStore::takeBackup(QString* backupPath, QString* error) {
                             .arg(QString(target).replace(QLatin1Char('\''), QLatin1String("''")));
     if (!sqlite::exec(m_database.get(), sql, error)) {
         return false;
+    }
+
+    // Restricted the moment it exists. A whole copy of the workspace left at
+    // the process umask is the same disclosure as the workspace itself, and it
+    // is created after the pass that ran when the store was opened.
+    if (!restrictOne(target)) {
+        // Not fatal: the migration it is protecting still has to run, and the
+        // open result carries the confidentiality warning for the user.
+        m_unsecuredArtifacts.append(target);
     }
 
     if (backupPath != nullptr) {
@@ -245,7 +279,7 @@ WorkspaceOpenResult WorkspaceStore::openInternal(const QString& path) {
     m_path = path;
 
     const bool existed = QFileInfo::exists(path);
-    restrictPermissions(path);
+    static_cast<void>(restrictWorkspaceArtifacts(path));
 
     sqlite3* raw = nullptr;
     const int rc = sqlite3_open_v2(
@@ -299,9 +333,13 @@ WorkspaceOpenResult WorkspaceStore::openInternal(const QString& path) {
         return result;
     }
 
-    // Applied again now the file exists: on a first run there was nothing to
-    // set permissions on before sqlite3_open created it.
-    restrictPermissions(m_path);
+    // Applied again now the files exist: on a first run there was nothing to
+    // restrict before sqlite3_open created them. Between those two passes the
+    // database inherits the process umask, which the directory restriction
+    // above is what actually covers -- and if that failed, the warning below
+    // is how the user finds out.
+    m_unsecuredArtifacts.clear();
+    QStringList unsecured = restrictWorkspaceArtifacts(m_path);
 
     if (existed && version > 0 && version < kSchemaVersion) {
         // Backed up before the schema is touched, so a failed migration is
@@ -323,6 +361,21 @@ WorkspaceOpenResult WorkspaceStore::openInternal(const QString& path) {
                            .withNextAction(nextActionFor(result.outcome, result.backupPath));
         m_database.reset();
         return result;
+    }
+
+    // The migration backup is created after the pass above, so whatever it
+    // could not secure is collected separately and joined here.
+    unsecured += m_unsecuredArtifacts;
+
+    if (!unsecured.isEmpty()) {
+        // Reported, not fatal. A filesystem without Unix permissions is a real
+        // place to keep a workspace; documentation claiming a confidentiality
+        // this build could not establish is not acceptable either way.
+        result.confidentialityWarning =
+            QObject::tr("The workspace could not be made readable only by you: %1. Anyone "
+                        "with an account on this machine can read your connection details "
+                        "and the SQL in your tabs.")
+                .arg(unsecured.join(QStringLiteral(", ")));
     }
 
     result.outcome = existed ? WorkspaceOutcome::Opened : WorkspaceOutcome::CreatedNew;
@@ -349,6 +402,16 @@ WorkspaceOpenResult WorkspaceStore::moveAsideAndRecreate(const QString& path) {
 
     WorkspaceOpenResult result = openInternal(path);
     result.backupPath = aside;
+
+    // The moved-aside copy is a whole workspace as well.
+    for (const QString& suffix : {QString(), QStringLiteral("-wal"), QStringLiteral("-shm")}) {
+        if (!restrictOne(aside + suffix)) {
+            result.confidentialityWarning =
+                QObject::tr("The damaged workspace kept at %1 could not be made readable "
+                            "only by you.")
+                    .arg(aside);
+        }
+    }
     return result;
 }
 

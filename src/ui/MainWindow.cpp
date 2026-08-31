@@ -1007,6 +1007,13 @@ void MainWindow::restoreWorkspace() {
         }
     }
 
+    if (!result.confidentialityWarning.isEmpty()) {
+        // Said out loud rather than left in a log nobody reads: the user is
+        // entitled to know their connection details are readable by other
+        // accounts on this machine.
+        statusBar()->showMessage(result.confidentialityWarning, 20000);
+    }
+
     m_workspaceUsable = result.isUsable();
     if (!m_workspaceUsable) {
         // The application still works; it just will not remember anything.
