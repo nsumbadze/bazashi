@@ -115,6 +115,26 @@ public:
 
     [[nodiscard]] QString sourcePath() const { return m_sourcePath; }
 
+    /// One installed Omarchy theme.
+    struct ThemeChoice {
+        QString name;      ///< Directory name, e.g. "nord". Stored in settings.
+        QString label;     ///< Shown to the user.
+        QString directory; ///< Where its colors.toml lives.
+    };
+
+    /// Every Omarchy theme installed on this machine, by name.
+    ///
+    /// Both the shipped set and anything the user dropped in their own themes
+    /// directory. A directory without a colors.toml is not a theme and is not
+    /// listed, because picking it would silently fall back to the built-in
+    /// palette and look like a bug.
+    [[nodiscard]] static QList<ThemeChoice> availableThemes();
+
+    /// Uses one installed theme by name, ignoring whichever is current. Empty
+    /// goes back to following the current one.
+    void setThemeName(const QString& name);
+    [[nodiscard]] QString themeName() const { return m_themeName; }
+
     /// Forces a palette regardless of what the system theme says. An empty
     /// optional goes back to following it. Set from preferences.
     void setForcedPalette(std::optional<bool> forceDark);
@@ -165,6 +185,7 @@ private:
     void refreshWatchPaths();
 
     std::optional<bool> m_forcedDark;
+    QString m_themeName;
     int m_fontPointSizeOverride = 0;
 
     Palette m_palette;

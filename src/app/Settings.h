@@ -18,6 +18,9 @@ enum class ThemeSource : std::uint8_t {
     System,
     Dark,
     Light,
+    /// One installed Omarchy theme, pinned by name regardless of which the
+    /// desktop is currently using.
+    Named,
 };
 
 [[nodiscard]] const char* toString(ThemeSource source) noexcept;
@@ -43,6 +46,12 @@ public:
 
     [[nodiscard]] ThemeSource themeSource() const noexcept { return m_themeSource; }
     void setThemeSource(ThemeSource source);
+
+    /// The pinned theme's directory name. Meaningful only for `Named`.
+    [[nodiscard]] QString themeName() const { return m_themeName; }
+    /// Sets the pinned theme and switches the source to `Named` in one step:
+    /// a name without the source that uses it is a setting that does nothing.
+    void setThemeName(const QString& name);
 
     /// Point size for the interface. 0 means "whatever the typography
     /// resolved", which is what most people should leave it at.
@@ -81,6 +90,7 @@ private:
     WorkspaceStore& m_store;
 
     ThemeSource m_themeSource = ThemeSource::System;
+    QString m_themeName;
     int m_fontPointSize = 0;
     int m_browsePageSize = 200;
     bool m_confirmEveryWrite = false;

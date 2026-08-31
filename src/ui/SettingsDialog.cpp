@@ -19,11 +19,24 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
       m_settings(settings) {
     setWindowTitle(tr("Preferences"));
 
+    // One list rather than a source combo plus a theme combo: "which theme" is
+    // a single decision, and splitting it into two controls where one only
+    // matters given the other is two controls to reason about.
     m_themeSource = new QComboBox(this);
-    m_themeSource->addItem(tr("Follow the system theme"),
-                           static_cast<int>(app::ThemeSource::System));
-    m_themeSource->addItem(tr("Always dark"), static_cast<int>(app::ThemeSource::Dark));
-    m_themeSource->addItem(tr("Always light"), static_cast<int>(app::ThemeSource::Light));
+    m_themeSource->addItem(tr("Follow the system theme"), QString());
+    m_themeSource->addItem(tr("Always dark"), QStringLiteral(":dark"));
+    m_themeSource->addItem(tr("Always light"), QStringLiteral(":light"));
+
+    const QList<ThemeManager::ThemeChoice> installed = ThemeManager::availableThemes();
+    if (!installed.isEmpty()) {
+        m_themeSource->insertSeparator(m_themeSource->count());
+        for (const ThemeManager::ThemeChoice& choice : installed) {
+            // Stored by directory name, not by position: the list changes when
+            // a theme is installed, and an index would then mean a different
+            // theme than the one that was chosen.
+            m_themeSource->addItem(choice.label, choice.name);
+        }
+    }
 
     m_themeHint = new QLabel(this);
     m_themeHint->setWordWrap(true);
@@ -77,8 +90,19 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
         if (m_loading) {
             return;
         }
-        m_settings.setThemeSource(
-            static_cast<app::ThemeSource>(m_themeSource->currentData().toInt()));
+        const QString choice = m_themeSource->currentData().toString();
+        if (choice == QStringLiteral(":dark")) {
+            m_settings.setThemeName({});
+            m_settings.setThemeSource(app::ThemeSource::Dark);
+        } else if (choice == QStringLiteral(":light")) {
+            m_settings.setThemeName({});
+            m_settings.setThemeSource(app::ThemeSource::Light);
+        } else if (choice.isEmpty()) {
+            m_settings.setThemeName({});
+            m_settings.setThemeSource(app::ThemeSource::System);
+        } else {
+            m_settings.setThemeName(choice);
+        }
         applyTheme();
     });
     connect(m_fontPointSize, &QSpinBox::valueChanged, this, [this](int value) {
@@ -109,8 +133,24 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
 
 void SettingsDialog::load() {
     m_loading = true;
-    m_themeSource->setCurrentIndex(
-        m_themeSource->findData(static_cast<int>(m_settings.themeSource())));
+    QString selected;
+    switch (m_settings.themeSource()) {
+    case app::ThemeSource::Dark:
+        selected = QStringLiteral(":dark");
+        break;
+    case app::ThemeSource::Light:
+        selected = QStringLiteral(":light");
+        break;
+    case app::ThemeSource::Named:
+        selected = m_settings.themeName();
+        break;
+    case app::ThemeSource::System:
+        break;
+    }
+    const int index = m_themeSource->findData(selected);
+    // A theme that has been uninstalled since it was chosen is no longer in
+    // the list; following the system is the honest fallback.
+    m_themeSource->setCurrentIndex(index >= 0 ? index : 0);
     m_fontPointSize->setValue(m_settings.fontPointSize());
     m_browsePageSize->setValue(m_settings.browsePageSize());
     m_confirmEveryWrite->setChecked(m_settings.confirmEveryWrite());
@@ -124,12 +164,21 @@ void SettingsDialog::applyTheme() {
     // The hint says what following the system currently resolves to, so the
     // choice is not an abstraction: it names the theme actually in use.
     const ThemeManager& manager = ThemeManager::shared();
-    if (m_settings.themeSource() == app::ThemeSource::System) {
+    switch (m_settings.themeSource()) {
+    case app::ThemeSource::System:
         m_themeHint->setText(manager.usingSystemTheme()
                                  ? tr("Using %1").arg(manager.sourcePath())
                                  : tr("No system theme found — using the built-in dark palette."));
-    } else {
+        break;
+    case app::ThemeSource::Named:
+        m_themeHint->setText(tr("Pinned to “%1”. Switching your desktop's theme will not "
+                                "change it.")
+                                 .arg(m_settings.themeName()));
+        break;
+    case app::ThemeSource::Dark:
+    case app::ThemeSource::Light:
         m_themeHint->setText(tr("The system theme is ignored while this is set."));
+        break;
     }
     m_themeHint->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
 }

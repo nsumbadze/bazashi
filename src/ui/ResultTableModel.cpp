@@ -3,6 +3,7 @@
 
 #include <QBrush>
 #include <QFont>
+#include <QMap>
 
 #include <algorithm>
 #include <functional>
@@ -25,6 +26,8 @@ ResultTableModel::ResultTableModel(QObject* parent)
     : QAbstractTableModel(parent) {}
 
 void ResultTableModel::beginResult(QList<db::ColumnMeta> columns) {
+    m_edits.clear();
+
     beginResetModel();
     m_chunks.clear();
     m_rowCount = 0;
@@ -52,6 +55,10 @@ void ResultTableModel::endResult(db::CommandSummary summary) {
 }
 
 void ResultTableModel::clear() {
+    // An overlay of edits against rows that are about to be replaced would
+    // point at whatever ends up in those positions next.
+    m_edits.clear();
+
     beginResetModel();
     m_chunks.clear();
     m_columns.clear();
@@ -101,9 +108,19 @@ QVariant ResultTableModel::data(const QModelIndex& index, int role) const {
         return {};
     }
 
+    const PendingEdit* pending = editAt(index.row(), index.column());
+
     switch (role) {
     case Qt::DisplayRole:
     case Qt::EditRole: {
+        // A pending edit is shown in place of what was read, so the grid shows
+        // what will be saved rather than what is on the server.
+        if (pending != nullptr) {
+            if (!pending->value.has_value()) {
+                return role == Qt::DisplayRole ? nullPlaceholder() : QString();
+            }
+            return *pending->value;
+        }
         // Decoded here, on demand, for visible cells only. A 200 000-row result
         // never has 200 000 strings alive.
         const db::CellValue value = chunk->value(localRow, index.column());
@@ -113,18 +130,29 @@ QVariant ResultTableModel::data(const QModelIndex& index, int role) const {
         return value.text;
     }
 
+    case kIsDirtyRole:
+        return pending != nullptr;
+
     case kIsNullRole:
+        if (pending != nullptr) {
+            return !pending->value.has_value();
+        }
         return chunk->isNull(localRow, index.column());
 
     case kInvalidEncodingRole:
         return chunk->value(localRow, index.column()).invalidEncoding;
 
     case Qt::FontRole: {
-        if (!chunk->isNull(localRow, index.column())) {
+        const bool isNull = pending != nullptr ? !pending->value.has_value()
+                                               : chunk->isNull(localRow, index.column());
+        if (!isNull && pending == nullptr) {
             return {};
         }
         QFont font;
-        font.setItalic(true);
+        font.setItalic(isNull);
+        // An unsaved cell is bold: the grid is showing something the server
+        // has not been told about, and that difference has to be visible.
+        font.setBold(pending != nullptr);
         return font;
     }
 
@@ -146,6 +174,142 @@ QVariant ResultTableModel::data(const QModelIndex& index, int role) const {
     default:
         return {};
     }
+}
+
+const ResultTableModel::PendingEdit* ResultTableModel::editAt(int row, int column) const {
+    if (m_edits.isEmpty()) {
+        return nullptr;
+    }
+    const auto it = m_edits.constFind((static_cast<qint64>(row) * m_columns.size()) + column);
+    return it == m_edits.constEnd() ? nullptr : &*it;
+}
+
+void ResultTableModel::setEditable(bool editable, const QStringList& identityColumns) {
+    // Editable only with an identity. Without one, a change cannot name a
+    // single row -- see db/pg/PgRowEdit.
+    m_editable = editable && !identityColumns.isEmpty();
+    m_identityColumns = identityColumns;
+    discardEdits();
+}
+
+Qt::ItemFlags ResultTableModel::flags(const QModelIndex& index) const {
+    Qt::ItemFlags base = QAbstractTableModel::flags(index);
+    if (!m_editable || !index.isValid()) {
+        return base;
+    }
+    return base | Qt::ItemIsEditable;
+}
+
+bool ResultTableModel::setData(const QModelIndex& index, const QVariant& value, int role) {
+    if (!m_editable || role != Qt::EditRole || !index.isValid()) {
+        return false;
+    }
+
+    int localRow = 0;
+    const db::ResultChunk* chunk = locate(index.row(), &localRow);
+    if (chunk == nullptr) {
+        return false;
+    }
+
+    const db::CellValue original = chunk->value(localRow, index.column());
+    const QString edited = value.toString();
+    const qint64 key = (static_cast<qint64>(index.row()) * m_columns.size()) + index.column();
+
+    // Typing the value back that was already there is not an edit. Without
+    // this, clicking into a cell and pressing Enter queues a change that
+    // updates a row to what it already says.
+    if (!original.isNull && original.text == edited) {
+        if (m_edits.remove(key) > 0) {
+            emit dataChanged(index, index);
+            emit pendingChangesChanged(pendingCount());
+        }
+        return true;
+    }
+
+    m_edits.insert(key, PendingEdit{.row = index.row(), .column = index.column(), .value = edited});
+    emit dataChanged(index, index);
+    emit pendingChangesChanged(pendingCount());
+    return true;
+}
+
+void ResultTableModel::discardEdits() {
+    if (m_edits.isEmpty()) {
+        return;
+    }
+    m_edits.clear();
+    if (rowCount() > 0 && columnCount() > 0) {
+        emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1));
+    }
+    emit pendingChangesChanged(0);
+}
+
+db::ChangeSet ResultTableModel::pendingChanges(const QString& schema,
+                                               const QString& relation) const {
+    db::ChangeSet set;
+    set.schema = schema;
+    set.relation = relation;
+    if (m_edits.isEmpty()) {
+        return set;
+    }
+
+    // Grouped by row: several cells edited in one row are one UPDATE, not one
+    // per cell. Ordered by row so the generated SQL reads in the order the
+    // user sees.
+    QMap<int, QList<PendingEdit>> byRow;
+    for (const PendingEdit& edit : m_edits) {
+        byRow[edit.row].append(edit);
+    }
+
+    for (auto it = byRow.constBegin(); it != byRow.constEnd(); ++it) {
+        int localRow = 0;
+        const db::ResultChunk* chunk = locate(it.key(), &localRow);
+        if (chunk == nullptr) {
+            continue;
+        }
+
+        db::RowChange change;
+        change.kind = db::RowChangeKind::Update;
+
+        // The identity comes from the chunk, never from the overlay: editing a
+        // key column must still address the row it was read from, or the
+        // update goes looking for the row it is about to create.
+        for (const QString& column : m_identityColumns) {
+            int columnIndex = -1;
+            for (int i = 0; i < m_columns.size(); ++i) {
+                if (m_columns.at(i).name == column) {
+                    columnIndex = i;
+                    break;
+                }
+            }
+            if (columnIndex < 0) {
+                // A key column that is not in the result: the user selected a
+                // subset of columns. Without it the row cannot be addressed,
+                // so the change is dropped rather than sent unqualified.
+                change.identity.clear();
+                break;
+            }
+            const db::CellValue value = chunk->value(localRow, columnIndex);
+            change.identity.append(
+                db::CellValueEdit{.column = column,
+                                  .value = value.isNull ? std::optional<QString>()
+                                                        : std::optional<QString>(value.text)});
+        }
+        if (change.identity.isEmpty()) {
+            continue;
+        }
+
+        for (const PendingEdit& edit : it.value()) {
+            if (edit.column >= m_columns.size()) {
+                continue;
+            }
+            change.values.append(
+                db::CellValueEdit{.column = m_columns.at(edit.column).name, .value = edit.value});
+        }
+        if (!change.values.isEmpty()) {
+            set.changes.append(change);
+        }
+    }
+    return set;
 }
 
 QVariant ResultTableModel::headerData(int section, Qt::Orientation orientation, int role) const {

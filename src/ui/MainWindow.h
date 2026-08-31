@@ -98,6 +98,8 @@ public slots:
     /// Opens the properties of the connection selected in the sidebar, or of
     /// the current tab's connection when the sidebar has no selection.
     void editSelectedConnection();
+    /// Closes a connection and forgets it: workspace row, keyring entry, tabs.
+    void removeSelectedConnection();
     void showCommandPalette();
     void showSettings();
     /// Browses the relation selected in the sidebar.
@@ -120,6 +122,8 @@ private:
     void addTabForCurrentConnection();
     void updateWindowTitle();
     void updateHeader();
+    /// The connection of whichever tab is in front, of either kind.
+    [[nodiscard]] app::Connection* currentTabConnection() const;
     /// Pushes the preferences that change how things look into the theme.
     void applySettings();
     [[nodiscard]] QString tabLabelFor(const app::Connection* connection) const;

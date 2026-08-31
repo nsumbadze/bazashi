@@ -7,6 +7,7 @@ namespace bazashi::app {
 namespace {
 
 constexpr auto kThemeSource = "appearance.themeSource";
+constexpr auto kThemeName = "appearance.themeName";
 constexpr auto kFontPointSize = "appearance.fontPointSize";
 constexpr auto kBrowsePageSize = "data.browsePageSize";
 constexpr auto kConfirmEveryWrite = "safety.confirmEveryWrite";
@@ -26,6 +27,8 @@ const char* toString(ThemeSource source) noexcept {
         return "dark";
     case ThemeSource::Light:
         return "light";
+    case ThemeSource::Named:
+        return "named";
     }
     return "system";
 }
@@ -37,6 +40,9 @@ ThemeSource themeSourceFromString(QStringView text) noexcept {
     if (text.compare(QLatin1StringView("light"), Qt::CaseInsensitive) == 0) {
         return ThemeSource::Light;
     }
+    if (text.compare(QLatin1StringView("named"), Qt::CaseInsensitive) == 0) {
+        return ThemeSource::Named;
+    }
     // Anything unrecognised -- including a value written by a newer release --
     // falls back to following the system rather than to an arbitrary choice.
     return ThemeSource::System;
@@ -47,6 +53,13 @@ Settings::Settings(WorkspaceStore& store, QObject* parent)
       m_store(store) {
     m_themeSource = themeSourceFromString(m_store.setting(
         QString::fromUtf8(kThemeSource), QString::fromUtf8(toString(ThemeSource::System))));
+
+    m_themeName = m_store.setting(QString::fromUtf8(kThemeName));
+    if (m_themeSource == ThemeSource::Named && m_themeName.isEmpty()) {
+        // A pinned theme with no name pins nothing. Following the system is
+        // the answer that always works.
+        m_themeSource = ThemeSource::System;
+    }
 
     bool ok = false;
     const int points = m_store.setting(QString::fromUtf8(kFontPointSize)).toInt(&ok);
@@ -78,6 +91,17 @@ void Settings::setThemeSource(ThemeSource source) {
     }
     m_themeSource = source;
     store(QString::fromUtf8(kThemeSource), QString::fromUtf8(toString(source)));
+    emit changed();
+}
+
+void Settings::setThemeName(const QString& name) {
+    if (name == m_themeName && m_themeSource == ThemeSource::Named) {
+        return;
+    }
+    m_themeName = name;
+    m_themeSource = name.isEmpty() ? ThemeSource::System : ThemeSource::Named;
+    store(QString::fromUtf8(kThemeName), m_themeName);
+    store(QString::fromUtf8(kThemeSource), QString::fromUtf8(toString(m_themeSource)));
     emit changed();
 }
 

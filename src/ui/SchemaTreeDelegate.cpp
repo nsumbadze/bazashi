@@ -35,11 +35,25 @@ void SchemaTreeDelegate::paint(QPainter* painter,
     opt.icon = QIcon();
     opt.features &= ~QStyleOptionViewItem::HasDecoration;
 
-    QStyle* style = opt.widget != nullptr ? opt.widget->style() : QApplication::style();
-    style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
-
     const Palette& palette = ThemeManager::shared().palette();
     const bool selected = (opt.state & QStyle::State_Selected) != 0;
+    const bool hovered = (opt.state & QStyle::State_MouseOver) != 0;
+
+    // Painted here rather than by the platform style. Left to it, a selected
+    // row came out in the system highlight -- a bright blue block when the
+    // view had focus and a grey one when it did not, neither of which is in
+    // the theme. An accent bar over a shade of the surface says "this one" in
+    // any palette, and does not change colour when focus moves.
+    painter->save();
+    painter->setPen(Qt::NoPen);
+    if (selected) {
+        painter->fillRect(opt.rect, palette.surfaceAlt);
+        painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 2, opt.rect.height()),
+                          palette.accent);
+    } else if (hovered) {
+        painter->fillRect(opt.rect, palette.surface);
+    }
+    painter->restore();
 
     // Whether the model *supplied* a colour, not whether the colour it did not
     // supply happens to be valid: a default-constructed QBrush is black, which
@@ -47,7 +61,9 @@ void SchemaTreeDelegate::paint(QPainter* painter,
     const QVariant foreground = index.data(Qt::ForegroundRole);
     QColor resolved = palette.foreground;
     if (selected) {
-        resolved = palette.selectionForeground;
+        // Foreground, not selectionForeground: the row is no longer painted in
+        // the selection colour, so the text that pairs with it would be wrong.
+        resolved = palette.foreground;
     } else if (foreground.isValid()) {
         resolved = foreground.value<QBrush>().color();
     }
@@ -59,7 +75,7 @@ void SchemaTreeDelegate::paint(QPainter* painter,
         QFont glyphFont = opt.font;
         glyphFont.setFamily(Typography::shared().monoFamily);
         painter->setFont(glyphFont);
-        painter->setPen(selected ? palette.selectionForeground : palette.muted);
+        painter->setPen(palette.muted);
         const int width = QFontMetrics(glyphFont).horizontalAdvance(glyph) + 6;
         painter->drawText(content, Qt::AlignLeft | Qt::AlignVCenter, glyph);
         content.setLeft(content.left() + width);

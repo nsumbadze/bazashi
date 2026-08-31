@@ -68,3 +68,7 @@ set_property(TEST tst_credentialpath APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFOR
 bazashi_add_test(NAME tst_connectiondialog LABEL gui
     SOURCES tst_connectiondialog.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_editoverlay LABEL gui
+    SOURCES tst_editoverlay.cpp
+    LIBS bazashi_ui bazashi_db bazashi_core)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/ConnectionDialog.h"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -38,7 +39,27 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     m_user = new QLineEdit(this);
 
     m_password = new QLineEdit(this);
-    m_password->setEchoMode(QLineEdit::Password);
+    // NoEcho, not Password. A row of dots is a live readout of how long the
+    // password is, which is exactly the thing a shoulder-surfer wants and the
+    // one piece of it we can withhold for free. The reveal action below is how
+    // the user checks what they typed -- a deliberate act, rather than a leak
+    // that happens whether they want it or not.
+    m_password->setEchoMode(QLineEdit::NoEcho);
+
+    auto* reveal = new QAction(this);
+    reveal->setCheckable(true);
+    reveal->setToolTip(tr("Show the password"));
+    const Typography& type = Typography::shared();
+    const QString hiddenGlyph = type.glyphOr(U'\uf070', tr("show")); // nf-fa-eye_slash
+    const QString shownGlyph = type.glyphOr(U'\uf06e', tr("hide"));  // nf-fa-eye
+    reveal->setText(hiddenGlyph);
+    m_password->addAction(reveal, QLineEdit::TrailingPosition);
+
+    connect(reveal, &QAction::toggled, this, [this, reveal, hiddenGlyph, shownGlyph](bool shown) {
+        m_password->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::NoEcho);
+        reveal->setText(shown ? shownGlyph : hiddenGlyph);
+        reveal->setToolTip(shown ? tr("Hide the password") : tr("Show the password"));
+    });
     // Says where the password actually goes, including when that is nowhere.
     // A dialog that promises a keyring on a machine without one would be
     // lying, and the user would only find out when it stopped remembering.

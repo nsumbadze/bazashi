@@ -231,6 +231,14 @@ void MainWindow::registerCommands() {
                            .isEnabled = [this] { return selectedConnection() != nullptr; },
                            .invoke = [this] { editSelectedConnection(); }});
 
+    m_commands.add(Command{.id = QStringLiteral("connection.remove"),
+                           .title = tr("Remove connection…"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled = [this] { return selectedConnection() != nullptr; },
+                           .invoke = [this] { removeSelectedConnection(); }});
+
     m_commands.add(Command{.id = QStringLiteral("connection.quit"),
                            .title = tr("Quit"),
                            .category = CommandCategory::Connection,
@@ -476,6 +484,69 @@ void MainWindow::browseSelectedRelation() {
         m_schemaModel->connectionForIndex(m_sidebar->currentIndex()), ref.schema, ref.relation);
 }
 
+void MainWindow::removeSelectedConnection() {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr) {
+        return;
+    }
+
+    const db::ConnectionConfig config = connection->config();
+
+    // Asked first. This closes a live session, forgets the saved connection
+    // and deletes its keyring entry -- three things the user cannot undo, and
+    // one of them is not even in this application.
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(tr("Remove connection?"));
+    box.setText(tr("Remove “%1”?").arg(config.name));
+    box.setInformativeText(tr("Its tabs are closed, it stops appearing in the sidebar, and "
+                              "its saved password is deleted from your keyring.\n\nThe "
+                              "database itself is not touched."));
+    QPushButton* remove = box.addButton(tr("Remove"), QMessageBox::DestructiveRole);
+    box.addButton(tr("Cancel"), QMessageBox::RejectRole);
+    box.setDefaultButton(qobject_cast<QPushButton*>(box.button(QMessageBox::Cancel)));
+    box.exec();
+    if (box.clickedButton() != remove) {
+        return;
+    }
+
+    // Tabs first: they hold a pointer to the connection and would outlive it.
+    for (int index = m_tabs->count() - 1; index >= 0; --index) {
+        QWidget* widget = m_tabs->widget(index);
+        const auto* queryTab = qobject_cast<QueryTab*>(widget);
+        const auto* tableTab = qobject_cast<TableTab*>(widget);
+        const bool belongsToIt = (queryTab != nullptr && queryTab->connection() == connection) ||
+                                 (tableTab != nullptr && tableTab->connection() == connection);
+        if (belongsToIt) {
+            m_tabs->removeTab(index);
+            delete widget;
+        }
+    }
+
+    m_schemaModel->removeConnection(connection);
+    std::erase(m_connections, connection);
+
+    if (m_workspaceUsable && !m_workspace.removeConnection(config.id)) {
+        QMessageBox::warning(this,
+                             tr("Connection not removed"),
+                             tr("It is gone from this session, but could not be removed from "
+                                "the workspace: %1\n\nIt may come back on the next launch.")
+                                 .arg(m_workspace.lastError()));
+    }
+
+    // The keyring entry goes too. Leaving a password behind for a connection
+    // the user deleted is the opposite of what they asked for.
+    app::SecretStore::shared().clear(config.id);
+
+    connection->close();
+    connection->deleteLater();
+
+    updateEmptyState();
+    updateWindowTitle();
+    updateHeader();
+    m_commands.contextChanged();
+}
+
 void MainWindow::showSettings() {
     if (m_settings == nullptr) {
         return;
@@ -490,13 +561,22 @@ void MainWindow::applySettings() {
     }
     switch (m_settings->themeSource()) {
     case app::ThemeSource::System:
+        ThemeManager::shared().setThemeName({});
         ThemeManager::shared().setForcedPalette(std::nullopt);
         break;
     case app::ThemeSource::Dark:
+        ThemeManager::shared().setThemeName({});
         ThemeManager::shared().setForcedPalette(true);
         break;
     case app::ThemeSource::Light:
+        ThemeManager::shared().setThemeName({});
         ThemeManager::shared().setForcedPalette(false);
+        break;
+    case app::ThemeSource::Named:
+        // Order matters: clearing the forced palette first means the named
+        // theme is what gets read, not the built-in one it replaces.
+        ThemeManager::shared().setForcedPalette(std::nullopt);
+        ThemeManager::shared().setThemeName(m_settings->themeName());
         break;
     }
     ThemeManager::shared().setFontPointSizeOverride(m_settings->fontPointSize());
@@ -562,10 +642,7 @@ app::Connection* MainWindow::selectedConnection() const {
             return fromTree;
         }
     }
-    if (QueryTab* tab = currentTab()) {
-        return tab->connection();
-    }
-    return nullptr;
+    return currentTabConnection();
 }
 
 void MainWindow::showSidebarMenu(const QPoint& position) {
@@ -607,6 +684,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     addCommand(QStringLiteral("query.newConsole"));
     menu.addSeparator();
     addCommand(QStringLiteral("connection.properties"));
+    addCommand(QStringLiteral("connection.remove"));
 
     menu.exec(m_sidebar->viewport()->mapToGlobal(position));
 }
@@ -753,22 +831,35 @@ QString MainWindow::tabLabelFor(const app::Connection* connection) const {
     return QStringLiteral("%1 %2").arg(base).arg(existing + 1);
 }
 
+app::Connection* MainWindow::currentTabConnection() const {
+    // Any tab, not just a query console. The header read currentTab(), which
+    // is a QueryTab*, so a browse tab in front reported "No connection" while
+    // plainly showing that connection's rows.
+    QWidget* widget = m_tabs->currentWidget();
+    if (auto* query = qobject_cast<QueryTab*>(widget)) {
+        return query->connection();
+    }
+    if (auto* table = qobject_cast<TableTab*>(widget)) {
+        return table->connection();
+    }
+    return nullptr;
+}
+
 void MainWindow::updateHeader() {
-    const QueryTab* tab = currentTab();
-    const app::Connection* connection = tab != nullptr ? tab->connection() : nullptr;
+    const app::Connection* connection = currentTabConnection();
     m_header->setConnection(connection != nullptr ? &connection->config() : nullptr);
 }
 
 void MainWindow::updateWindowTitle() {
     const QString base = QString::fromUtf8(branding::kDisplayName);
 
-    QueryTab* tab = currentTab();
-    if (tab == nullptr || tab->connection() == nullptr) {
+    const app::Connection* connection = currentTabConnection();
+    if (connection == nullptr) {
         setWindowTitle(base);
         return;
     }
 
-    const db::ConnectionConfig& config = tab->connection()->config();
+    const db::ConnectionConfig& config = connection->config();
     QString title = QStringLiteral("%1 — %2").arg(config.name, base);
 
     // A production connection says so in the window title, so it is visible

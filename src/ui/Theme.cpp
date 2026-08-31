@@ -9,6 +9,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QHash>
+#include <QMap>
 #include <QPalette>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -215,6 +216,58 @@ ThemeManager& ThemeManager::shared() {
     return *storage;
 }
 
+QList<ThemeManager::ThemeChoice> ThemeManager::availableThemes() {
+    // Both roots: the shipped set and the user's own. A theme in the user's
+    // directory with the same name as a shipped one wins, because that is
+    // what overriding it means.
+    QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (configHome.isEmpty()) {
+        configHome = QDir::homePath() + QStringLiteral("/.config");
+    }
+    QString dataHome = qEnvironmentVariable("XDG_DATA_HOME");
+    if (dataHome.isEmpty()) {
+        dataHome = QDir::homePath() + QStringLiteral("/.local/share");
+    }
+
+    QMap<QString, ThemeChoice> found;
+    for (const QString& root : {dataHome + QStringLiteral("/omarchy/themes"),
+                                configHome + QStringLiteral("/omarchy/themes")}) {
+        const QDir directory(root);
+        if (!directory.exists()) {
+            continue;
+        }
+        for (const QFileInfo& entry :
+             directory.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            // A directory without colours is not a theme. Listing it would let
+            // the user pick something that silently falls back to the built-in
+            // palette, which reads as a bug rather than as an empty theme.
+            if (!QFileInfo::exists(entry.absoluteFilePath() + QStringLiteral("/colors.toml"))) {
+                continue;
+            }
+            QString label = entry.fileName();
+            label.replace(QLatin1Char('-'), QLatin1Char(' '));
+            if (!label.isEmpty()) {
+                label[0] = label[0].toUpper();
+            }
+            found.insert(entry.fileName(),
+                         ThemeChoice{.name = entry.fileName(),
+                                     .label = label,
+                                     .directory = entry.absoluteFilePath()});
+        }
+    }
+    return found.values();
+}
+
+void ThemeManager::setThemeName(const QString& name) {
+    if (name == m_themeName) {
+        return;
+    }
+    m_themeName = name;
+    reload();
+    apply();
+    emit themeChanged();
+}
+
 void ThemeManager::setForcedPalette(std::optional<bool> forceDark) {
     if (forceDark == m_forcedDark) {
         return;
@@ -243,6 +296,33 @@ void ThemeManager::reload() {
         m_usingSystemTheme = false;
         m_sourcePath.clear();
         return;
+    }
+
+    // A named theme is read from its own directory rather than from the
+    // `current` symlink, so switching the desktop's theme leaves the choice
+    // alone -- which is the whole reason someone would pin one.
+    if (!m_themeName.isEmpty()) {
+        for (const ThemeChoice& choice : availableThemes()) {
+            if (choice.name != m_themeName) {
+                continue;
+            }
+            const QString colours = choice.directory + QStringLiteral("/colors.toml");
+            Palette named;
+            if (parseOmarchyColors(colours, named)) {
+                if (QFileInfo::exists(choice.directory + QStringLiteral("/light.mode"))) {
+                    named.isDark = false;
+                    deriveSurfaces(named);
+                }
+                m_palette = named;
+                m_usingSystemTheme = false;
+                m_sourcePath = colours;
+                return;
+            }
+            break;
+        }
+        // Named but not found, or unreadable: fall through to the current
+        // theme rather than to the built-in palette, so a theme uninstalled
+        // since it was chosen leaves the desktop's own look in place.
     }
 
     const QString directory = omarchyThemeDirectory();
@@ -480,7 +560,14 @@ QLabel#panelTitle {
     border-bottom: 1px solid %5; letter-spacing: 1px; font-size: 8pt; font-weight: 700;
 }
 
-QTableView, QTreeView { border: none; alternate-background-color: %10; }
+QTableView, QTreeView { border: none; alternate-background-color: %10; outline: none; }
+/* The tree's rows are painted by SchemaTreeDelegate; these cover the parts of
+   the view it does not draw, so a selected row never falls back to the system
+   highlight -- a blue block on a green theme. */
+QTreeView::item:selected, QTreeView::item:selected:active,
+QTreeView::item:selected:!active { background: transparent; color: %2; }
+QTreeView::branch:selected { background: transparent; }
+QTableView::item:selected { background: %10; color: %2; }
 QTableView { font-family: "%11"; gridline-color: %5; }
 /* The corner above the row numbers is a button, and an unstyled one shows up
    as a pale rectangle in the middle of a dark grid. */
