@@ -7,6 +7,7 @@
 add_library(bazashi_core STATIC
     Fuzzy.cpp
     QuerySourceSpan.cpp
+    sql/Classifier.cpp
     sql/Splitter.cpp
     Error.cpp
 )

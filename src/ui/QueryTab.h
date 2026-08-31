@@ -3,6 +3,7 @@
 
 #include <QWidget>
 
+#include "app/SafetyPolicy.h"
 #include "core/QuerySourceSpan.h"
 #include "db/api/ResultChunk.h"
 
@@ -54,6 +55,10 @@ signals:
     void titleHintChanged(const QString& hint);
 
 private:
+    /// Shows the confirmation and returns whether to go ahead.
+    [[nodiscard]] bool confirmDangerousStatement(const app::SafetyDecision& decision,
+                                                 const QString& sql);
+
     void onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns);
     void onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk);
     void onResultFinished(quint64 executionId, const db::CommandSummary& summary);

@@ -40,3 +40,11 @@ bazashi_add_test(NAME tst_fuzzy LABEL unit
 bazashi_add_test(NAME tst_commandregistry LABEL unit
     SOURCES tst_commandregistry.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_classifier LABEL unit
+    SOURCES tst_classifier.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_safetypolicy LABEL unit
+    SOURCES tst_safetypolicy.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)

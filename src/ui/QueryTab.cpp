@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/QueryTab.h"
 
+#include <QMessageBox>
+#include <QPushButton>
 #include <QSplitter>
 #include <QVBoxLayout>
 
 #include "app/Connection.h"
+#include "app/SafetyPolicy.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SqlEditor.h"
@@ -110,6 +113,31 @@ void QueryTab::restoreSplitterState(const QByteArray& state) {
     }
 }
 
+bool QueryTab::confirmDangerousStatement(const app::SafetyDecision& decision, const QString& sql) {
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(decision.title);
+    box.setText(decision.message);
+
+    // The statement itself, verbatim and in the editor's font. A prompt that
+    // describes a statement without showing it asks the user to trust our
+    // summary of their own SQL.
+    QString shown = sql.trimmed();
+    constexpr int kMaxShown = 600;
+    if (shown.size() > kMaxShown) {
+        shown = shown.left(kMaxShown) + QStringLiteral("\n…");
+    }
+    box.setDetailedText(shown);
+
+    QPushButton* go = box.addButton(decision.confirmLabel, QMessageBox::DestructiveRole);
+    box.addButton(tr("Cancel"), QMessageBox::RejectRole);
+    // Cancel is the default: the safe answer is the one you get by pressing
+    // Return without reading.
+    box.setDefaultButton(qobject_cast<QPushButton*>(box.button(QMessageBox::Cancel)));
+    box.exec();
+    return box.clickedButton() == go;
+}
+
 void QueryTab::run() {
     if (m_connection == nullptr || !m_connection->isOpen()) {
         db::CommandSummary summary;
@@ -133,6 +161,14 @@ void QueryTab::run() {
         summary.error = core::Error(core::ErrorKind::Config, tr("There is no statement to run."))
                             .withNextAction(tr("Type a statement, or select the text to run."));
         m_status->showResult(summary, 0);
+        return;
+    }
+
+    // Asked before anything is sent, and only where a prompt is rare enough to
+    // still mean something. See app/SafetyPolicy.
+    const app::SafetyDecision safety =
+        app::SafetyPolicy::evaluate(m_connection->config(), span->submittedText);
+    if (safety.requiresConfirmation && !confirmDangerousStatement(safety, span->submittedText)) {
         return;
     }
 

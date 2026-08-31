@@ -68,9 +68,13 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * **Passwords never touch disk in this project.** Not in SQLite, not in config files,
   not in logs, not in argv, not in the environment. They go to the Secret Service and
   reach libpq only through the `PQconnectStartParams` keyword/value array.
-* **`StatementClassifier` is advisory.** It drives confirmation dialogs. It is *not*
-  a security boundary and must never be the thing standing between a read-only
-  connection and a write. Read-only is enforced by the server.
+* **`core::sql::classify` is advisory.** It drives confirmation dialogs through
+  `app::SafetyPolicy`. It is *not* a security boundary and must never be the thing
+  standing between a read-only connection and a write. Read-only is enforced by the server.
+* **Confirmations are valuable only while they are rare.** Development prompts for nothing
+  but the two accidents (unqualified write, DROP/TRUNCATE) plus `EXPLAIN ANALYZE` of a
+  write; production prompts for anything that is not a read. Widening the net trains people
+  to dismiss the dialog unread, which is worse than not having one.
 * **Read-only is enforced at two scopes, not one.** The session GUC when idle, and
   `SET TRANSACTION READ ONLY` after every statement that leaves a transaction open —
   `BEGIN READ WRITE` and a later `SET TRANSACTION READ WRITE` both defeat the GUC alone.
@@ -79,7 +83,7 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   for `COMMIT` would be wrong about `DO` blocks, about errors that abort a transaction,
   and about anything the splitter failed to parse.
 * **Destructive-looking defaults lose.** `StatementKind::Unknown` is treated as
-  potentially destructive for confirmation purposes.
+  destructive for confirmation purposes: a guess that fails open is not a safety feature.
 * Query history is redacted conservatively and can be disabled. Redaction is
   best-effort by construction; do not write documentation implying it is complete.
 
