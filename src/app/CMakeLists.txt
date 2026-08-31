@@ -9,6 +9,7 @@ add_library(bazashi_app STATIC
     LibsecretStore.cpp
     SafetyPolicy.cpp
     SchemaCatalog.cpp
+    Settings.cpp
     Sqlite.cpp
     WorkspaceStore.cpp
     SecretStore.cpp

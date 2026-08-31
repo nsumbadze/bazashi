@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "app/Settings.h"
+
+#include "app/WorkspaceStore.h"
+
+namespace bazashi::app {
+namespace {
+
+constexpr auto kThemeSource = "appearance.themeSource";
+constexpr auto kFontPointSize = "appearance.fontPointSize";
+constexpr auto kBrowsePageSize = "data.browsePageSize";
+constexpr auto kConfirmEveryWrite = "safety.confirmEveryWrite";
+constexpr auto kRestoreTabs = "workspace.restoreTabs";
+
+int clamp(int value, int low, int high) {
+    return qBound(low, value, high);
+}
+
+} // namespace
+
+const char* toString(ThemeSource source) noexcept {
+    switch (source) {
+    case ThemeSource::System:
+        return "system";
+    case ThemeSource::Dark:
+        return "dark";
+    case ThemeSource::Light:
+        return "light";
+    }
+    return "system";
+}
+
+ThemeSource themeSourceFromString(QStringView text) noexcept {
+    if (text.compare(QLatin1StringView("dark"), Qt::CaseInsensitive) == 0) {
+        return ThemeSource::Dark;
+    }
+    if (text.compare(QLatin1StringView("light"), Qt::CaseInsensitive) == 0) {
+        return ThemeSource::Light;
+    }
+    // Anything unrecognised -- including a value written by a newer release --
+    // falls back to following the system rather than to an arbitrary choice.
+    return ThemeSource::System;
+}
+
+Settings::Settings(WorkspaceStore& store, QObject* parent)
+    : QObject(parent),
+      m_store(store) {
+    m_themeSource = themeSourceFromString(m_store.setting(
+        QString::fromUtf8(kThemeSource), QString::fromUtf8(toString(ThemeSource::System))));
+
+    bool ok = false;
+    const int points = m_store.setting(QString::fromUtf8(kFontPointSize)).toInt(&ok);
+    // A stored value that is not a number is not a reason to fail; it is a
+    // reason to use the default, which is what an unset preference does too.
+    m_fontPointSize = ok && points > 0 ? clamp(points, kMinFontPointSize, kMaxFontPointSize) : 0;
+
+    const int rows = m_store.setting(QString::fromUtf8(kBrowsePageSize)).toInt(&ok);
+    if (ok && rows > 0) {
+        m_browsePageSize = clamp(rows, kMinBrowsePageSize, kMaxBrowsePageSize);
+    }
+
+    m_confirmEveryWrite =
+        m_store.setting(QString::fromUtf8(kConfirmEveryWrite)) == QStringLiteral("1");
+    m_restoreTabs = m_store.setting(QString::fromUtf8(kRestoreTabs), QStringLiteral("1")) ==
+                    QStringLiteral("1");
+}
+
+void Settings::store(const QString& key, const QString& value) {
+    // A failed write is not worth interrupting anyone for: the preference
+    // holds for this session and the workspace already reports its own
+    // problems loudly when it has them.
+    static_cast<void>(m_store.setSetting(key, value));
+}
+
+void Settings::setThemeSource(ThemeSource source) {
+    if (source == m_themeSource) {
+        return;
+    }
+    m_themeSource = source;
+    store(QString::fromUtf8(kThemeSource), QString::fromUtf8(toString(source)));
+    emit changed();
+}
+
+void Settings::setFontPointSize(int points) {
+    const int resolved = points <= 0 ? 0 : clamp(points, kMinFontPointSize, kMaxFontPointSize);
+    if (resolved == m_fontPointSize) {
+        return;
+    }
+    m_fontPointSize = resolved;
+    store(QString::fromUtf8(kFontPointSize), QString::number(resolved));
+    emit changed();
+}
+
+void Settings::setBrowsePageSize(int rows) {
+    const int resolved = clamp(rows, kMinBrowsePageSize, kMaxBrowsePageSize);
+    if (resolved == m_browsePageSize) {
+        return;
+    }
+    m_browsePageSize = resolved;
+    store(QString::fromUtf8(kBrowsePageSize), QString::number(resolved));
+    emit changed();
+}
+
+void Settings::setConfirmEveryWrite(bool confirm) {
+    if (confirm == m_confirmEveryWrite) {
+        return;
+    }
+    m_confirmEveryWrite = confirm;
+    store(QString::fromUtf8(kConfirmEveryWrite),
+          confirm ? QStringLiteral("1") : QStringLiteral("0"));
+    emit changed();
+}
+
+void Settings::setRestoreTabs(bool restore) {
+    if (restore == m_restoreTabs) {
+        return;
+    }
+    m_restoreTabs = restore;
+    store(QString::fromUtf8(kRestoreTabs), restore ? QStringLiteral("1") : QStringLiteral("0"));
+    emit changed();
+}
+
+} // namespace bazashi::app

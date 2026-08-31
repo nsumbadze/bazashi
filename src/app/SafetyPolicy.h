@@ -35,8 +35,13 @@ struct SafetyDecision {
 class SafetyPolicy {
 public:
     /// `sql` is the statement about to run, exactly as it will be sent.
+    ///
+    /// `confirmEveryWrite` widens the net to ordinary writes everywhere, for
+    /// people who keep a production connection open beside a development one.
+    /// It is off by default; see the class comment for why.
     [[nodiscard]] static SafetyDecision evaluate(const db::ConnectionConfig& connection,
-                                                 const QString& sql);
+                                                 const QString& sql,
+                                                 bool confirmEveryWrite = false);
 };
 
 } // namespace bazashi::app

@@ -50,6 +50,7 @@ private slots:
     void explainAnalyzeOfADeletePrompts();
     void theMessageSaysWhichConnectionAndWhy();
     void theConfirmButtonSaysWhatItWillDo();
+    void theConfirmEveryWritePreferenceWidensTheNetButNotOntoReads();
 };
 
 void TestSafetyPolicy::init() {
@@ -158,6 +159,31 @@ void TestSafetyPolicy::theConfirmButtonSaysWhatItWillDo() {
     const auto dropped = SafetyPolicy::evaluate(connectionIn(db::Environment::Development),
                                                 QStringLiteral("DROP TABLE t"));
     QCOMPARE(dropped.confirmLabel, QStringLiteral("Run DROP"));
+}
+
+void TestSafetyPolicy::theConfirmEveryWritePreferenceWidensTheNetButNotOntoReads() {
+    // For people who keep production open beside development. It must not
+    // start prompting for reads: a prompt on SELECT would fire constantly and
+    // train the user to dismiss every prompt, including the ones that matter.
+    const auto asksWith = [](const QString& sql) {
+        return SafetyPolicy::evaluate(connectionIn(db::Environment::Development), sql, true)
+            .requiresConfirmation;
+    };
+
+    QVERIFY(asksWith(QStringLiteral("INSERT INTO t VALUES (1)")));
+    QVERIFY(asksWith(QStringLiteral("UPDATE t SET n = 1 WHERE id = 1")));
+    QVERIFY(asksWith(QStringLiteral("CREATE TABLE t (n int)")));
+
+    QVERIFY(!asksWith(QStringLiteral("SELECT * FROM t")));
+    QVERIFY(!asksWith(QStringLiteral("BEGIN")));
+    QVERIFY(!asksWith(QStringLiteral("EXPLAIN DELETE FROM t")));
+
+    // And a read-only connection still asks nothing, because the server
+    // refuses the write either way.
+    QVERIFY(!SafetyPolicy::evaluate(connectionIn(db::Environment::Development, true),
+                                    QStringLiteral("INSERT INTO t VALUES (1)"),
+                                    true)
+                 .requiresConfirmation);
 }
 
 QTEST_GUILESS_MAIN(TestSafetyPolicy)

@@ -28,6 +28,7 @@
 #include "ui/QueryTab.h"
 #include "ui/SchemaTreeDelegate.h"
 #include "ui/SchemaTreeModel.h"
+#include "ui/SettingsDialog.h"
 #include "ui/SqlEditor.h"
 #include "ui/Theme.h"
 
@@ -333,6 +334,14 @@ void MainWindow::registerCommands() {
                                }
                            }});
 
+    m_commands.add(Command{.id = QStringLiteral("view.settings"),
+                           .title = tr("Preferences…"),
+                           .category = CommandCategory::View,
+                           .defaultShortcut = QStringLiteral("Ctrl+,"),
+                           .alternateShortcuts = {},
+                           .isEnabled = {},
+                           .invoke = [this] { showSettings(); }});
+
     m_commands.add(Command{.id = QStringLiteral("view.commandPalette"),
                            .title = tr("Command palette"),
                            .category = CommandCategory::View,
@@ -390,6 +399,38 @@ void MainWindow::refreshCommandStates() {
     // and a dead key are the same fact rather than two that can disagree.
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it) {
         it.value()->setEnabled(m_commands.isEnabled(it.key()));
+    }
+}
+
+void MainWindow::showSettings() {
+    if (m_settings == nullptr) {
+        return;
+    }
+    SettingsDialog dialog(*m_settings, this);
+    dialog.exec();
+}
+
+void MainWindow::applySettings() {
+    if (m_settings == nullptr) {
+        return;
+    }
+    switch (m_settings->themeSource()) {
+    case app::ThemeSource::System:
+        ThemeManager::shared().setForcedPalette(std::nullopt);
+        break;
+    case app::ThemeSource::Dark:
+        ThemeManager::shared().setForcedPalette(true);
+        break;
+    case app::ThemeSource::Light:
+        ThemeManager::shared().setForcedPalette(false);
+        break;
+    }
+    ThemeManager::shared().setFontPointSizeOverride(m_settings->fontPointSize());
+
+    for (int index = 0; index < m_tabs->count(); ++index) {
+        if (auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index))) {
+            tab->setConfirmEveryWrite(m_settings->confirmEveryWrite());
+        }
     }
 }
 
@@ -743,6 +784,10 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
             icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment)));
     }
 
+    if (m_settings != nullptr) {
+        tab->setConfirmEveryWrite(m_settings->confirmEveryWrite());
+    }
+
     // While a statement runs, Run must be unavailable and Cancel available.
     // Deriving both from one signal is what stops them from disagreeing.
     connect(tab, &QueryTab::runningChanged, this, [this](bool) { m_commands.contextChanged(); });
@@ -914,6 +959,12 @@ void MainWindow::restoreWorkspace() {
         return;
     }
 
+    // Built once the workspace is usable, because that is where preferences
+    // live. Everything before this point runs on the defaults.
+    m_settings = std::make_unique<app::Settings>(m_workspace);
+    connect(m_settings.get(), &app::Settings::changed, this, &MainWindow::applySettings);
+    applySettings();
+
     const QByteArray geometry = m_workspace.layoutState(QStringLiteral("window.geometry"));
     if (!geometry.isEmpty()) {
         restoreGeometry(geometry);
@@ -929,7 +980,9 @@ void MainWindow::restoreWorkspace() {
     }
 
     int currentIndex = -1;
-    for (const app::TabState& tab : m_workspace.tabs()) {
+    const QList<app::TabState> savedTabs =
+        m_settings->restoreTabs() ? m_workspace.tabs() : QList<app::TabState>{};
+    for (const app::TabState& tab : savedTabs) {
         QueryTab* restored = addQueryTab(byId.value(tab.connectionId), tab.sql);
         restored->setCursorPosition(tab.cursorPosition);
         restored->restoreSplitterState(tab.splitterState);

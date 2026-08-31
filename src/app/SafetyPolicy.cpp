@@ -22,7 +22,9 @@ QString describe(const Classification& classification) {
 
 } // namespace
 
-SafetyDecision SafetyPolicy::evaluate(const db::ConnectionConfig& connection, const QString& sql) {
+SafetyDecision SafetyPolicy::evaluate(const db::ConnectionConfig& connection,
+                                      const QString& sql,
+                                      bool confirmEveryWrite) {
     SafetyDecision decision;
     const Classification classification = core::sql::classify(sql);
 
@@ -42,22 +44,23 @@ SafetyDecision SafetyPolicy::evaluate(const db::ConnectionConfig& connection, co
     const bool destructive = classification.kind == StatementKind::Destructive ||
                              classification.kind == StatementKind::Unknown;
 
+    // The two statements people write by accident. Neither is undoable outside
+    // a transaction, so both are worth interrupting for even in development --
+    // and `EXPLAIN ANALYZE <write>` joins them, because the user asked for a
+    // plan and is about to get an execution.
+    const bool anAccident =
+        classification.unqualifiedWrite || destructive || classification.executesDespiteExplain;
+
     QStringList reasons;
+    decision.requiresConfirmation =
+        production || confirmEveryWrite || anAccident || (staging && anAccident);
+
     if (production) {
         // Everything that is not a read, because that is exactly what the
         // connection dialog promises a production connection will do.
-        decision.requiresConfirmation = true;
         reasons.append(QObject::tr("%1 is marked as production.").arg(connection.name));
-    } else if (staging && (destructive || classification.unqualifiedWrite)) {
-        decision.requiresConfirmation = true;
+    } else if (staging && anAccident) {
         reasons.append(QObject::tr("%1 is marked as staging.").arg(connection.name));
-    } else if (classification.unqualifiedWrite || destructive ||
-               classification.executesDespiteExplain) {
-        // Even in development. An unqualified DELETE and a DROP are the two
-        // people write by accident, and neither is undoable outside a
-        // transaction. `EXPLAIN ANALYZE <write>` joins them because the user
-        // asked for a plan and is about to get an execution.
-        decision.requiresConfirmation = true;
     }
 
     if (!decision.requiresConfirmation) {

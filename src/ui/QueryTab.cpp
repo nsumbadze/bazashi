@@ -166,8 +166,8 @@ void QueryTab::run() {
 
     // Asked before anything is sent, and only where a prompt is rare enough to
     // still mean something. See app/SafetyPolicy.
-    const app::SafetyDecision safety =
-        app::SafetyPolicy::evaluate(m_connection->config(), span->submittedText);
+    const app::SafetyDecision safety = app::SafetyPolicy::evaluate(
+        m_connection->config(), span->submittedText, m_confirmEveryWrite);
     if (safety.requiresConfirmation && !confirmDangerousStatement(safety, span->submittedText)) {
         return;
     }

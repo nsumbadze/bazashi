@@ -131,6 +131,7 @@ stale and the menu lies about what is possible.
 | Cancel | `Esc` | the tab is running something |
 | Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
 | Roll back transaction | `Ctrl+Shift+Backspace` | the tab's connection is in a transaction |
+| Preferences… | `Ctrl+,` | always |
 | Command palette | `Ctrl+Shift+P` | always |
 
 Right-clicking in the sidebar acts on the node clicked, not on whatever was selected
@@ -163,6 +164,24 @@ be a lie.
 
 Quitting with an open transaction asks first and says what quitting does: dropping the
 connection rolls it back.
+
+### Preferences
+
+Short on purpose. Every preference is a decision the product declined to make, so each one
+has to earn its place by being something reasonable people genuinely disagree about — not
+by being easier than choosing.
+
+| | |
+|---|---|
+| Theme | follow the system theme (default), always dark, always light. The hint names the file actually in use, so the choice is not an abstraction. |
+| Interface size | *Automatic* means the resolved typography; a point size overrides it. |
+| Rows per page | how many rows a browsed table fetches at a time. |
+| Confirm every write | widens confirmations to ordinary writes everywhere. Off by default: a prompt people see constantly is one they stop reading. |
+| Reopen tabs on launch | on by default. |
+
+Changes apply as they are made rather than on an OK button — every one of them is visible
+immediately, so a preview and a commit would be the same thing twice. Close is the only
+button, because there is nothing to cancel.
 
 ## Production safety in the interface
 

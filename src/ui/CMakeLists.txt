@@ -13,6 +13,7 @@ add_library(bazashi_ui STATIC
     ResultTableModel.cpp
     SchemaTreeDelegate.cpp
     SchemaTreeModel.cpp
+    SettingsDialog.cpp
     SqlEditor.cpp
     StatusStrip.cpp
     SqlHighlighter.cpp

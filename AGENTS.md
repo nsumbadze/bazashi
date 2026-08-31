@@ -103,6 +103,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * **Never edit a shipped migration.** Every installed workspace has already run it and
   never will again; a new column means a new migration and a bumped
   `WorkspaceStore::kSchemaVersion`, with a test that opens a file at the old version.
+* **Preferences go through `app::Settings`, never `WorkspaceStore::setting()` directly.**
+  A key typed at a call site is a preference that silently reverts to its default, and a
+  default written at each call site is several defaults that drift apart. Every value is
+  range-checked on the way in *and* on the way out: a workspace can hold anything.
 * **There is no menu bar.** Every command becomes a window `QAction` (for its shortcut)
   and a palette row (for discovery). Do not add a `QMenuBar`; a test asserts its absence
   and asserts that no command lost its shortcut or its palette row.

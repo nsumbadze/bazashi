@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QObject>
+#include <QString>
+
+#include <cstdint>
+
+namespace bazashi::app {
+
+class WorkspaceStore;
+
+/// Which palette the interface uses.
+enum class ThemeSource : std::uint8_t {
+    /// Follow the Omarchy theme, falling back to the built-in dark palette
+    /// when there is not one. The default, because matching the desktop the
+    /// user already configured beats any opinion of ours.
+    System,
+    Dark,
+    Light,
+};
+
+[[nodiscard]] const char* toString(ThemeSource source) noexcept;
+[[nodiscard]] ThemeSource themeSourceFromString(QStringView text) noexcept;
+
+/// The preferences, typed, with their defaults in one place.
+///
+/// A settings *object* rather than scattered `setting("key")` calls: a typo in
+/// a key string is a preference that silently reverts to its default, and a
+/// default written at each call site is several defaults that drift apart.
+///
+/// Deliberately short. Every preference is a decision the product declined to
+/// make, so each one has to earn its place by being something reasonable
+/// people genuinely disagree about — not by being easier than choosing.
+class Settings : public QObject {
+    Q_OBJECT
+
+public:
+    /// Reads from the store. The store may be unusable, in which case the
+    /// defaults apply and nothing is written — the application still works, it
+    /// just will not remember.
+    explicit Settings(WorkspaceStore& store, QObject* parent = nullptr);
+
+    [[nodiscard]] ThemeSource themeSource() const noexcept { return m_themeSource; }
+    void setThemeSource(ThemeSource source);
+
+    /// Point size for the interface. 0 means "whatever the typography
+    /// resolved", which is what most people should leave it at.
+    [[nodiscard]] int fontPointSize() const noexcept { return m_fontPointSize; }
+    void setFontPointSize(int points);
+
+    /// Rows fetched per page when browsing a table.
+    [[nodiscard]] int browsePageSize() const noexcept { return m_browsePageSize; }
+    void setBrowsePageSize(int rows);
+
+    /// Ask before every write on a development connection, not just before the
+    /// two accidents. Off by default: a prompt people see constantly is a
+    /// prompt they stop reading, and then it protects nothing.
+    [[nodiscard]] bool confirmEveryWrite() const noexcept { return m_confirmEveryWrite; }
+    void setConfirmEveryWrite(bool confirm);
+
+    /// Restore the previous session's tabs on launch.
+    [[nodiscard]] bool restoreTabs() const noexcept { return m_restoreTabs; }
+    void setRestoreTabs(bool restore);
+
+    /// Lowest and highest values the interface should offer.
+    static constexpr int kMinFontPointSize = 7;
+    static constexpr int kMaxFontPointSize = 20;
+    static constexpr int kMinBrowsePageSize = 10;
+    static constexpr int kMaxBrowsePageSize = 5000;
+
+signals:
+    /// Something changed. One signal rather than one per preference: every
+    /// listener re-reads what it cares about, and a new preference does not
+    /// mean a new signal nobody connects to.
+    void changed();
+
+private:
+    void store(const QString& key, const QString& value);
+
+    WorkspaceStore& m_store;
+
+    ThemeSource m_themeSource = ThemeSource::System;
+    int m_fontPointSize = 0;
+    int m_browsePageSize = 200;
+    bool m_confirmEveryWrite = false;
+    bool m_restoreTabs = true;
+};
+
+} // namespace bazashi::app

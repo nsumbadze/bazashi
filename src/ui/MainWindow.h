@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "app/CommandRegistry.h"
+#include "app/Settings.h"
 #include "app/WorkspaceStore.h"
 #include "db/api/ConnectionConfig.h"
 
@@ -27,6 +28,7 @@ namespace bazashi::ui {
 class CommandPalette;
 class ConnectionDialog;
 class EmptyState;
+class SettingsDialog;
 class HeaderBar;
 class QueryTab;
 class SchemaTreeModel;
@@ -85,6 +87,7 @@ public slots:
     /// the current tab's connection when the sidebar has no selection.
     void editSelectedConnection();
     void showCommandPalette();
+    void showSettings();
     void closeCurrentTab();
     void nextTab();
     void previousTab();
@@ -103,6 +106,8 @@ private:
     void addTabForCurrentConnection();
     void updateWindowTitle();
     void updateHeader();
+    /// Pushes the preferences that change how things look into the theme.
+    void applySettings();
     [[nodiscard]] QString tabLabelFor(const app::Connection* connection) const;
     /// The connection the user is acting on: the sidebar selection first, the
     /// current tab second. Null when there is neither.
@@ -133,6 +138,7 @@ private:
     std::vector<app::Connection*> m_connections;
     std::unique_ptr<app::Connection> m_testConnection;
     app::WorkspaceStore m_workspace;
+    std::unique_ptr<app::Settings> m_settings;
     bool m_workspaceUsable = false;
 };
 

@@ -215,7 +215,36 @@ ThemeManager& ThemeManager::shared() {
     return *storage;
 }
 
+void ThemeManager::setForcedPalette(std::optional<bool> forceDark) {
+    if (forceDark == m_forcedDark) {
+        return;
+    }
+    m_forcedDark = forceDark;
+    reload();
+    apply();
+    emit themeChanged();
+}
+
+void ThemeManager::setFontPointSizeOverride(int points) {
+    if (points == m_fontPointSizeOverride) {
+        return;
+    }
+    m_fontPointSizeOverride = points;
+    apply();
+    emit themeChanged();
+}
+
 void ThemeManager::reload() {
+    // An explicit choice wins over the system theme, and says so by not
+    // reading it at all: a forced palette that still followed the file would
+    // change under the user the next time they switched Omarchy theme.
+    if (m_forcedDark.has_value()) {
+        m_palette = *m_forcedDark ? builtInDark() : builtInLight();
+        m_usingSystemTheme = false;
+        m_sourcePath.clear();
+        return;
+    }
+
     const QString directory = omarchyThemeDirectory();
     const QString colorsPath = directory + QStringLiteral("/colors.toml");
 
@@ -531,7 +560,8 @@ QStatusBar::item { border: none; }
                .arg(hex(p.surfaceAlt),
                     type.monoFamily,
                     type.uiFamily,
-                    QString::number(type.basePointSize)) +
+                    QString::number(m_fontPointSizeOverride > 0 ? m_fontPointSizeOverride
+                                                                : type.basePointSize)) +
            images;
 }
 

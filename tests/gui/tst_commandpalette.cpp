@@ -190,6 +190,9 @@ void TestCommandPalette::theFilterRanksTheBestMatchFirst() {
     palette->setFilter(QStringLiteral("new conn"));
     QCOMPARE(palette->currentCommandId(), QStringLiteral("connection.new"));
 
+    palette->setFilter(QStringLiteral("pref"));
+    QCOMPARE(palette->currentCommandId(), QStringLiteral("view.settings"));
+
     palette->setFilter(QStringLiteral("quit"));
     QCOMPARE(palette->currentCommandId(), QStringLiteral("connection.quit"));
 }

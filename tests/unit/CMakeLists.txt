@@ -52,3 +52,7 @@ bazashi_add_test(NAME tst_safetypolicy LABEL unit
 bazashi_add_test(NAME tst_tablequery LABEL unit
     SOURCES tst_tablequery.cpp
     LIBS bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_settings LABEL unit
+    SOURCES tst_settings.cpp
+    LIBS bazashi_app bazashi_db bazashi_core SQLite::SQLite3)

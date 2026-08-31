@@ -6,6 +6,7 @@
 #include <QString>
 
 #include <memory>
+#include <optional>
 
 #include "db/api/ConnectionConfig.h"
 
@@ -114,6 +115,14 @@ public:
 
     [[nodiscard]] QString sourcePath() const { return m_sourcePath; }
 
+    /// Forces a palette regardless of what the system theme says. An empty
+    /// optional goes back to following it. Set from preferences.
+    void setForcedPalette(std::optional<bool> forceDark);
+
+    /// Point size for the interface, overriding the resolved default. 0 goes
+    /// back to it.
+    void setFontPointSizeOverride(int points);
+
     /// Applies the palette and the generated stylesheet to the application.
     void apply();
 
@@ -154,6 +163,9 @@ private:
     /// directory, what it resolves to, its colours file, and the parent the
     /// theme symlink lives in.
     void refreshWatchPaths();
+
+    std::optional<bool> m_forcedDark;
+    int m_fontPointSizeOverride = 0;
 
     Palette m_palette;
     bool m_usingSystemTheme = false;

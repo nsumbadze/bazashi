@@ -46,6 +46,11 @@ public:
 
     void applyTheme();
 
+    /// From preferences: widen confirmations to every write. Pushed in rather
+    /// than read from a singleton, so a tab has no opinion about where the
+    /// setting lives.
+    void setConfirmEveryWrite(bool confirm) { m_confirmEveryWrite = confirm; }
+
 public slots:
     void run();
     void cancel();
@@ -70,6 +75,7 @@ private:
     StatusStrip* m_status = nullptr;
     QSplitter* m_splitter = nullptr;
 
+    bool m_confirmEveryWrite = false;
     quint64 m_executionId = 0;
     core::QuerySourceSpan m_span;
 };
