@@ -129,6 +129,11 @@ public:
     /// was refused before anything was sent.
     bool applyChanges(const db::ChangeSet& changes);
 
+    /// The statements `applyChanges` would send, without sending them. For the
+    /// preview: the interface shows what will run, and asking the same layer
+    /// that would run it is what keeps the two from drifting apart.
+    [[nodiscard]] static db::EditPlan previewChanges(const db::ChangeSet& changes);
+
     [[nodiscard]] bool isApplyingChanges() const noexcept { return m_editStage != EditStage::Idle; }
 
     // --- schema browsing ---------------------------------------------------

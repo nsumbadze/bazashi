@@ -3,6 +3,8 @@
 
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -10,6 +12,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -17,6 +20,7 @@
 #include <array>
 
 #include "app/Connection.h"
+#include "app/SchemaCatalog.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/Theme.h"
@@ -105,15 +109,52 @@ TableTab::TableTab(app::Connection* connection,
     m_status = new QLabel(this);
     m_status->setObjectName(QStringLiteral("browseStatus"));
 
+    // Only present when there is something unsaved. A permanent bar with
+    // "0 changes" in it is a row of chrome that never says anything.
+    m_editBar = new QWidget(this);
+    m_editBar->setObjectName(QStringLiteral("browseEditBar"));
+    m_editSummary = new QLabel(m_editBar);
+    m_editPreview = new QPushButton(tr("Preview SQL"), m_editBar);
+    m_editApply = new QPushButton(tr("Apply"), m_editBar);
+    m_editDiscard = new QPushButton(tr("Discard"), m_editBar);
+
+    auto* editLayout = new QHBoxLayout(m_editBar);
+    editLayout->setContentsMargins(10, 5, 8, 5);
+    editLayout->setSpacing(6);
+    editLayout->addWidget(m_editSummary);
+    editLayout->addStretch(1);
+    editLayout->addWidget(m_editPreview);
+    editLayout->addWidget(m_editDiscard);
+    editLayout->addWidget(m_editApply);
+    m_editBar->hide();
+
+    connect(m_editPreview, &QPushButton::clicked, this, &TableTab::showEditPreview);
+    connect(m_editApply, &QPushButton::clicked, this, &TableTab::applyPendingEdits);
+    connect(m_editDiscard, &QPushButton::clicked, this, &TableTab::discardPendingEdits);
+    connect(
+        m_model, &ResultTableModel::pendingChangesChanged, this, [this](int) { refreshEditBar(); });
+
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addLayout(header);
     buildFilterBar(layout);
     layout->addWidget(m_grid, 1);
+    layout->addWidget(m_editBar);
     layout->addWidget(m_status);
 
     if (m_connection != nullptr) {
+        connect(m_connection, &app::Connection::editsApplied, this, [this](int rows) {
+            m_model->discardEdits();
+            m_status->setText(tr("Saved %n change(s).", nullptr, rows));
+            refresh();
+        });
+        connect(m_connection, &app::Connection::editsFailed, this, [this](const core::Error& e) {
+            // The edits are kept. Discarding the user's work because the
+            // server refused it would be the worst possible response.
+            m_status->setText(e.toDisplayString());
+            refreshEditBar();
+        });
         connect(m_connection, &app::Connection::resultStarted, this, &TableTab::onResultStarted);
         connect(m_connection, &app::Connection::rowsChunk, this, &TableTab::onRowsChunk);
         connect(m_connection, &app::Connection::resultFinished, this, &TableTab::onResultFinished);
@@ -267,6 +308,13 @@ void TableTab::refresh() {
 
     // Asked for once. The keys do not change while a tab is open, and asking
     // again on every page would be a catalog query per click of Next.
+    // The primary key decides whether this grid can be edited at all, so it is
+    // fetched once alongside the foreign keys.
+    if (m_identityColumns.isEmpty() && m_columnExecution == 0) {
+        m_columnChunks.clear();
+        m_columnExecution = m_connection->requestColumns(m_query.schema, m_query.relation);
+    }
+
     if (m_foreignKeys.isEmpty() && m_foreignKeyExecution == 0) {
         m_foreignKeyChunks.clear();
         m_foreignKeyExecution = m_connection->requestForeignKeys(m_query.schema, m_query.relation);
@@ -333,6 +381,10 @@ void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
         m_foreignKeyChunks.append(chunk);
         return;
     }
+    if (id == m_columnExecution) {
+        m_columnChunks.append(chunk);
+        return;
+    }
     if (id == m_countExecution) {
         // One row, one column: the total.
         bool ok = false;
@@ -349,6 +401,24 @@ void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
 }
 
 void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
+    if (id == m_columnExecution) {
+        m_columnExecution = 0;
+        if (!summary.error.isError()) {
+            m_identityColumns.clear();
+            for (const app::ColumnInfo& column : app::parseColumns(m_columnChunks)) {
+                if (column.isPrimaryKey) {
+                    m_identityColumns.append(column.name);
+                }
+            }
+            // Read-only connections stay read-only here too. The server would
+            // refuse the write anyway; offering an editable cell that cannot
+            // be saved is a promise the connection has already declined.
+            const bool editable = !m_identityColumns.isEmpty() && !m_connection->config().readOnly;
+            m_model->setEditable(editable, m_identityColumns);
+        }
+        m_columnChunks.clear();
+        return;
+    }
     if (id == m_foreignKeyExecution) {
         m_foreignKeyExecution = 0;
         // A catalog query that failed costs the user the jump, not the page.
@@ -434,6 +504,87 @@ void TableTab::updatePagingLabel() {
     m_activeFilters->setText(active.isEmpty() ? QString() : active.join(QStringLiteral("  ·  ")));
     m_activeFilters->setVisible(!active.isEmpty());
     m_filterClear->setEnabled(!m_query.filters.isEmpty());
+}
+
+int TableTab::pendingEditCount() const {
+    return m_model->pendingCount();
+}
+
+void TableTab::refreshEditBar() {
+    const int count = m_model->pendingCount();
+    m_editBar->setVisible(count > 0);
+    m_editSummary->setText(tr("%n unsaved change(s)", nullptr, count));
+
+    // Apply is off while a set is already going out: sending a second set
+    // against rows the first is rewriting is how two half-applied edits meet.
+    const bool busy = m_connection != nullptr && m_connection->isApplyingChanges();
+    m_editApply->setEnabled(count > 0 && !busy);
+    m_editPreview->setEnabled(count > 0);
+    m_editDiscard->setEnabled(count > 0 && !busy);
+}
+
+void TableTab::discardPendingEdits() {
+    m_model->discardEdits();
+    refreshEditBar();
+}
+
+void TableTab::applyPendingEdits() {
+    if (m_connection == nullptr || m_model->pendingCount() == 0) {
+        return;
+    }
+    const db::ChangeSet changes = m_model->pendingChanges(m_query.schema, m_query.relation);
+    if (changes.isEmpty()) {
+        return;
+    }
+    m_status->setText(tr("Saving\u2026"));
+    static_cast<void>(m_connection->applyChanges(changes));
+    refreshEditBar();
+}
+
+void TableTab::showEditPreview() {
+    const db::ChangeSet changes = m_model->pendingChanges(m_query.schema, m_query.relation);
+    const db::EditPlan plan = app::Connection::previewChanges(changes);
+
+    QString text;
+    if (!plan.isUsable()) {
+        text = tr("These changes cannot be applied: %1.")
+                   .arg(QString::fromUtf8(db::toString(plan.refusal)));
+    } else {
+        // The values are shown beside the statement rather than pasted into
+        // it. Interpolating them for display would show SQL that is not the
+        // SQL being run, which is the one thing a preview must not do.
+        QStringList blocks;
+        blocks.reserve(plan.statements.size());
+        for (const db::BoundStatement& statement : plan.statements) {
+            QString block = statement.sql + QStringLiteral(";");
+            for (int i = 0; i < statement.parameters.size(); ++i) {
+                const auto& parameter = statement.parameters.at(i);
+                block += QStringLiteral("\n  $%1 = %2")
+                             .arg(i + 1)
+                             .arg(parameter.has_value()
+                                      ? QStringLiteral("'%1'").arg(QString::fromUtf8(*parameter))
+                                      : QStringLiteral("NULL"));
+            }
+            blocks.append(block);
+        }
+        text = blocks.join(QStringLiteral("\n\n"));
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Changes to apply"));
+    auto* view = new QPlainTextEdit(text, &dialog);
+    view->setReadOnly(true);
+    QFont mono(Typography::shared().monoFamily);
+    view->setFont(mono);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(view);
+    layout->addWidget(buttons);
+    dialog.resize(680, 420);
+    dialog.exec();
 }
 
 void TableTab::applyTheme() {

@@ -47,6 +47,13 @@ public:
     void addConnection(app::Connection* connection);
     void removeConnection(app::Connection* connection);
 
+    /// Forgets everything loaded under a connection so it is fetched again.
+    ///
+    /// The tree loads lazily and never re-asks, which means a table created
+    /// since the schema was expanded is invisible until a restart. This is how
+    /// the user says "look again".
+    void refreshConnection(app::Connection* connection);
+
     /// The connection a node belongs to, for acting on a selection.
     [[nodiscard]] app::Connection* connectionForIndex(const QModelIndex& index) const;
 

@@ -27,6 +27,7 @@ class TestSchemaTree : public QObject {
 private slots:
     void init();
     void cleanup();
+    void refreshingForgetsWhatWasLoadedSoItIsFetchedAgain();
 
     void nothingIsReadUntilANodeIsExpanded();
     void schemasLoadOnExpandingAConnection();
@@ -247,6 +248,25 @@ void TestSchemaTree::modelSatisfiesTheItemModelContract() {
                                     QAbstractItemModelTester::FailureReportingMode::Fatal);
     const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
     expandAndWait(m_model->index(0, 0, connectionIndex));
+    QVERIFY(m_model->rowCount(connectionIndex) > 0);
+}
+
+void TestSchemaTree::refreshingForgetsWhatWasLoadedSoItIsFetchedAgain() {
+    // The tree loads lazily and never re-asks, so a table created since a
+    // schema was expanded is invisible until a restart. Refresh is how the
+    // user says "look again", and this checks it actually re-queries rather
+    // than redrawing what it already had.
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    QVERIFY(m_model->rowCount(connectionIndex) > 0);
+    const int queriesAfterFirstLoad = m_model->catalogQueryCount();
+
+    m_model->refreshConnection(m_connection.get());
+    QCOMPARE(m_model->rowCount(connectionIndex), 0);
+
+    // Expanding it again asks the server again.
+    static_cast<void>(expandAndWait(m_model->index(0, 0)));
+    QVERIFY2(m_model->catalogQueryCount() > queriesAfterFirstLoad,
+             "refreshing did not cause a new catalog query");
     QVERIFY(m_model->rowCount(connectionIndex) > 0);
 }
 

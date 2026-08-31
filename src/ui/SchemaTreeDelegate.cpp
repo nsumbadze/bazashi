@@ -47,7 +47,12 @@ void SchemaTreeDelegate::paint(QPainter* painter,
     painter->save();
     painter->setPen(Qt::NoPen);
     if (selected) {
-        painter->fillRect(opt.rect, palette.surfaceAlt);
+        // The accent at low alpha rather than surfaceAlt: on some themes the
+        // alternating-row colour is nearly the background, and a selected row
+        // that cannot be told from an unselected one is not a selection.
+        QColor wash = palette.accent;
+        wash.setAlpha(56);
+        painter->fillRect(opt.rect, wash);
         painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 2, opt.rect.height()),
                           palette.accent);
     } else if (hovered) {

@@ -234,6 +234,29 @@ void MainWindow::registerCommands() {
                            .isEnabled = [this] { return selectedConnection() != nullptr; },
                            .invoke = [this] { editSelectedConnection(); }});
 
+    m_commands.add(Command{.id = QStringLiteral("connection.refresh"),
+                           .title = tr("Refresh schema"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = QStringLiteral("F5"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && connection->isOpen();
+                               },
+                           .invoke =
+                               [this] {
+                                   // The tree loads lazily and never re-asks,
+                                   // so a table created since a schema was
+                                   // expanded is invisible until a restart.
+                                   if (app::Connection* connection = selectedConnection()) {
+                                       m_schemaModel->refreshConnection(connection);
+                                       statusBar()->showMessage(
+                                           tr("Reloading %1\u2026").arg(connection->config().name),
+                                           4000);
+                                   }
+                               }});
+
     m_commands.add(Command{.id = QStringLiteral("connection.databases"),
                            .title = tr("Open another database\u2026"),
                            .category = CommandCategory::Connection,
@@ -735,6 +758,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
 
     addCommand(QStringLiteral("query.newConsole"));
     menu.addSeparator();
+    addCommand(QStringLiteral("connection.refresh"));
     addCommand(QStringLiteral("connection.databases"));
     addCommand(QStringLiteral("connection.properties"));
     addCommand(QStringLiteral("connection.remove"));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QStringList>
 #include <QWidget>
 
 #include "app/SchemaCatalog.h"
@@ -72,6 +73,15 @@ public:
 
     void applyTheme();
 
+    /// Applies the queued edits. Exposed so tests drive the same path the
+    /// Apply button does.
+    void applyPendingEdits();
+    void discardPendingEdits();
+    [[nodiscard]] int pendingEditCount() const;
+    /// The columns that address a row, empty when the relation has no primary
+    /// key -- which is also what makes the grid read-only.
+    [[nodiscard]] QStringList identityColumns() const { return m_identityColumns; }
+
 signals:
     void titleHintChanged(const QString& hint);
 
@@ -96,6 +106,8 @@ private:
     void onResultFinished(quint64 id, const db::CommandSummary& summary);
     void applyPendingFilter();
     void showCellMenu(const QPoint& position);
+    void showEditPreview();
+    void refreshEditBar();
     void announceIfSettled();
     void updatePagingLabel();
     void refreshColumnChoices();
@@ -109,6 +121,9 @@ private:
     bool m_pageOutstanding = false;
     bool m_countOutstanding = false;
     quint64 m_foreignKeyExecution = 0;
+    quint64 m_columnExecution = 0;
+    QList<db::ResultChunkPtr> m_columnChunks;
+    QStringList m_identityColumns;
     QList<app::ForeignKeyInfo> m_foreignKeys;
     QList<db::ResultChunkPtr> m_foreignKeyChunks;
     QString m_countText;
@@ -126,6 +141,11 @@ private:
     ResultGrid* m_grid = nullptr;
     ResultTableModel* m_model = nullptr;
     QLabel* m_status = nullptr;
+    QWidget* m_editBar = nullptr;
+    QLabel* m_editSummary = nullptr;
+    QPushButton* m_editPreview = nullptr;
+    QPushButton* m_editApply = nullptr;
+    QPushButton* m_editDiscard = nullptr;
 };
 
 } // namespace bazashi::ui

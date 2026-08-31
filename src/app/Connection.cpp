@@ -272,6 +272,10 @@ void Connection::pumpMetadataQueue() {
         session, [session, request] { session->execute(request); }, Qt::QueuedConnection);
 }
 
+db::EditPlan Connection::previewChanges(const db::ChangeSet& changes) {
+    return db::pg::planEdits(changes);
+}
+
 bool Connection::applyChanges(const db::ChangeSet& changes) {
     if (m_editStage != EditStage::Idle) {
         return false;

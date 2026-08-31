@@ -80,7 +80,9 @@ public:
         painter->save();
         painter->setPen(Qt::NoPen);
         if (selected) {
-            painter->fillRect(opt.rect, palette.surfaceAlt);
+            QColor wash = palette.accent;
+            wash.setAlpha(56);
+            painter->fillRect(opt.rect, wash);
             painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 2, opt.rect.height()),
                               palette.accent);
         } else if (hovered && enabled) {

@@ -80,6 +80,29 @@ void SchemaTreeModel::removeConnection(app::Connection* connection) {
     }
 }
 
+void SchemaTreeModel::refreshConnection(app::Connection* connection) {
+    for (std::size_t row = 0; row < m_root->children.size(); ++row) {
+        Node* node = m_root->children[row].get();
+        if (node->connection != connection) {
+            continue;
+        }
+
+        const QModelIndex index = createIndex(static_cast<int>(row), 0, node);
+        if (!node->children.empty()) {
+            // Pending loads under these nodes hold raw pointers that are about
+            // to dangle. Dropping them first is what keeps a reply arriving
+            // mid-refresh from writing into freed nodes.
+            forgetPendingUnder(node);
+            beginRemoveRows(index, 0, static_cast<int>(node->children.size()) - 1);
+            node->children.clear();
+            endRemoveRows();
+        }
+        node->loaded = false;
+        node->loading = false;
+        return;
+    }
+}
+
 void SchemaTreeModel::wireConnection(app::Connection* connection) {
     // Renaming a connection or changing its icon has to show up here without
     // rebuilding the tree, which would collapse everything the user expanded.

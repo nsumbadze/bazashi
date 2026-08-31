@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QSignalSpy>
+#include <QTableView>
 #include <QTest>
 
 #include "../integration/PgTestFixture.h"
@@ -35,6 +36,9 @@ private slots:
     void aForeignKeyCanBeFollowedToTheRowItReferences();
     void aCompositeKeyIsNotOfferedAsFollowable();
     void theServersDatabasesCanBeListed();
+    void aTableWithAPrimaryKeyBecomesEditable();
+    void anEditIsQueuedThenAppliedAndVisibleAfterwards();
+    void aReadOnlyConnectionIsNotEditable();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -355,6 +359,100 @@ void TestBrowse::theServersDatabasesCanBeListed() {
         }
     }
     QVERIFY2(sawOurs, "the connected database was missing from the list");
+}
+
+void TestBrowse::aTableWithAPrimaryKeyBecomesEditable() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+
+    // The identity arrives with the column catalog query, separately from the
+    // page, so it is waited for rather than assumed.
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->identityColumns().isEmpty(), 20000);
+    QCOMPARE(tab->identityColumns(), QStringList{QStringLiteral("id")});
+}
+
+void TestBrowse::anEditIsQueuedThenAppliedAndVisibleAfterwards() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    // A table of its own, because this one writes.
+    QSignalSpy setup(connection, &app::Connection::resultFinished);
+    const QString ddl = QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS app.browse_edit (id int PRIMARY KEY, note text)");
+    core::QuerySourceSpan span;
+    span.submittedText = ddl;
+    span.editorLengthUtf16 = static_cast<int>(ddl.size());
+    connection->execute(ddl, span);
+    QVERIFY(test::waitForCount(setup, 1, 20000));
+
+    const QString seed = QStringLiteral("INSERT INTO app.browse_edit VALUES (1,'before') "
+                                        "ON CONFLICT (id) DO UPDATE SET note = 'before'");
+    span.submittedText = seed;
+    span.editorLengthUtf16 = static_cast<int>(seed.size());
+    connection->execute(seed, span);
+    QVERIFY(test::waitForCount(setup, 2, 20000));
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("browse_edit"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->identityColumns().isEmpty(), 20000);
+
+    auto* grid = tab->findChild<QTableView*>();
+    QVERIFY(grid != nullptr);
+    QAbstractItemModel* model = grid->model();
+    QVERIFY(model->rowCount() > 0);
+
+    // Column 1 is `note`; editing it queues rather than writing.
+    QVERIFY(model->setData(model->index(0, 1), QStringLiteral("after"), Qt::EditRole));
+    QCOMPARE(tab->pendingEditCount(), 1);
+    QCOMPARE(model->index(0, 1).data(Qt::DisplayRole).toString(), QStringLiteral("after"));
+
+    QSignalSpy applied(connection, &app::Connection::editsApplied);
+    tab->applyPendingEdits();
+    QVERIFY(test::waitForCount(applied, 1, 20000));
+    QCOMPARE(applied.at(0).at(0).toInt(), 1);
+
+    // The queue is empty and the grid re-read the row from the server.
+    QTRY_COMPARE_WITH_TIMEOUT(tab->pendingEditCount(), 0, 20000);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        model->index(0, 1).data(Qt::DisplayRole).toString(), QStringLiteral("after"), 20000);
+
+    const QString cleanup = QStringLiteral("DROP TABLE IF EXISTS app.browse_edit");
+    span.submittedText = cleanup;
+    span.editorLengthUtf16 = static_cast<int>(cleanup.size());
+    connection->execute(cleanup, span);
+}
+
+void TestBrowse::aReadOnlyConnectionIsNotEditable() {
+    // The server would refuse the write anyway. Offering an editable cell that
+    // cannot be saved is a promise the connection has already declined.
+    ui::MainWindow window;
+    db::ConnectionConfig config = test::configFromDsn();
+    config.name = QStringLiteral("read only");
+    config.readOnly = true;
+
+    app::Connection* connection = window.addConnection(config, test::passwordFromDsn());
+    QSignalSpy opened(connection, &app::Connection::opened);
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->identityColumns().isEmpty(), 20000);
+
+    auto* grid = tab->findChild<QTableView*>();
+    QVERIFY(grid != nullptr);
+    QVERIFY2(!grid->model()->flags(grid->model()->index(0, 1)).testFlag(Qt::ItemIsEditable),
+             "a read-only connection offered an editable cell");
 }
 
 int main(int argc, char** argv) {
