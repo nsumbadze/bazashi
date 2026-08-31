@@ -14,6 +14,7 @@
 #include "db/api/ConnectionConfig.h"
 #include "db/api/QueryEvents.h"
 #include "db/api/ResultChunk.h"
+#include "db/api/TableQuery.h"
 
 class QThread;
 
@@ -94,6 +95,24 @@ public:
     /// Runs a catalog query on the metadata session, which never queues behind
     /// user statements.
     quint64 executeMetadata(const QString& sql);
+
+    /// A catalog-or-count query with bound parameters, on the metadata
+    /// session. The browse view's row count runs here so it does not queue
+    /// behind the page of rows it is counting.
+    quint64 executeMetadataBound(const QString& sql, QList<std::optional<QByteArray>> parameters);
+
+    // --- browsing ----------------------------------------------------------
+    //
+    // The browse view describes a page and asks for it. Composing the SQL is
+    // this side of the adapter boundary because the quoting, the paging syntax
+    // and the pattern-escaping are all engine specific -- and because the
+    // layering test will not let the interface reach into db/pg to do it.
+
+    /// Runs one page of a relation on the query session.
+    quint64 browsePage(const db::TableQuery& query);
+
+    /// Counts the rows the same filters match, on the metadata session.
+    quint64 browseCount(const db::TableQuery& query);
 
     // --- schema browsing ---------------------------------------------------
     //

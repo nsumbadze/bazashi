@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QPalette>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
@@ -27,6 +28,15 @@ constexpr int kCategoryRole = Qt::UserRole + 2;
 constexpr int kShortcutRole = Qt::UserRole + 3;
 constexpr int kPositionsRole = Qt::UserRole + 4;
 constexpr int kEnabledRole = Qt::UserRole + 5;
+
+/// Halfway between a colour and what is behind it. Disabled text has to stay
+/// readable: a shortcut nobody can read is a shortcut nobody learns.
+QColor dimmed(const QColor& color, const QColor& behind) {
+    const auto mix = [](int a, int b) { return (a + b) / 2; };
+    return {mix(color.red(), behind.red()),
+            mix(color.green(), behind.green()),
+            mix(color.blue(), behind.blue())};
+}
 
 struct Candidate {
     const app::Command* command = nullptr;
@@ -47,7 +57,7 @@ public:
     [[nodiscard]] QSize sizeHint(const QStyleOptionViewItem& option,
                                  const QModelIndex& index) const override {
         QSize size = QStyledItemDelegate::sizeHint(option, index);
-        size.setHeight(QFontMetrics(option.font).height() + 12);
+        size.setHeight(QFontMetrics(option.font).height() + 14);
         return size;
     }
 
@@ -58,31 +68,59 @@ public:
         initStyleOption(&opt, index);
         opt.text.clear(); // The text is drawn below, run by run.
 
-        QStyle* style = opt.widget != nullptr ? opt.widget->style() : QApplication::style();
-        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
-
         const Palette& palette = ThemeManager::shared().palette();
         const bool enabled = index.data(kEnabledRole).toBool();
         const bool selected = (opt.state & QStyle::State_Selected) != 0;
+        const bool hovered = (opt.state & QStyle::State_MouseOver) != 0;
 
-        QColor textColor = palette.foreground;
-        if (!enabled) {
-            textColor = palette.muted;
-        } else if (selected) {
-            textColor = palette.selectionForeground;
+        // The theme's selection colour is chosen for text selection in an
+        // editor and can be a pale block that dominates a list. A row here is
+        // marked by an accent bar and a shade of the surface instead, which
+        // reads as "this one" in every theme rather than only in dark ones.
+        painter->save();
+        painter->setPen(Qt::NoPen);
+        if (selected) {
+            painter->fillRect(opt.rect, palette.surfaceAlt);
+            painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 2, opt.rect.height()),
+                              palette.accent);
+        } else if (hovered && enabled) {
+            painter->fillRect(opt.rect, palette.surface);
         }
+        painter->restore();
+
+        QColor titleColor = enabled ? palette.foreground : palette.muted;
         const QColor matchColor = enabled ? palette.accent : palette.muted;
 
-        const QRect content = opt.rect.adjusted(10, 0, -10, 0);
+        const QRect content = opt.rect.adjusted(14, 0, -12, 0);
         const QFontMetrics metrics(opt.font);
 
-        // Category first, in muted text: two commands can share a title
-        // across categories, and the category is what tells them apart.
-        const QString category = index.data(kCategoryRole).toString() + QStringLiteral("  ");
-        painter->setPen(palette.muted);
-        painter->drawText(content, Qt::AlignLeft | Qt::AlignVCenter, category);
+        // The shortcut and the category are right-aligned, so every title
+        // starts at the same x. A category column on the left made the titles
+        // ragged, which is the one thing a list you scan must not be.
+        int right = content.right();
+        const QString shortcut = index.data(kShortcutRole).toString();
+        if (!shortcut.isEmpty()) {
+            QFont mono = opt.font;
+            mono.setFamily(Typography::shared().monoFamily);
+            painter->setFont(mono);
+            painter->setPen(enabled ? palette.muted : dimmed(palette.muted, palette.surface));
+            const int width = QFontMetrics(mono).horizontalAdvance(shortcut);
+            painter->drawText(QRect(right - width, content.top(), width, content.height()),
+                              Qt::AlignRight | Qt::AlignVCenter,
+                              shortcut);
+            right -= width + 18;
+        }
 
-        int x = content.left() + metrics.horizontalAdvance(category);
+        const QString category = index.data(kCategoryRole).toString();
+        if (!category.isEmpty()) {
+            painter->setFont(opt.font);
+            painter->setPen(palette.muted);
+            const int width = metrics.horizontalAdvance(category);
+            painter->drawText(QRect(right - width, content.top(), width, content.height()),
+                              Qt::AlignRight | Qt::AlignVCenter,
+                              category);
+            right -= width + 18;
+        }
 
         const QString title = index.data(kTitleRole).toString();
         const QVariantList raw = index.data(kPositionsRole).toList();
@@ -94,6 +132,8 @@ public:
 
         QFont bold = opt.font;
         bold.setBold(true);
+        int x = content.left();
+        const int available = right - x;
         int cursor = 0;
         for (qsizetype position : positions) {
             if (position < cursor || position >= title.size()) {
@@ -101,8 +141,8 @@ public:
             }
             const QString plain = title.mid(cursor, position - cursor);
             painter->setFont(opt.font);
-            painter->setPen(textColor);
-            painter->drawText(QRect(x, content.top(), content.right() - x, content.height()),
+            painter->setPen(titleColor);
+            painter->drawText(QRect(x, content.top(), available, content.height()),
                               Qt::AlignLeft | Qt::AlignVCenter,
                               plain);
             x += metrics.horizontalAdvance(plain);
@@ -110,7 +150,7 @@ public:
             painter->setFont(bold);
             painter->setPen(matchColor);
             const QString matched = title.mid(position, 1);
-            painter->drawText(QRect(x, content.top(), content.right() - x, content.height()),
+            painter->drawText(QRect(x, content.top(), available, content.height()),
                               Qt::AlignLeft | Qt::AlignVCenter,
                               matched);
             x += QFontMetrics(bold).horizontalAdvance(matched);
@@ -118,17 +158,10 @@ public:
         }
 
         painter->setFont(opt.font);
-        painter->setPen(textColor);
-        const QString tail = title.mid(cursor);
-        painter->drawText(QRect(x, content.top(), content.right() - x, content.height()),
+        painter->setPen(titleColor);
+        painter->drawText(QRect(x, content.top(), qMax(0, right - x), content.height()),
                           Qt::AlignLeft | Qt::AlignVCenter,
-                          tail);
-
-        const QString shortcut = index.data(kShortcutRole).toString();
-        if (!shortcut.isEmpty()) {
-            painter->setPen(palette.muted);
-            painter->drawText(content, Qt::AlignRight | Qt::AlignVCenter, shortcut);
-        }
+                          title.mid(cursor));
     }
 };
 
@@ -155,6 +188,11 @@ CommandPalette::CommandPalette(app::CommandRegistry& registry, QWidget* parent)
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText(tr("Type a command…"));
     m_search->setObjectName(QStringLiteral("paletteSearch"));
+    // The field's colours come from its QPalette, not from the stylesheet: a
+    // stylesheet `color:` on a QLineEdit overrides the placeholder colour too,
+    // which draws the placeholder in the text colour against a background it
+    // matches -- which is to say invisibly.
+    applySearchColours();
     layout->addWidget(m_search);
 
     m_list = new QListWidget(this);
@@ -184,13 +222,21 @@ CommandPalette::CommandPalette(app::CommandRegistry& registry, QWidget* parent)
         }
     });
 
-    resize(560, 360);
+    resize(600, 380);
 }
 
 void CommandPalette::openPalette() {
     m_search->clear();
     rebuild();
     applyTheme();
+
+    // Sized to whole rows. A list that ends halfway through one looks like it
+    // failed to finish drawing rather than like it scrolls.
+    const int rowHeight =
+        m_list->count() > 0 ? m_list->sizeHintForRow(0) : QFontMetrics(font()).height() + 14;
+    const int searchHeight = m_search->sizeHint().height();
+    const int rows = qBound(1, m_list->count(), 11);
+    resize(600, searchHeight + (rows * rowHeight) + 4);
 
     if (QWidget* anchor = parentWidget()) {
         const QPoint topLeft = anchor->mapToGlobal(QPoint(0, 0));
@@ -347,18 +393,35 @@ void CommandPalette::keyPressEvent(QKeyEvent* event) {
     QDialog::keyPressEvent(event);
 }
 
+void CommandPalette::applySearchColours() {
+    const Palette& theme = ThemeManager::shared().palette();
+    QPalette colours = m_search->palette();
+    colours.setColor(QPalette::Text, theme.foreground);
+    colours.setColor(QPalette::PlaceholderText, theme.muted);
+    m_search->setPalette(colours);
+}
+
 void CommandPalette::applyTheme() {
     const Palette& palette = ThemeManager::shared().palette();
-    setStyleSheet(QStringLiteral("QDialog#commandPalette { background: %1; border: 1px solid %2; }"
-                                 "QLineEdit#paletteSearch { background: %3; color: %4; "
-                                 "border: none; border-bottom: 1px solid %2; padding: 10px; }"
-                                 "QListWidget#paletteList { background: %1; border: none; }"
-                                 "QLabel#paletteEmpty { color: %5; padding: 24px; }")
-                      .arg(palette.surface.name(),
-                           palette.border.name(),
-                           palette.background.name(),
-                           palette.foreground.name(),
-                           palette.muted.name()));
+    const Typography& type = Typography::shared();
+
+    // An accent border rather than a hairline: this is a panel floating over
+    // the window, and a border that matches the window's own edges leaves it
+    // looking like a hole rather than something in front.
+    setStyleSheet(
+        QStringLiteral("QDialog#commandPalette { background: %1; border: 1px solid %6; }"
+                       "QLineEdit#paletteSearch { background: %1; font-size: %7pt; "
+                       "border: none; border-bottom: 1px solid %2; padding: 12px 14px; }"
+                       "QListWidget#paletteList { background: %1; border: none; outline: none; }"
+                       "QLabel#paletteEmpty { color: %5; padding: 28px; }")
+            .arg(palette.surface.name(),
+                 palette.border.name(),
+                 palette.background.name(),
+                 palette.foreground.name(),
+                 palette.muted.name(),
+                 palette.accent.name())
+            .arg(type.basePointSize + 2));
+    applySearchColours();
     m_list->viewport()->update();
 }
 

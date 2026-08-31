@@ -29,6 +29,7 @@ class CommandPalette;
 class ConnectionDialog;
 class EmptyState;
 class SettingsDialog;
+class TableTab;
 class HeaderBar;
 class QueryTab;
 class SchemaTreeModel;
@@ -54,6 +55,11 @@ public:
     app::Connection* addSavedConnection(const db::ConnectionConfig& config);
 
     QueryTab* addQueryTab(app::Connection* connection, const QString& sql = {});
+
+    /// Opens a browse tab for one relation. Returns null when there is no
+    /// connection to browse it on.
+    TableTab*
+    addTableTab(app::Connection* connection, const QString& schema, const QString& relation);
 
     [[nodiscard]] QueryTab* currentTab() const;
     /// The tab at a position in the tab bar, or nullptr when out of range.
@@ -88,6 +94,8 @@ public slots:
     void editSelectedConnection();
     void showCommandPalette();
     void showSettings();
+    /// Browses the relation selected in the sidebar.
+    void browseSelectedRelation();
     void closeCurrentTab();
     void nextTab();
     void previousTab();

@@ -131,6 +131,7 @@ stale and the menu lies about what is possible.
 | Cancel | `Esc` | the tab is running something |
 | Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
 | Roll back transaction | `Ctrl+Shift+Backspace` | the tab's connection is in a transaction |
+| Browse data | `Ctrl+B` | a table is selected in the sidebar |
 | Preferences… | `Ctrl+,` | always |
 | Command palette | `Ctrl+Shift+P` | always |
 
@@ -153,6 +154,27 @@ choosing one gives the default, so no row is ever missing what its neighbours ha
 glyph is tinted with the environment accent, so the icon reinforces production red rather
 than competing with it. They are drawn from paths rather than shipped as image files:
 eight shapes stay sharp at every size, follow the theme, and add no dependency.
+
+### Browsing without SQL
+
+Double-clicking a table opens a browse tab. Its state is a `db::TableQuery` — schema,
+relation, filters, sort, limit, offset — not a string of SQL. That is the point: clicking a
+column header changes one field and re-runs, where generated `ORDER BY` text pasted into an
+editor would have to be found and edited by hand, and lost the moment a filter changed.
+
+Clicking a header sorts **on the server**, because the view holds one page: sorting the
+rows in front of the user would order that page and silently claim to have ordered the
+table. A second click reverses it; a third clears it, so there is a way back to the
+server's own order. Adding a filter returns to the first page — staying on page four of a
+result that no longer has four pages shows an empty grid and reads as "nothing matched".
+
+Two statements go out per refresh: the page on the query session, and the row count on the
+metadata session, so a slow `count(*)` does not hold up the rows. The count follows the
+filters, because a total that belongs to a different filter is a footer telling the user
+the wrong thing about where they are.
+
+Filter values are **bound**, never escaped into the SQL, and `%` and `_` in a search term
+are escaped so they mean themselves rather than becoming wildcards nobody asked for.
 
 ### Transactions
 

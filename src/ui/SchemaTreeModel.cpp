@@ -493,6 +493,14 @@ app::Connection* SchemaTreeModel::connectionForIndex(const QModelIndex& index) c
     return node != nullptr ? node->connection : nullptr;
 }
 
+SchemaTreeModel::RelationRef SchemaTreeModel::relationForIndex(const QModelIndex& index) const {
+    Node* node = nodeFor(index);
+    if (node == nullptr || node->kind != NodeKind::Relation) {
+        return {};
+    }
+    return RelationRef{.schema = node->schemaName, .relation = node->name};
+}
+
 QString SchemaTreeModel::previewStatementFor(const QModelIndex& index) const {
     Node* node = nodeFor(index);
     if (node == nullptr || node->kind != NodeKind::Relation || node->connection == nullptr) {

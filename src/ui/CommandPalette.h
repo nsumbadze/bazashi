@@ -55,6 +55,7 @@ protected:
 
 private:
     void rebuild();
+    void applySearchColours();
     void selectFirstEnabled();
 
     app::CommandRegistry& m_registry;

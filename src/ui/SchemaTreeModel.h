@@ -50,6 +50,14 @@ public:
     /// The connection a node belongs to, for acting on a selection.
     [[nodiscard]] app::Connection* connectionForIndex(const QModelIndex& index) const;
 
+    /// Which relation a node names. Both fields are empty unless the node is
+    /// a relation, which is also how callers test for one.
+    struct RelationRef {
+        QString schema;
+        QString relation;
+    };
+    [[nodiscard]] RelationRef relationForIndex(const QModelIndex& index) const;
+
     /// A ready-to-run SELECT for a relation node, empty for anything else.
     [[nodiscard]] QString previewStatementFor(const QModelIndex& index) const;
 

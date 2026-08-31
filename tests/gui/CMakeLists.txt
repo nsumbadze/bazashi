@@ -51,3 +51,9 @@ bazashi_add_test(NAME tst_connectionicons LABEL gui
 bazashi_add_test(NAME tst_headerbar LABEL gui
     SOURCES tst_headerbar.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_browse LABEL integration
+    SOURCES tst_browse.cpp ../integration/PgTestFixture.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_include_directories(tst_browse PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
+set_property(TEST tst_browse APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

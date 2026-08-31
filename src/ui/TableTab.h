@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QWidget>
+
+#include "db/api/ResultChunk.h"
+#include "db/api/TableQuery.h"
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QToolButton;
+class QVBoxLayout;
+
+namespace bazashi::app {
+class Connection;
+}
+
+namespace bazashi::ui {
+
+class ResultGrid;
+class ResultTableModel;
+
+/// Browsing one relation without writing SQL.
+///
+/// The state is a `db::TableQuery`, not a string of SQL. That is the whole
+/// point: clicking a column header changes one field and re-runs, where a
+/// generated `ORDER BY` pasted into an editor would have to be found and
+/// edited by hand -- and would be lost the moment the user changed a filter.
+///
+/// Two statements go out per refresh: the page, on the query session, and the
+/// row count, on the metadata session so it does not queue behind the rows it
+/// is counting.
+class TableTab : public QWidget {
+    Q_OBJECT
+
+public:
+    TableTab(app::Connection* connection,
+             const QString& schema,
+             const QString& relation,
+             QWidget* parent = nullptr);
+
+    [[nodiscard]] app::Connection* connection() const noexcept { return m_connection; }
+    [[nodiscard]] const db::TableQuery& query() const noexcept { return m_query; }
+
+    /// Re-runs with the current query. Safe to call while one is in flight;
+    /// the older result is ignored by id.
+    void refresh();
+
+    /// Sorting by a column, replacing whatever sort was there. Clicking the
+    /// same column again reverses it, and a third click clears it -- returning
+    /// to the server's own order rather than leaving no way back.
+    void toggleSort(const QString& column);
+
+    void addFilter(const db::ColumnFilter& filter);
+    void clearFilters();
+
+    void nextPage();
+    void previousPage();
+    void setPageSize(int rows);
+
+    [[nodiscard]] int rowsLoaded() const;
+    /// -1 until the count comes back.
+    [[nodiscard]] long long totalRows() const noexcept { return m_totalRows; }
+
+    void applyTheme();
+
+signals:
+    void titleHintChanged(const QString& hint);
+
+private:
+    void buildFilterBar(QVBoxLayout* layout);
+    void onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns);
+    void onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk);
+    void onResultFinished(quint64 id, const db::CommandSummary& summary);
+    void applyPendingFilter();
+    void updatePagingLabel();
+    void refreshColumnChoices();
+
+    app::Connection* m_connection = nullptr;
+    db::TableQuery m_query;
+
+    quint64 m_pageExecution = 0;
+    quint64 m_countExecution = 0;
+    long long m_totalRows = -1;
+    QString m_countText;
+
+    QLabel* m_title = nullptr;
+    QLabel* m_paging = nullptr;
+    QToolButton* m_previous = nullptr;
+    QToolButton* m_next = nullptr;
+    QComboBox* m_filterColumn = nullptr;
+    QComboBox* m_filterOperator = nullptr;
+    QLineEdit* m_filterValue = nullptr;
+    QPushButton* m_filterApply = nullptr;
+    QLabel* m_activeFilters = nullptr;
+    QPushButton* m_filterClear = nullptr;
+    ResultGrid* m_grid = nullptr;
+    ResultTableModel* m_model = nullptr;
+    QLabel* m_status = nullptr;
+};
+
+} // namespace bazashi::ui

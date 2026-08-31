@@ -30,6 +30,7 @@
 #include "ui/SchemaTreeModel.h"
 #include "ui/SettingsDialog.h"
 #include "ui/SqlEditor.h"
+#include "ui/TableTab.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -67,6 +68,14 @@ MainWindow::MainWindow(QWidget* parent)
     // and executing without being asked is how clients surprise people on
     // production.
     connect(m_sidebar, &QTreeView::doubleClicked, this, [this](const QModelIndex& index) {
+        // Double-clicking a table browses it. That is what a double click on a
+        // table means everywhere else, and it is the fastest path to the thing
+        // most sessions start with: looking at some rows.
+        const SchemaTreeModel::RelationRef ref = m_schemaModel->relationForIndex(index);
+        if (!ref.relation.isEmpty()) {
+            addTableTab(m_schemaModel->connectionForIndex(index), ref.schema, ref.relation);
+            return;
+        }
         const QString sql = m_schemaModel->previewStatementFor(index);
         if (sql.isEmpty()) {
             m_sidebar->setExpanded(index, !m_sidebar->isExpanded(index));
@@ -243,6 +252,19 @@ void MainWindow::registerCommands() {
                 .isEnabled = hasConnection,
                 .invoke = [this] { addTabForCurrentConnection(); }});
 
+    m_commands.add(Command{.id = QStringLiteral("data.browse"),
+                           .title = tr("Browse data"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+B"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   return !m_schemaModel
+                                               ->relationForIndex(m_sidebar->currentIndex())
+                                               .relation.isEmpty();
+                               },
+                           .invoke = [this] { browseSelectedRelation(); }});
+
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
                            .category = CommandCategory::Query,
@@ -402,6 +424,42 @@ void MainWindow::refreshCommandStates() {
     }
 }
 
+TableTab* MainWindow::addTableTab(app::Connection* connection,
+                                  const QString& schema,
+                                  const QString& relation) {
+    if (connection == nullptr) {
+        return nullptr;
+    }
+
+    auto* tab = new TableTab(connection, schema, relation, this);
+    if (m_settings != nullptr) {
+        tab->setPageSize(m_settings->browsePageSize());
+    }
+
+    const db::ConnectionConfig& config = connection->config();
+    const int index = m_tabs->addTab(tab, QStringLiteral("%1.%2").arg(schema, relation));
+    m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
+    m_tabs->setTabIcon(
+        index, icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment)));
+
+    m_tabs->setCurrentIndex(index);
+    updateEmptyState();
+    updateWindowTitle();
+    updateHeader();
+    m_commands.contextChanged();
+    return tab;
+}
+
+void MainWindow::browseSelectedRelation() {
+    const SchemaTreeModel::RelationRef ref =
+        m_schemaModel->relationForIndex(m_sidebar->currentIndex());
+    if (ref.relation.isEmpty()) {
+        return;
+    }
+    addTableTab(
+        m_schemaModel->connectionForIndex(m_sidebar->currentIndex()), ref.schema, ref.relation);
+}
+
 void MainWindow::showSettings() {
     if (m_settings == nullptr) {
         return;
@@ -520,6 +578,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     // connection the node belongs to.
     const QString preview = m_schemaModel->previewStatementFor(index);
     if (!preview.isEmpty()) {
+        addCommand(QStringLiteral("data.browse"));
         QAction* action = menu.addAction(tr("Open in a query console"));
         app::Connection* connection = m_schemaModel->connectionForIndex(index);
         action->setEnabled(connection != nullptr);

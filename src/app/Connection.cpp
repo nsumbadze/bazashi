@@ -10,6 +10,7 @@
 #include "db/pg/PgIdentifier.h"
 #include "db/pg/PgIntrospect.h"
 #include "db/pg/PgSession.h"
+#include "db/pg/PgTableQuery.h"
 
 namespace bazashi::app {
 namespace {
@@ -230,6 +231,21 @@ quint64 Connection::executeMetadata(const QString& sql) {
     return executionId;
 }
 
+quint64 Connection::executeMetadataBound(const QString& sql,
+                                         QList<std::optional<QByteArray>> parameters) {
+    db::ExecuteRequest request;
+    request.executionId = m_nextExecutionId++;
+    request.sql = sql.toUtf8();
+    request.span.submittedText = sql;
+    request.span.editorLengthUtf16 = static_cast<int>(sql.size());
+    request.parameters = std::move(parameters);
+
+    const quint64 executionId = request.executionId;
+    m_metadataQueue.push_back(Pending{.request = std::move(request), .queuedAtNs = nowNs()});
+    pumpMetadataQueue();
+    return executionId;
+}
+
 void Connection::pumpMetadataQueue() {
     if (!m_open || m_metadataRunning != 0 || m_metadataQueue.empty()) {
         return;
@@ -244,6 +260,22 @@ void Connection::pumpMetadataQueue() {
     const db::ExecuteRequest request = pending.request;
     QMetaObject::invokeMethod(
         session, [session, request] { session->execute(request); }, Qt::QueuedConnection);
+}
+
+quint64 Connection::browsePage(const db::TableQuery& query) {
+    const db::BoundStatement statement = db::pg::selectPage(query);
+    if (statement.sql.isEmpty()) {
+        return 0;
+    }
+    return executeBound(statement.sql, statement.parameters);
+}
+
+quint64 Connection::browseCount(const db::TableQuery& query) {
+    const db::BoundStatement statement = db::pg::countRows(query);
+    if (statement.sql.isEmpty()) {
+        return 0;
+    }
+    return executeMetadataBound(statement.sql, statement.parameters);
 }
 
 quint64 Connection::requestSchemas() {
