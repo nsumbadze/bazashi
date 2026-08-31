@@ -47,7 +47,8 @@ The boundary is enforced by what each CMake target links, not by discipline.
    RowsChunk(shared_ptr) ◄───────
    ResultFinished(summary) ◄────── terminal status, tag, timings
                                  PQgetResult until nullptr  (drain)
-                                 PQtransactionStatus != IDLE? ► ROLLBACK
+                                 PQtransactionStatus() ─────────► reported as state
+                                 [read-only + in txn? SET TRANSACTION READ ONLY]
  QTableView paints visible cells only
 ```
 
@@ -148,11 +149,25 @@ session's own thread and receives queued signals back. That constraint is struct
 
 ## Transaction state
 
-The query session is shared between tabs, so persistent transaction state is unsafe.
-After every execution `PQtransactionStatus()` is checked; anything other than
-`PQTRANS_IDLE` triggers an automatic `ROLLBACK` and a message. For read-only connections
-`default_transaction_read_only = on` is re-asserted **before every user execution**, since
-a bare `SET … = off` would otherwise persist into the next statement.
+The query session is shared between tabs, so a transaction belongs to the **connection**.
+`PQtransactionStatus()` is read after every statement and reported as
+`CommandSummary::transactionState` — from the server, never inferred from the SQL, which
+would be wrong about `DO` blocks, about errors that abort a transaction, and about
+anything the client failed to parse. `Failed` is a state of its own: PostgreSQL rejects
+everything but `ROLLBACK` with `25P02`, so offering Commit there would be a lie.
+
+Every tab on the connection shows the same indicator, because every one of them is inside
+the same transaction. Commit and Roll back go through the ordinary execution queue, so
+they wait their turn behind a running statement and report their duration and errors like
+anything else.
+
+Read-only stays authoritative across all of this. `default_transaction_read_only = on` is
+only a *default*: `BEGIN READ WRITE` overrides it, and so does a later
+`SET TRANSACTION READ WRITE` — including against a transaction that was already explicitly
+read-only, which is measured against PostgreSQL 13 and 18 rather than assumed. A read-only
+connection therefore re-asserts `SET TRANSACTION READ ONLY` after every statement that
+leaves a transaction open. The session GUC is skipped *inside* a transaction, where a plain
+`SET` would be undone by the `ROLLBACK` anyway, and resumes the moment the session is idle.
 
 ## Error positions
 

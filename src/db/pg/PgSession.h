@@ -117,7 +117,14 @@ private:
     /// GUC first, and any session that finds itself in a transaction afterwards
     /// rolls it back -- both are statements, so they are phases rather than
     /// special cases inside the pump.
-    enum class ExecPhase : std::uint8_t { None, ReassertReadOnly, UserStatement, RollbackDangling };
+    enum class ExecPhase : std::uint8_t {
+        None,
+        ReassertReadOnly,
+        UserStatement,
+        /// Only on a read-only connection, after any statement that leaves a
+        /// transaction open: re-asserts that the transaction is read-only.
+        EnforceTransactionReadOnly,
+    };
 
     /// Which half of the statement pump a socket wake-up belongs to. Kept
     /// separate from State so that connection setup can run statements without
@@ -163,7 +170,10 @@ private:
         quint64 rowsDelivered = 0;
         bool producedRows = false;
         int terminalResults = 0;
-        bool rolledBackDanglingTransaction = false;
+        /// The session's transaction state before this execution, which is
+        /// what decides whether the read-only session GUC is worth re-asserting
+        /// (it is not, inside a transaction that would roll the SET back).
+        TransactionState transactionBefore = TransactionState::Unknown;
         bool cancelRequested = false;
         /// The request could not be delivered. The query then runs to
         /// completion, and saying so is more useful than pretending otherwise.
@@ -199,6 +209,9 @@ private:
     void startStatement(const QByteArray& sql);
     void startUserStatement();
     void beginExecutePhase(ExecPhase phase);
+    /// PQtransactionStatus(), translated. Reads the server's view rather than
+    /// guessing from the SQL that was sent.
+    [[nodiscard]] TransactionState readTransactionState() const;
     void finishExecution();
     void failExecution(core::Error error, ResultState state);
     void handleTuplesResult(PgResultPtr result);
@@ -253,6 +266,8 @@ private:
     /// PQconnectStartParams, before the state has moved to Connecting, and the
     /// error was silently swallowed.
     bool m_openInFlight = false;
+    /// The session's transaction state as of the last completed statement.
+    TransactionState m_transactionState = TransactionState::Unknown;
 
     std::vector<SetupStep> m_setupSteps;
     std::size_t m_setupIndex = 0;

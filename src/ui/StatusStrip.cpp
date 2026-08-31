@@ -32,6 +32,11 @@ StatusStrip::StatusStrip(QWidget* parent)
     layout->setContentsMargins(10, 4, 10, 4);
     layout->setSpacing(16);
 
+    // First in the row on purpose: "you are inside a transaction" changes the
+    // meaning of everything to its right.
+    m_transaction = new QLabel(this);
+    m_transaction->hide();
+
     m_state = new QLabel(this);
     m_timings = new QLabel(this);
     m_rows = new QLabel(this);
@@ -42,6 +47,7 @@ StatusStrip::StatusStrip(QWidget* parent)
     // the strip only offers it for those.
     m_message->installEventFilter(this);
 
+    layout->addWidget(m_transaction);
     layout->addWidget(m_state);
     layout->addWidget(m_timings);
     layout->addWidget(m_rows);
@@ -49,6 +55,42 @@ StatusStrip::StatusStrip(QWidget* parent)
 
     showIdle();
     applyTheme();
+}
+
+void StatusStrip::setTransactionState(db::TransactionState state) {
+    m_transactionState = state;
+    refreshTransactionLabel();
+}
+
+void StatusStrip::refreshTransactionLabel() {
+    const Palette& palette = ThemeManager::shared().palette();
+
+    switch (m_transactionState) {
+    case db::TransactionState::Active:
+        m_transaction->setText(tr("● IN TRANSACTION"));
+        m_transaction->setToolTip(
+            tr("Nothing is durable until you commit. Every tab on this connection is "
+               "inside this transaction."));
+        m_transaction->setStyleSheet(
+            QStringLiteral("color: %1; font-weight: bold;").arg(palette.warning.name()));
+        m_transaction->show();
+        return;
+    case db::TransactionState::Failed:
+        // A separate wording because commit is not on offer from here: the
+        // server rejects everything but ROLLBACK.
+        m_transaction->setText(tr("● TRANSACTION FAILED"));
+        m_transaction->setToolTip(
+            tr("The transaction has failed. PostgreSQL will refuse every statement "
+               "until it is rolled back."));
+        m_transaction->setStyleSheet(
+            QStringLiteral("color: %1; font-weight: bold;").arg(palette.error.name()));
+        m_transaction->show();
+        return;
+    case db::TransactionState::Idle:
+    case db::TransactionState::Unknown:
+        m_transaction->hide();
+        return;
+    }
 }
 
 bool StatusStrip::eventFilter(QObject* watched, QEvent* event) {
@@ -64,6 +106,7 @@ bool StatusStrip::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void StatusStrip::applyTheme() {
+    refreshTransactionLabel();
     const Palette& palette = ThemeManager::shared().palette();
     setStyleSheet(QStringLiteral("background: %1; border-top: 1px solid %2;")
                       .arg(palette.surface.name(), palette.border.name()));

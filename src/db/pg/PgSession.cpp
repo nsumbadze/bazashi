@@ -23,7 +23,17 @@ constexpr int kMaxRowsPerActivation = 2000;
 constexpr std::size_t kMaxBytesPerActivation = 1U << 20U;
 
 constexpr const char* kReassertReadOnly = "SET default_transaction_read_only = on";
-constexpr const char* kRollback = "ROLLBACK";
+/// Issued on a read-only connection after *every* statement that leaves the
+/// session inside a transaction.
+///
+/// `default_transaction_read_only = on` is only a default: `BEGIN READ WRITE`
+/// overrides it, and -- measured against PostgreSQL 13 and 18 rather than
+/// assumed -- so does a later `SET TRANSACTION READ WRITE`, even on a
+/// transaction that was already explicitly read-only. Enforcing once when the
+/// transaction opens is therefore not enough. Re-asserting after every
+/// statement is the transaction-scoped twin of the session GUC rule in
+/// ADR-0008, and costs the same one extra round trip.
+constexpr const char* kEnforceTransactionReadOnly = "SET TRANSACTION READ ONLY";
 
 /// libpq declares these as taking a non-const PGresult* even though neither
 /// modifies it. The casts are confined here rather than sprinkled at each call.
@@ -337,6 +347,7 @@ void PgSession::finishInitialize() {
     m_pump = Pump::None;
     m_job = Job::None;
     m_openInFlight = false;
+    m_transactionState = TransactionState::Idle;
     disarm(m_main);
     setState(State::Idle);
     emit opened(m_capabilities);
@@ -530,21 +541,36 @@ void PgSession::onStatementComplete() {
             return;
 
         case ExecPhase::UserStatement: {
-            // A dangling transaction on a session shared between tabs would
-            // silently enrol the next tab's statement. v0.1 guarantees
-            // statement isolation instead of supporting manual transactions;
-            // see docs/adr/0010.
-            const PGTransactionStatusType txn = PQtransactionStatus(m_conn.get());
-            if (txn != PQTRANS_IDLE && txn != PQTRANS_UNKNOWN) {
-                m_execution->rolledBackDanglingTransaction = true;
-                beginExecutePhase(ExecPhase::RollbackDangling);
+            m_transactionState = readTransactionState();
+
+            // A read-only connection re-asserts the transaction's read-only
+            // mode after every statement that leaves one open, so the statement
+            // *after* a `SET TRANSACTION READ WRITE` finds a read-only
+            // transaction again. Skipped for a failed transaction, where the
+            // server rejects everything but ROLLBACK anyway.
+            if (m_config.readOnly && m_transactionState == TransactionState::Active) {
+                beginExecutePhase(ExecPhase::EnforceTransactionReadOnly);
                 return;
             }
             finishExecution();
             return;
         }
 
-        case ExecPhase::RollbackDangling:
+        case ExecPhase::EnforceTransactionReadOnly:
+            m_transactionState = readTransactionState();
+            if (m_execution->error.isError()) {
+                // Nothing has been written -- a statement that would write
+                // comes after this one -- but the user has to be told, because
+                // the guarantee they asked for is the one thing this connection
+                // must never drop silently.
+                m_execution->error =
+                    core::Error(core::ErrorKind::Server,
+                                QStringLiteral("This connection is read-only, but its open "
+                                               "transaction could not be kept read-only: %1")
+                                    .arg(m_execution->error.message()))
+                        .withNextAction(QStringLiteral(
+                            "Roll the transaction back before running anything else."));
+            }
             finishExecution();
             return;
 
@@ -606,11 +632,41 @@ void PgSession::execute(bazashi::db::ExecuteRequest request) {
     m_execution = std::move(execution);
     m_job = Job::Execute;
 
+    m_execution->transactionBefore = readTransactionState();
+
     // A read-only connection re-asserts its GUC before every statement, because
     // a bare `SET default_transaction_read_only = off` in the editor would
     // otherwise persist into everything that followed. One extra round trip is
     // the documented price. See docs/adr/0008.
-    beginExecutePhase(m_config.readOnly ? ExecPhase::ReassertReadOnly : ExecPhase::UserStatement);
+    //
+    // Skipped inside an open transaction: a plain SET there is undone by a
+    // ROLLBACK, so it would be theatre, and the transaction's own read-only
+    // mode -- fixed when it opened, and not upgradable afterwards -- is what
+    // actually governs. The GUC is re-asserted again the moment the session
+    // returns to idle.
+    const bool inTransaction = isInTransaction(m_execution->transactionBefore);
+    beginExecutePhase(m_config.readOnly && !inTransaction ? ExecPhase::ReassertReadOnly
+                                                          : ExecPhase::UserStatement);
+}
+
+TransactionState PgSession::readTransactionState() const {
+    if (!m_conn) {
+        return TransactionState::Unknown;
+    }
+    switch (PQtransactionStatus(m_conn.get())) {
+    case PQTRANS_IDLE:
+        return TransactionState::Idle;
+    case PQTRANS_INTRANS:
+        return TransactionState::Active;
+    case PQTRANS_INERROR:
+        return TransactionState::Failed;
+    case PQTRANS_ACTIVE:
+        // A statement is still in flight, so the answer is not final. Callers
+        // only ask between statements, where this does not occur.
+    case PQTRANS_UNKNOWN:
+        break;
+    }
+    return TransactionState::Unknown;
 }
 
 void PgSession::beginExecutePhase(ExecPhase phase) {
@@ -623,8 +679,8 @@ void PgSession::beginExecutePhase(ExecPhase phase) {
     case ExecPhase::ReassertReadOnly:
         startStatement(QByteArray(kReassertReadOnly));
         return;
-    case ExecPhase::RollbackDangling:
-        startStatement(QByteArray(kRollback));
+    case ExecPhase::EnforceTransactionReadOnly:
+        startStatement(QByteArray(kEnforceTransactionReadOnly));
         return;
     case ExecPhase::UserStatement:
         startUserStatement();
@@ -830,14 +886,7 @@ void PgSession::finishExecution() {
         }
     }
 
-    if (m_execution->rolledBackDanglingTransaction && !summary.error.isError()) {
-        summary.error =
-            core::Error(core::ErrorKind::Server,
-                        QStringLiteral("Manual transactions are not supported in this version; "
-                                       "the open transaction was rolled back."))
-                .withNextAction(
-                    QStringLiteral("Run statements individually. Transaction support is planned."));
-    }
+    summary.transactionState = m_transactionState;
 
     const qint64 totalNs = m_execution->timer.nsecsElapsed();
     summary.queueWait = m_execution->request.queueWait;
@@ -1080,6 +1129,9 @@ void PgSession::close() {
     // happens when the user quits while a slow server is still handshaking.
     setState(State::Closing);
     m_openInFlight = false;
+    // The server rolls an open transaction back when the connection drops, so
+    // the session's answer after this is "no transaction", not the stale one.
+    m_transactionState = TransactionState::Unknown;
 
     // Ask the server to stop before dropping the socket.
     //

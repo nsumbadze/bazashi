@@ -99,6 +99,8 @@ stale and the menu lies about what is possible.
 | Close tab | `Ctrl+W` | there is a tab |
 | Run statement | `Ctrl+Return` | the tab has a connection and nothing running |
 | Cancel | `Esc` | the tab is running something |
+| Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
+| Roll back transaction | `Ctrl+Shift+Backspace` | the tab's connection is in a transaction |
 | Command palette | `Ctrl+Shift+P` | always |
 
 Right-clicking in the sidebar acts on the node clicked, not on whatever was selected
@@ -120,6 +122,17 @@ choosing one gives the default, so no row is ever missing what its neighbours ha
 glyph is tinted with the environment accent, so the icon reinforces production red rather
 than competing with it. They are drawn from paths rather than shipped as image files:
 eight shapes stay sharp at every size, follow the theme, and add no dependency.
+
+### Transactions
+
+A transaction belongs to the connection, so the status strip of **every** tab on it reads
+`● IN TRANSACTION` — including tabs that ran nothing, which are nonetheless inside it. A
+transaction that has failed says `● TRANSACTION FAILED` instead, in the error colour,
+because PostgreSQL rejects everything but a rollback from there and offering Commit would
+be a lie.
+
+Quitting with an open transaction asks first and says what quitting does: dropping the
+connection rolls it back.
 
 ## Production safety in the interface
 

@@ -40,7 +40,7 @@ private slots:
     void largeResultArrivesInMultipleChunks();
 
     // ADR-0010.
-    void danglingTransactionIsRolledBackAndReported();
+    void anOpenTransactionIsReportedRatherThanUndone();
     void aBeginInOneStatementDoesNotLeakIntoTheNext();
 
     void busySessionRejectsASecondStatement();
@@ -233,16 +233,25 @@ void TestPgExecute::largeResultArrivesInMultipleChunks() {
 
 // --- ADR-0010: statement isolation -----------------------------------------
 
-void TestPgExecute::danglingTransactionIsRolledBackAndReported() {
-    const auto outcome = m_harness->run(QStringLiteral("BEGIN"));
-    QVERIFY(outcome.finished);
+void TestPgExecute::anOpenTransactionIsReportedRatherThanUndone() {
+    // Until manual transactions landed, BEGIN was answered with an automatic
+    // ROLLBACK and an error. It is now an ordinary successful statement that
+    // leaves the session somewhere the interface has to show. See
+    // tests/integration/tst_transaction.cpp for what happens next.
+    const auto begun = m_harness->run(QStringLiteral("BEGIN"));
+    QVERIFY(begun.finished);
+    QVERIFY2(!begun.summary.error.isError(), qPrintable(begun.summary.error.message()));
+    QCOMPARE(begun.summary.transactionState, db::TransactionState::Active);
 
-    // The statement itself succeeded; what is reported is that the transaction
-    // it opened was rolled back, because a shared session cannot carry one.
-    QVERIFY2(outcome.summary.error.isError(),
-             "leaving a transaction open must be reported, not silently undone");
-    QVERIFY(outcome.summary.error.message().contains(QStringLiteral("rolled back")));
-    QVERIFY(!outcome.summary.error.nextAction().isEmpty());
+    // And the session really is in one: the state is read from the server
+    // after every statement, so it survives into the next.
+    const auto inside = m_harness->run(QStringLiteral("SELECT 1"));
+    QVERIFY(inside.finished);
+    QCOMPARE(inside.summary.transactionState, db::TransactionState::Active);
+
+    const auto ended = m_harness->run(QStringLiteral("ROLLBACK"));
+    QVERIFY(ended.finished);
+    QCOMPARE(ended.summary.transactionState, db::TransactionState::Idle);
 }
 
 void TestPgExecute::aBeginInOneStatementDoesNotLeakIntoTheNext() {

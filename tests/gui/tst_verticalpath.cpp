@@ -37,6 +37,7 @@ private slots:
     void selectionWinsOverTheStatementUnderTheCursor();
     void runningWithNoStatementSaysWhatToDo();
     void productionConnectionsAreVisiblyMarked();
+    void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
 
 private:
     [[nodiscard]] app::Connection* openConnection(ui::MainWindow& window,
@@ -218,6 +219,64 @@ void TestVerticalPath::productionConnectionsAreVisiblyMarked() {
     auto* tabs = window.findChild<QTabWidget*>();
     QVERIFY(tabs != nullptr);
     QCOMPARE(tabs->tabBar()->tabTextColor(tabs->currentIndex()), ui::Palette::productionAccent());
+}
+
+void TestVerticalPath::anOpenTransactionIsVisibleOnEveryTabOfItsConnection() {
+    // The claim this defends: transaction state belongs to the connection, and
+    // a second tab that did not open the transaction is nonetheless inside it.
+    // Showing the indicator only on the tab that typed BEGIN would be the most
+    // misleading possible answer.
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* first = window.addQueryTab(connection);
+    ui::QueryTab* second = window.addQueryTab(connection);
+    QVERIFY(first != nullptr);
+    QVERIFY(second != nullptr);
+
+    QVERIFY(!window.commands().isEnabled(QStringLiteral("query.commit")));
+    QVERIFY(!window.commands().isEnabled(QStringLiteral("query.rollback")));
+
+    QSignalSpy changed(connection, &app::Connection::transactionStateChanged);
+    QSignalSpy finished(connection, &app::Connection::resultFinished);
+
+    // Ctrl+Return runs the *current* tab, whichever editor has focus, so the
+    // tab typing BEGIN has to be the one in front.
+    window.setCurrentTab(first);
+    first->setText(QStringLiteral("BEGIN;"));
+    QTest::keyClick(first->editor(), Qt::Key_Return, Qt::ControlModifier);
+    QVERIFY2(test::waitForCount(finished, 1, 20000), "BEGIN never ran");
+    const auto summary = finished.at(0).at(1).value<db::CommandSummary>();
+    QVERIFY2(!summary.error.isError(), qPrintable(summary.error.toDisplayString()));
+    QVERIFY(test::waitForCount(changed, 1, 20000));
+    QCOMPARE(connection->transactionState(), db::TransactionState::Active);
+
+    // Both status strips say so, including the tab that ran nothing.
+    for (ui::QueryTab* tab : {first, second}) {
+        bool announced = false;
+        for (const QLabel* label : tab->findChildren<QLabel*>()) {
+            // isHidden() rather than isVisible(): a tab that is not in front is
+            // not visible, and that is exactly the tab this test is about.
+            if (!label->isHidden() && label->text().contains(QStringLiteral("IN TRANSACTION"))) {
+                announced = true;
+                break;
+            }
+        }
+        QVERIFY2(announced, "a tab on this connection does not show the open transaction");
+    }
+
+    // And the commands are live from whichever tab is in front.
+    window.setCurrentTab(second);
+    QVERIFY(window.commands().isEnabled(QStringLiteral("query.commit")));
+    QVERIFY(window.commands().isEnabled(QStringLiteral("query.rollback")));
+
+    QVERIFY(window.commands().invoke(QStringLiteral("query.rollback")));
+    QVERIFY(test::waitForCount(changed, 2, 20000));
+    QCOMPARE(connection->transactionState(), db::TransactionState::Idle);
+    QVERIFY(!window.commands().isEnabled(QStringLiteral("query.commit")));
 }
 
 int main(int argc, char** argv) {

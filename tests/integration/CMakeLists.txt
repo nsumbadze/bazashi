@@ -22,3 +22,7 @@ bazashi_add_test(NAME tst_pgcancel LABEL integration
 bazashi_add_test(NAME tst_connection LABEL integration
     SOURCES tst_connection.cpp PgTestFixture.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_transaction LABEL integration
+    SOURCES tst_transaction.cpp PgTestFixture.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)

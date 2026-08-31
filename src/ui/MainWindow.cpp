@@ -254,6 +254,41 @@ void MainWindow::registerCommands() {
                                },
                            .invoke = [this] { cancelCurrentTab(); }});
 
+    // Enabled from the transaction's own state rather than from anything the
+    // editor was asked to run: the only authority on whether a transaction is
+    // open is the server, and it has already said so.
+    const auto inTransaction = [this] {
+        const QueryTab* tab = currentTab();
+        return tab != nullptr && tab->connection() != nullptr &&
+               db::isInTransaction(tab->connection()->transactionState());
+    };
+
+    m_commands.add(Command{.id = QStringLiteral("query.commit"),
+                           .title = tr("Commit transaction"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+Return"),
+                           .alternateShortcuts = {},
+                           .isEnabled = inTransaction,
+                           .invoke = [this] {
+                               if (QueryTab* tab = currentTab();
+                                   tab != nullptr && tab->connection() != nullptr) {
+                                   static_cast<void>(tab->connection()->commit());
+                               }
+                           }});
+
+    m_commands.add(Command{.id = QStringLiteral("query.rollback"),
+                           .title = tr("Roll back transaction"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+Backspace"),
+                           .alternateShortcuts = {},
+                           .isEnabled = inTransaction,
+                           .invoke = [this] {
+                               if (QueryTab* tab = currentTab();
+                                   tab != nullptr && tab->connection() != nullptr) {
+                                   static_cast<void>(tab->connection()->rollback());
+                               }
+                           }});
+
     m_commands.add(Command{.id = QStringLiteral("view.commandPalette"),
                            .title = tr("Command palette"),
                            .category = CommandCategory::View,
@@ -368,6 +403,15 @@ void MainWindow::closeCurrentTab() {
     updateEmptyState();
     updateWindowTitle();
     m_commands.contextChanged();
+}
+
+void MainWindow::wireConnection(app::Connection* connection) {
+    // Commit and Roll back become available the moment the server says a
+    // transaction is open, on every tab of this connection.
+    connect(connection,
+            &app::Connection::transactionStateChanged,
+            this,
+            [this](db::TransactionState) { m_commands.contextChanged(); });
 }
 
 app::Connection* MainWindow::selectedConnection() const {
@@ -583,6 +627,7 @@ app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
     });
 
     m_schemaModel->addConnection(connection);
+    wireConnection(connection);
     connection->open(password);
     updateEmptyState();
     m_commands.contextChanged();
@@ -593,6 +638,7 @@ app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& conf
     auto* connection = new app::Connection(config);
     m_connections.push_back(connection);
     m_schemaModel->addConnection(connection);
+    wireConnection(connection);
 
     connect(connection, &app::Connection::openFailed, this, [this](const core::Error& error) {
         statusBar()->showMessage(tr("%1 — %2").arg(error.message(), error.nextAction()), 12000);
@@ -663,6 +709,13 @@ QueryTab* MainWindow::currentTab() const {
 
 QueryTab* MainWindow::tabAt(int index) const {
     return qobject_cast<QueryTab*>(m_tabs->widget(index));
+}
+
+void MainWindow::setCurrentTab(QueryTab* tab) {
+    const int index = m_tabs->indexOf(tab);
+    if (index >= 0) {
+        m_tabs->setCurrentIndex(index);
+    }
 }
 
 int MainWindow::tabCount() const {
@@ -876,6 +929,32 @@ bool MainWindow::saveWorkspace() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    // An open transaction is rolled back when the connection drops, so quitting
+    // silently would discard work the user believes is pending. Asked, not
+    // assumed -- and the wording says what quitting will do, not what it might.
+    QStringList uncommitted;
+    for (const app::Connection* connection : m_connections) {
+        if (db::isInTransaction(connection->transactionState())) {
+            uncommitted.append(connection->config().name);
+        }
+    }
+    if (!uncommitted.isEmpty()) {
+        const auto answer = QMessageBox::question(
+            this,
+            tr("Uncommitted transaction"),
+            tr("%n connection(s) have an open transaction: %1.\n\nQuitting rolls them "
+               "back and loses the changes they contain. Quit anyway?",
+               nullptr,
+               static_cast<int>(uncommitted.size()))
+                .arg(uncommitted.join(QStringLiteral(", "))),
+            QMessageBox::Cancel | QMessageBox::Discard,
+            QMessageBox::Cancel);
+        if (answer != QMessageBox::Discard) {
+            event->ignore();
+            return;
+        }
+    }
+
     if (m_workspaceUsable && !saveWorkspace()) {
         // Last chance to say it: after this the window is gone and the session
         // the user expects back on relaunch is not there.

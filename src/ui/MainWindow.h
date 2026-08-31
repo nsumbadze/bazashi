@@ -54,6 +54,9 @@ public:
     [[nodiscard]] QueryTab* currentTab() const;
     /// The tab at a position in the tab bar, or nullptr when out of range.
     [[nodiscard]] QueryTab* tabAt(int index) const;
+    /// Brings a tab to the front. Used by tests to put a specific tab in the
+    /// position the commands read from.
+    void setCurrentTab(QueryTab* tab);
     [[nodiscard]] int tabCount() const;
 
     /// Restores the previous session: window geometry, splitter sizes, saved
@@ -101,6 +104,7 @@ private:
     /// current tab second. Null when there is neither.
     [[nodiscard]] app::Connection* selectedConnection() const;
     void showSidebarMenu(const QPoint& position);
+    void wireConnection(app::Connection* connection);
     void refreshConnectionPresentation(const app::Connection* connection);
     void testConnection(const db::ConnectionConfig& config, const QString& password);
 

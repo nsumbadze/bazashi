@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/Error.h"
+#include "db/api/TransactionState.h"
 
 namespace bazashi::db {
 
@@ -156,6 +157,12 @@ struct CommandSummary {
     /// statuses and command tags, never by counting PGresult objects: in
     /// chunked mode one statement legitimately produces many of those.
     bool multipleResults = false;
+
+    /// Where the session stands after this statement, read from the server
+    /// rather than inferred from the SQL. A client that decided "that looked
+    /// like a COMMIT" would be wrong about `DO` blocks, about errors that
+    /// abort a transaction, and about anything it failed to parse.
+    TransactionState transactionState = TransactionState::Unknown;
 };
 
 } // namespace bazashi::db

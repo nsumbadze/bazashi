@@ -6,6 +6,7 @@ add_library(bazashi_db STATIC
     api/Capabilities.cpp
     api/ConnectionConfig.cpp
     api/ResultChunk.cpp
+    api/TransactionState.cpp
     pg/PgBlockingWorker.cpp
     pg/PgError.cpp
     pg/PgIdentifier.cpp

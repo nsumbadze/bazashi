@@ -62,6 +62,15 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
         connect(m_connection, &app::Connection::resultStarted, this, &QueryTab::onResultStarted);
         connect(m_connection, &app::Connection::rowsChunk, this, &QueryTab::onRowsChunk);
         connect(m_connection, &app::Connection::resultFinished, this, &QueryTab::onResultFinished);
+
+        // The transaction belongs to the connection, so every tab on it shows
+        // the same indicator -- including tabs that did not open it, which are
+        // nonetheless inside it.
+        connect(m_connection,
+                &app::Connection::transactionStateChanged,
+                this,
+                [this](db::TransactionState state) { m_status->setTransactionState(state); });
+        m_status->setTransactionState(m_connection->transactionState());
     }
 
     applyTheme();

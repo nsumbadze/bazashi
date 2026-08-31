@@ -26,6 +26,14 @@ public:
     void showCancelling();
     void showResult(const db::CommandSummary& summary, int rowsShown);
 
+    /// Shows whether the connection this tab uses is inside a transaction.
+    ///
+    /// It sits in the status strip rather than on the tab because it is where
+    /// the user is already looking after running something, and it is repeated
+    /// on every tab of the connection because every one of them is inside that
+    /// same transaction.
+    void setTransactionState(db::TransactionState state);
+
     void applyTheme();
 
 signals:
@@ -37,12 +45,15 @@ protected:
 
 private:
     void setMessage(const QString& text, const QColor& color);
+    void refreshTransactionLabel();
 
+    QLabel* m_transaction = nullptr;
     QLabel* m_state = nullptr;
     QLabel* m_timings = nullptr;
     QLabel* m_rows = nullptr;
     QLabel* m_message = nullptr;
     bool m_messageIsClickableError = false;
+    db::TransactionState m_transactionState = db::TransactionState::Idle;
 };
 
 } // namespace bazashi::ui

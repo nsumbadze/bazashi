@@ -62,6 +62,18 @@ public:
     void open(const QString& password);
     void close();
 
+    /// Where the query session stands. Reported by the server after every
+    /// statement, never inferred from the SQL.
+    [[nodiscard]] db::TransactionState transactionState() const noexcept {
+        return m_transactionState;
+    }
+
+    /// Ends an open transaction. Both go through the ordinary queue, so they
+    /// wait their turn behind a running statement and report like any other
+    /// execution. Returns 0 when there is no transaction to end.
+    quint64 commit();
+    quint64 rollback();
+
     /// Replaces the stored configuration after the user edits it.
     ///
     /// Only the description of the connection changes; an open session keeps
@@ -104,6 +116,11 @@ public:
     void cancel(quint64 executionId);
 
 signals:
+    /// The query session entered or left a transaction. Everything showing the
+    /// connection re-reads it: the state belongs to the session, so every tab
+    /// on this connection is inside the same transaction.
+    void transactionStateChanged(bazashi::db::TransactionState state);
+
     /// The stored configuration was edited. Anything showing the connection's
     /// name, environment or icon re-reads it.
     void configChanged();
@@ -127,8 +144,13 @@ private:
         qint64 queuedAtNs = 0;
     };
 
-    db::pg::PgSession* createSession(QThread* thread);
-    void wireSession(db::pg::PgSession* session);
+    db::pg::PgSession* createSession(QThread* thread, bool isQuerySession);
+    /// `isQuerySession` decides whose transaction state counts: the metadata
+    /// session runs catalog queries and is always idle, so letting its results
+    /// set the state would clear the indicator the moment the sidebar refreshed.
+    void wireSession(db::pg::PgSession* session, bool isQuerySession);
+    void setTransactionState(db::TransactionState state);
+    quint64 endTransaction(const QString& statement);
     void pumpQueue();
     void finishExecution(quint64 executionId, const db::CommandSummary& summary);
 
@@ -145,6 +167,7 @@ private:
     int m_openedSessions = 0;
     bool m_openFailed = false;
 
+    db::TransactionState m_transactionState = db::TransactionState::Unknown;
     quint64 m_nextExecutionId = 1;
     quint64 m_running = 0;
     std::deque<Pending> m_queue;

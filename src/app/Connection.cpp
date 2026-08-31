@@ -32,8 +32,8 @@ Connection::Connection(db::ConnectionConfig config, QObject* parent)
     // The metadata session gets its own thread when the pool has more than one,
     // so a large result being converted on the query thread cannot delay the
     // sidebar either.
-    m_query = createSession(DbIoPool::shared().nextThread());
-    m_metadata = createSession(DbIoPool::shared().nextThread());
+    m_query = createSession(DbIoPool::shared().nextThread(), true);
+    m_metadata = createSession(DbIoPool::shared().nextThread(), false);
 }
 
 Connection::~Connection() {
@@ -49,16 +49,16 @@ Connection::~Connection() {
     }
 }
 
-db::pg::PgSession* Connection::createSession(QThread* thread) {
+db::pg::PgSession* Connection::createSession(QThread* thread, bool isQuerySession) {
     auto* session = new db::pg::PgSession;
     if (thread != nullptr) {
         session->moveToThread(thread);
     }
-    wireSession(session);
+    wireSession(session, isQuerySession);
     return session;
 }
 
-void Connection::wireSession(db::pg::PgSession* session) {
+void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
     connect(
         session, &db::pg::PgSession::opened, this, [this](const db::Capabilities& capabilities) {
             m_capabilities = capabilities;
@@ -92,11 +92,48 @@ void Connection::wireSession(db::pg::PgSession* session) {
             this,
             [this](quint64 id, const db::ResultChunkPtr& chunk) { emit rowsChunk(id, chunk); });
 
-    connect(
-        session,
-        &db::pg::PgSession::resultFinished,
-        this,
-        [this](quint64 id, const db::CommandSummary& summary) { finishExecution(id, summary); });
+    connect(session,
+            &db::pg::PgSession::resultFinished,
+            this,
+            [this, isQuerySession](quint64 id, const db::CommandSummary& summary) {
+                if (isQuerySession) {
+                    setTransactionState(summary.transactionState);
+                }
+                finishExecution(id, summary);
+            });
+}
+
+void Connection::setTransactionState(db::TransactionState state) {
+    // Unknown arrives between a failed statement and a reconnect; treating it
+    // as "no transaction" would clear an indicator while a transaction is
+    // still open on the server, so the last known answer stands until the
+    // session says otherwise.
+    if (state == db::TransactionState::Unknown || state == m_transactionState) {
+        return;
+    }
+    m_transactionState = state;
+    emit transactionStateChanged(m_transactionState);
+}
+
+quint64 Connection::commit() {
+    return endTransaction(QStringLiteral("COMMIT"));
+}
+
+quint64 Connection::rollback() {
+    return endTransaction(QStringLiteral("ROLLBACK"));
+}
+
+quint64 Connection::endTransaction(const QString& statement) {
+    if (!db::isInTransaction(m_transactionState)) {
+        return 0;
+    }
+    // Sent through execute() rather than around it: it queues behind a running
+    // statement, reports its duration and its error like anything else, and
+    // shows up in the same place the user watches everything else happen.
+    core::QuerySourceSpan span;
+    span.submittedText = statement;
+    span.editorLengthUtf16 = static_cast<int>(statement.size());
+    return execute(statement, span);
 }
 
 void Connection::open(const QString& password) {
@@ -118,6 +155,9 @@ void Connection::close() {
     m_running = 0;
     m_open = false;
     m_openedSessions = 0;
+    // Dropping the connection rolls an open transaction back on the server, so
+    // the indicator has to go with it rather than outlive what it describes.
+    setTransactionState(db::TransactionState::Idle);
 
     for (db::pg::PgSession* session : {m_query, m_metadata}) {
         QMetaObject::invokeMethod(session, [session] { session->close(); }, Qt::QueuedConnection);

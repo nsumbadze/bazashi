@@ -15,7 +15,7 @@ about hard enough.
 | [0007](0007-nonblocking-reactor.md) | A strictly non-blocking libpq reactor | Accepted |
 | [0008](0008-readonly-and-production-safety.md) | Read-only: enforced, advisory, authoritative | Accepted |
 | [0009](0009-extended-protocol.md) | Extended protocol, one statement per execution | Accepted, pending test confirmation |
-| [0010](0010-statement-isolation.md) | Statement isolation on a shared session | Accepted |
+| [0010](0010-statement-isolation.md) | Transaction state on a shared session | Accepted |
 | [0011](0011-versioned-local-state.md) | Versioned workspace and settings | Accepted |
 | [0012](0012-bounded-io-pool.md) | Bounded database I/O pool | Accepted |
 | [0013](0013-no-di-no-plugins.md) | No DI framework, no plugin system | Accepted |

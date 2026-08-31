@@ -80,6 +80,7 @@ private slots:
     void theRowsAreActuallyPainted();
     void tabsCanBeReachedFromTheKeyboard();
     void theConsoleAnswersToEveryBindingItAdvertises();
+    void transactionCommandsFollowTheConnectionNotTheTab();
 };
 
 void TestCommandPalette::init() {
@@ -354,6 +355,34 @@ void TestCommandPalette::theConsoleAnswersToEveryBindingItAdvertises() {
     }
     QCOMPARE(action->shortcuts(), expected);
     QCOMPARE(action->shortcuts().size(), 3);
+}
+
+void TestCommandPalette::transactionCommandsFollowTheConnectionNotTheTab() {
+    // Commit and Roll back are gated on the server's answer, not on anything
+    // the editor was asked to run. With no connection there is nothing to
+    // commit, and the palette must not offer it as though there were.
+    MainWindow window;
+    window.addQueryTab(nullptr);
+
+    for (const char* id : {"query.commit", "query.rollback"}) {
+        const QString commandId = QString::fromUtf8(id);
+        const Command* command = window.commands().find(commandId);
+        QVERIFY2(command != nullptr, id);
+        QVERIFY2(!window.commands().isEnabled(commandId), id);
+        // And unreachable by every route, not merely greyed in the menu.
+        QVERIFY2(!window.commands().invoke(commandId), id);
+
+        const QAction* action = actionWithText(window.menuBar(), command->title);
+        QVERIFY(action != nullptr);
+        QVERIFY2(!action->isEnabled(), id);
+    }
+
+    window.showCommandPalette();
+    CommandPalette* palette = window.commandPalette();
+    palette->setFilter(QStringLiteral("commit"));
+    QVERIFY(palette->visibleCommandIds().contains(QStringLiteral("query.commit")));
+    QVERIFY2(palette->currentCommandId() != QStringLiteral("query.commit"),
+             "a disabled command must not be what Enter would run");
 }
 
 int main(int argc, char** argv) {

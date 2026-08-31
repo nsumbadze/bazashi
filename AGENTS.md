@@ -71,6 +71,13 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * **`StatementClassifier` is advisory.** It drives confirmation dialogs. It is *not*
   a security boundary and must never be the thing standing between a read-only
   connection and a write. Read-only is enforced by the server.
+* **Read-only is enforced at two scopes, not one.** The session GUC when idle, and
+  `SET TRANSACTION READ ONLY` after every statement that leaves a transaction open —
+  `BEGIN READ WRITE` and a later `SET TRANSACTION READ WRITE` both defeat the GUC alone.
+  Never weaken either without a test that tries both routes and demands `25006`.
+* **Transaction state comes from `PQtransactionStatus()`, never from the SQL.** Parsing
+  for `COMMIT` would be wrong about `DO` blocks, about errors that abort a transaction,
+  and about anything the splitter failed to parse.
 * **Destructive-looking defaults lose.** `StatementKind::Unknown` is treated as
   potentially destructive for confirmation purposes.
 * Query history is redacted conservatively and can be disabled. Redaction is

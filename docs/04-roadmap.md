@@ -7,8 +7,6 @@ Everything below comes after it.
 
 The features that turn "it works" into "I use this every day".
 
-* **Manual transaction control** with visible per-connection state and explicit commit
-  and rollback commands. This is first because v0.1 deliberately forbids it.
 * Schema-aware autocomplete
 * SQL formatting
 * EXPLAIN and EXPLAIN ANALYZE, with timings surfaced

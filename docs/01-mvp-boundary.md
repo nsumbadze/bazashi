@@ -34,17 +34,17 @@
 * SQL formatting
 * EXPLAIN plan visualization
 * Schema comparison and migration generation
-* Manual transaction control (see below)
 * Any database engine other than PostgreSQL
 
 ## Deliberate limitations of v0.1
 
-**Manual transactions are unsupported.** The query session is shared between tabs, so a
-dangling `BEGIN` from one tab would silently enrol another tab's statement in the same
-transaction. v0.1 therefore guarantees statement isolation: after every execution the
-transaction status is checked and anything other than idle is rolled back, with a message.
-Proper transaction support — visible per-connection state, explicit commit and rollback
-commands — is the first item of Phase 1.
+**A transaction belongs to a connection, not a tab.** The query session is shared between
+tabs, so a `BEGIN` in one tab genuinely puts every other tab on that connection inside the
+same transaction. That is shown rather than hidden: the status strip of every affected tab
+says so, Commit and Roll back are enabled from any of them, and quitting with one open
+asks first — dropping the connection would roll it back. Per-tab transactions would need a
+session per tab, and an unbounded connection count is not a trade worth making before
+someone asks. See ADR-0010.
 
 **Executions on one connection serialize.** Each connection has one query session and one
 metadata session. Two tabs on the same connection queue; the UI shows the waiting state
