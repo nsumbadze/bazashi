@@ -24,7 +24,9 @@
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
 #include "ui/EmptyState.h"
+#include "ui/HeaderBar.h"
 #include "ui/QueryTab.h"
+#include "ui/SchemaTreeDelegate.h"
 #include "ui/SchemaTreeModel.h"
 #include "ui/SqlEditor.h"
 #include "ui/Theme.h"
@@ -43,6 +45,8 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_schemaModel = new SchemaTreeModel(this);
     m_sidebar->setModel(m_schemaModel);
+    m_sidebar->setItemDelegate(new SchemaTreeDelegate(m_sidebar));
+    m_sidebar->setIndentation(14);
     m_sidebar->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_sidebar, &QTreeView::customContextMenuRequested, this, &MainWindow::showSidebarMenu);
     connect(m_sidebar->selectionModel(),
@@ -86,6 +90,12 @@ MainWindow::MainWindow(QWidget* parent)
     m_tabs->setDocumentMode(true);
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
+    // Left-aligned and never stretched: Qt spreads tabs across the full width
+    // by default, which puts two consoles in the middle of the window with a
+    // gulf on either side and no hint that the row is a tab bar at all.
+    m_tabs->tabBar()->setExpanding(false);
+    m_tabs->tabBar()->setElideMode(Qt::ElideRight);
+    m_tabs->tabBar()->setUsesScrollButtons(true);
 
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int index) {
         QWidget* widget = m_tabs->widget(index);
@@ -116,13 +126,23 @@ MainWindow::MainWindow(QWidget* parent)
     m_splitter->setSizes({260, 1100});
     m_splitter->setChildrenCollapsible(false);
 
-    setCentralWidget(m_splitter);
     registerCommands();
-    buildMenus();
+    buildActions();
+
+    m_header = new HeaderBar(m_commands, this);
+
+    auto* shell = new QWidget(this);
+    auto* shellLayout = new QVBoxLayout(shell);
+    shellLayout->setContentsMargins(0, 0, 0, 0);
+    shellLayout->setSpacing(0);
+    shellLayout->addWidget(m_header);
+    shellLayout->addWidget(m_splitter, 1);
+    setCentralWidget(shell);
     statusBar()->setSizeGripEnabled(true);
 
     connect(m_tabs, &QTabWidget::currentChanged, this, [this](int) {
         updateWindowTitle();
+        updateHeader();
         // Run and Cancel belong to whichever tab is in front, so switching
         // tabs is a context change like any other.
         m_commands.contextChanged();
@@ -298,35 +318,15 @@ void MainWindow::registerCommands() {
                            .invoke = [this] { showCommandPalette(); }});
 }
 
-void MainWindow::buildMenus() {
-    // One menu per category, in registration order, generated from the
-    // registry. Adding a command to registerCommands() is therefore the only
-    // step needed to reach the menu bar, the palette and the shortcut at once.
-    QHash<int, QMenu*> menus;
-    const auto menuFor = [this, &menus](app::CommandCategory category) {
-        const int key = static_cast<int>(category);
-        if (QMenu* existing = menus.value(key, nullptr)) {
-            return existing;
-        }
-        QString title;
-        switch (category) {
-        case app::CommandCategory::Connection:
-            title = tr("&Connection");
-            break;
-        case app::CommandCategory::Query:
-            title = tr("&Query");
-            break;
-        case app::CommandCategory::View:
-            title = tr("&View");
-            break;
-        }
-        QMenu* menu = menuBar()->addMenu(title);
-        menus.insert(key, menu);
-        return menu;
-    };
-
+void MainWindow::buildActions() {
+    // There is no menu bar. Every command still becomes a QAction owned by the
+    // window, because that is what makes its shortcut live and what lets one
+    // enablement rule govern the key, the palette row and the context menu at
+    // once. What a menu bar used to provide -- discoverability -- the palette
+    // and the header hint provide instead.
     for (const app::Command& command : m_commands.commands()) {
-        QAction* action = menuFor(command.category)->addAction(command.title);
+        auto* action = new QAction(command.title, this);
+        addAction(action);
         QList<QKeySequence> shortcuts;
         if (!command.defaultShortcut.isEmpty()) {
             shortcuts.append(
@@ -343,6 +343,7 @@ void MainWindow::buildMenus() {
         // is what makes one command answer to several keys without a second
         // registry entry that could drift out of step with this one.
         action->setShortcuts(shortcuts);
+        action->setShortcutContext(Qt::WindowShortcut);
         const QString id = command.id;
         connect(action, &QAction::triggered, this, [this, id] {
             // The action is disabled exactly when the command is, so this
@@ -508,6 +509,7 @@ void MainWindow::editSelectedConnection() {
 
     connection->applyConfig(after);
     refreshConnectionPresentation(connection);
+    updateHeader();
 
     if (m_workspaceUsable) {
         int order = 0;
@@ -553,7 +555,7 @@ void MainWindow::refreshConnectionPresentation(const app::Connection* connection
             continue;
         }
         const db::ConnectionConfig& config = connection->config();
-        m_tabs->setTabText(index, config.name);
+        m_tabs->setTabText(index, tabLabelFor(connection));
         m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
         m_tabs->setTabIcon(
             index,
@@ -577,6 +579,9 @@ void MainWindow::updateEmptyState() {
 
 void MainWindow::applyTheme() {
     ThemeManager::shared().apply();
+    if (m_header != nullptr) {
+        m_header->applyTheme();
+    }
     if (m_palette != nullptr) {
         m_palette->applyTheme();
     }
@@ -588,6 +593,30 @@ void MainWindow::applyTheme() {
         }
     }
     updateWindowTitle();
+}
+
+QString MainWindow::tabLabelFor(const app::Connection* connection) const {
+    // Numbered per connection: two consoles both labelled "local dev" are two
+    // tabs the user cannot tell apart, which is the one thing a tab label has
+    // to do. Unconnected consoles are numbered for the same reason. Counting
+    // existing tabs rather than keeping a counter means the numbers stay small
+    // after tabs are closed.
+    int existing = 0;
+    for (int index = 0; index < m_tabs->count(); ++index) {
+        const auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index));
+        if (tab != nullptr && tab->connection() == connection) {
+            ++existing;
+        }
+    }
+
+    const QString base = connection != nullptr ? connection->config().name : tr("No connection");
+    return QStringLiteral("%1 %2").arg(base).arg(existing + 1);
+}
+
+void MainWindow::updateHeader() {
+    const QueryTab* tab = currentTab();
+    const app::Connection* connection = tab != nullptr ? tab->connection() : nullptr;
+    m_header->setConnection(connection != nullptr ? &connection->config() : nullptr);
 }
 
 void MainWindow::updateWindowTitle() {
@@ -677,8 +706,7 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
         tab->setText(sql);
     }
 
-    const QString label = connection != nullptr ? connection->config().name : tr("No connection");
-    const int index = m_tabs->addTab(tab, label);
+    const int index = m_tabs->addTab(tab, tabLabelFor(connection));
 
     if (connection != nullptr) {
         // The environment colour and the chosen icon are on the tab itself, so
@@ -699,6 +727,7 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     tab->editor()->setFocus();
     updateEmptyState();
     updateWindowTitle();
+    updateHeader();
     m_commands.contextChanged();
     return tab;
 }

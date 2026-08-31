@@ -26,6 +26,7 @@ namespace bazashi::ui {
 class CommandPalette;
 class ConnectionDialog;
 class EmptyState;
+class HeaderBar;
 class QueryTab;
 class SchemaTreeModel;
 
@@ -95,11 +96,13 @@ protected:
 
 private:
     void registerCommands();
-    void buildMenus();
+    void buildActions();
     /// Re-asks the registry which commands are usable and greys the rest.
     void refreshCommandStates();
     void addTabForCurrentConnection();
     void updateWindowTitle();
+    void updateHeader();
+    [[nodiscard]] QString tabLabelFor(const app::Connection* connection) const;
     /// The connection the user is acting on: the sidebar selection first, the
     /// current tab second. Null when there is neither.
     [[nodiscard]] app::Connection* selectedConnection() const;
@@ -118,6 +121,7 @@ private:
     QTabWidget* m_tabs = nullptr;
     EmptyState* m_tabsEmpty = nullptr;
     QWidget* m_tabsStack = nullptr;
+    HeaderBar* m_header = nullptr;
     ConnectionDialog* m_dialog = nullptr;
     CommandPalette* m_palette = nullptr;
 

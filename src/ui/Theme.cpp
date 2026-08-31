@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QFontDatabase>
 #include <QPalette>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -297,60 +298,125 @@ void ThemeManager::startWatching() {
     connect(m_watcher.get(), &QFileSystemWatcher::directoryChanged, this, onChanged);
 }
 
+const Typography& Typography::shared() {
+    static const Typography resolved = [] {
+        const QStringList installed = QFontDatabase::families();
+        const auto firstInstalled = [&installed](const QStringList& wanted) {
+            for (const QString& family : wanted) {
+                if (installed.contains(family, Qt::CaseInsensitive)) {
+                    return family;
+                }
+            }
+            return QString();
+        };
+
+        Typography typography;
+
+        // CaskaydiaMono first because Omarchy ships it as the terminal font:
+        // matching the terminal the user already has open is worth more than
+        // any opinion of ours about typefaces.
+        typography.monoFamily = firstInstalled({QStringLiteral("CaskaydiaMono Nerd Font"),
+                                                QStringLiteral("CaskaydiaCove Nerd Font"),
+                                                QStringLiteral("JetBrainsMono Nerd Font"),
+                                                QStringLiteral("FiraCode Nerd Font"),
+                                                QStringLiteral("JetBrains Mono"),
+                                                QStringLiteral("iA Writer Mono S"),
+                                                QStringLiteral("Fira Code"),
+                                                QStringLiteral("DejaVu Sans Mono")});
+        if (typography.monoFamily.isEmpty()) {
+            typography.monoFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+        }
+        typography.monoHasNerdGlyphs =
+            typography.monoFamily.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive);
+
+        typography.uiFamily = firstInstalled({QStringLiteral("Inter"),
+                                              QStringLiteral("Adwaita Sans"),
+                                              QStringLiteral("Cantarell"),
+                                              QStringLiteral("Noto Sans"),
+                                              QStringLiteral("DejaVu Sans")});
+        if (typography.uiFamily.isEmpty()) {
+            typography.uiFamily = QApplication::font().family();
+        }
+
+        return typography;
+    }();
+    return resolved;
+}
+
 QString ThemeManager::styleSheet() const {
     const Palette& p = m_palette;
+    const Typography& type = Typography::shared();
     const auto hex = [](const QColor& color) { return color.name(QColor::HexRgb); };
 
+    // Flat and dense on purpose: no rounded corners, no gradients, 1px
+    // hairlines, and padding measured in single-digit pixels. The theme
+    // supplies every colour, so this sheet names none of its own.
     return QStringLiteral(R"(
-QWidget { background-color: %1; color: %2; }
-QMainWindow::separator { background: %5; width: 1px; height: 1px; }
+QWidget { background-color: %1; color: %2; font-family: "%12"; font-size: %13pt; }
+
 QSplitter::handle { background: %5; }
 QSplitter::handle:hover { background: %4; }
 
-QMenuBar { background: %3; border-bottom: 1px solid %5; }
-QMenuBar::item:selected { background: %6; color: %7; }
-QMenu { background: %3; border: 1px solid %5; }
+QMenu {
+    background: %3; border: 1px solid %5; padding: 2px;
+}
+QMenu::item { padding: 4px 20px 4px 12px; }
 QMenu::item:selected { background: %6; color: %7; }
+QMenu::item:disabled { color: %8; }
+QMenu::separator { height: 1px; background: %5; margin: 3px 0; }
 
-QTabBar::tab { background: %3; padding: 6px 12px; border: none; color: %8; }
-QTabBar::tab:selected { background: %1; color: %2; border-top: 2px solid %4; }
-QTabBar::tab:hover:!selected { background: %9; }
-QTabWidget::pane { border: none; border-top: 1px solid %5; }
+/* Tabs read as an underline, not as a raised card: the accent bar under the
+   active tab is the only decoration, and it doubles as the environment
+   colour when a connection has one. */
+QTabBar { background: %3; }
+QTabBar::tab {
+    background: %3; color: %8; border: none;
+    border-bottom: 2px solid transparent; padding: 5px 14px; margin: 0;
+}
+QTabBar::tab:selected { background: %1; color: %2; border-bottom: 2px solid %4; }
+QTabBar::tab:hover:!selected { background: %9; color: %2; }
+QTabWidget::pane { border: none; }
 
 QHeaderView::section {
-    background: %3; color: %8; padding: 4px 8px;
+    background: %3; color: %8; padding: 3px 8px; font-family: "%11";
     border: none; border-right: 1px solid %5; border-bottom: 1px solid %5;
 }
-QTableView {
-    background: %1; alternate-background-color: %9;
-    gridline-color: %5; selection-background-color: %6; selection-color: %7;
-}
-QTreeView { background: %1; border: none; }
-QTreeView::item:selected { background: %6; color: %7; }
+QHeaderView::section:hover { color: %2; }
 
-QLineEdit, QPlainTextEdit, QComboBox, QSpinBox {
-    background: %9; border: 1px solid %5; border-radius: 3px; padding: 4px 6px;
-    selection-background-color: %6; selection-color: %7;
+QTableView, QTreeView { border: none; alternate-background-color: %10; }
+QTableView { font-family: "%11"; gridline-color: %5; }
+/* The corner above the row numbers is a button, and an unstyled one shows up
+   as a pale rectangle in the middle of a dark grid. */
+QTableView QTableCornerButton::section {
+    background: %3; border: none; border-right: 1px solid %5; border-bottom: 1px solid %5;
 }
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {
-    border: 1px solid %4;
+QTabBar::close-button { subcontrol-position: right; margin-left: 4px; }
+QTreeView::item { padding: 2px 0; }
+
+QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
+    background: %1; color: %2; border: 1px solid %5; padding: 4px 6px;
 }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border: 1px solid %4; }
+QComboBox::drop-down { border: none; width: 18px; }
 
 QPushButton {
-    background: %3; border: 1px solid %5; border-radius: 3px; padding: 5px 14px;
+    background: %3; color: %2; border: 1px solid %5; padding: 5px 14px;
 }
-QPushButton:hover { border-color: %4; }
-QPushButton:default { border-color: %4; }
-QPushButton:disabled { color: %8; }
+QPushButton:hover { background: %9; border: 1px solid %4; }
+QPushButton:pressed { background: %6; color: %7; }
+QPushButton:disabled { color: %8; border: 1px solid %5; }
+QPushButton:default { border: 1px solid %4; }
 
-QScrollBar:vertical { background: %1; width: 10px; margin: 0; }
-QScrollBar:horizontal { background: %1; height: 10px; margin: 0; }
-QScrollBar::handle { background: %5; border-radius: 5px; min-height: 24px; min-width: 24px; }
-QScrollBar::handle:hover { background: %8; }
+QScrollBar:vertical { background: %1; width: 10px; margin: 0; border: none; }
+QScrollBar:horizontal { background: %1; height: 10px; margin: 0; border: none; }
+QScrollBar::handle { background: %5; min-height: 24px; min-width: 24px; }
+QScrollBar::handle:hover { background: %4; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
-QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
-QToolTip { background: %3; color: %2; border: 1px solid %5; }
+QToolTip {
+    background: %3; color: %2; border: 1px solid %5; padding: 4px 6px;
+}
 )")
         .arg(hex(p.background),
              hex(p.foreground),
@@ -360,7 +426,9 @@ QToolTip { background: %3; color: %2; border: 1px solid %5; }
              hex(p.selectionBackground),
              hex(p.selectionForeground),
              hex(p.muted),
-             hex(p.surfaceAlt));
+             hex(p.surfaceAlt))
+        .arg(
+            hex(p.surfaceAlt), type.monoFamily, type.uiFamily, QString::number(type.basePointSize));
 }
 
 void ThemeManager::apply() {

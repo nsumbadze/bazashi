@@ -150,6 +150,7 @@ private:
     /// set the state would clear the indicator the moment the sidebar refreshed.
     void wireSession(db::pg::PgSession* session, bool isQuerySession);
     void setTransactionState(db::TransactionState state);
+    void pumpMetadataQueue();
     quint64 endTransaction(const QString& statement);
     void pumpQueue();
     void finishExecution(quint64 executionId, const db::CommandSummary& summary);
@@ -171,6 +172,12 @@ private:
     quint64 m_nextExecutionId = 1;
     quint64 m_running = 0;
     std::deque<Pending> m_queue;
+
+    /// The metadata session runs one statement at a time too, so catalog
+    /// queries queue among themselves -- just never behind a user statement,
+    /// which is the whole point of the second session.
+    quint64 m_metadataRunning = 0;
+    std::deque<Pending> m_metadataQueue;
 };
 
 } // namespace bazashi::app

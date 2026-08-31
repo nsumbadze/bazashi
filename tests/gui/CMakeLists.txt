@@ -47,3 +47,7 @@ bazashi_add_test(NAME tst_commandpalette LABEL gui
 bazashi_add_test(NAME tst_connectionicons LABEL gui
     SOURCES tst_connectionicons.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_headerbar LABEL gui
+    SOURCES tst_headerbar.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)

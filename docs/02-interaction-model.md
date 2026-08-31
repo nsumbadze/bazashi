@@ -57,6 +57,36 @@ server time:
 * **execution** — send until the terminal result arrived
 * **total elapsed** — what the user actually waited
 
+## Chrome
+
+There is no menu bar. What it provided — a list of verbs — the command palette already
+enumerates, searches and keeps in step with enablement; what it cost was a row of pixels
+at the top of every window. In its place is one thin header strip carrying the thing a
+menu bar never told you: **which connection the front tab is using**, its target, its
+environment badge when that is staging or production, and the palette's real binding.
+
+Discoverability is not traded away to do it. Every command is still a `QAction` owned by
+the window, so its shortcut is live; every command is still a palette row; and
+`tests/gui/tst_commandpalette.cpp` fails if any command loses either. The header's glyph
+buttons invoke registry commands by id, so a button cannot do something the palette has
+never heard of.
+
+## Typography
+
+Hybrid, and resolved against the installed font list rather than named and hoped for.
+
+* **Monospace** — SQL, identifiers, cell values, column headers, the header's target
+  string. Alignment carries meaning in a grid, and a proportional face hides the
+  difference between `l` and `1` in an identifier. CaskaydiaMono Nerd Font first, because
+  Omarchy ships it as the terminal font and matching the terminal the user already has
+  open beats any opinion of ours.
+* **Proportional** — labels, buttons, dialog prose, tab titles. Prose set in a monospace
+  face is slower to read, and this is a desktop application rather than a terminal.
+
+Nerd Font glyphs mark node kinds in the sidebar — schema, table, view, foreign table,
+primary key — but **only when the resolved family actually has them**, checked rather than
+assumed. A glyph drawn in a font without it is a box, which is worse than no icon.
+
 ## Commands
 
 Every action is a registry entry:

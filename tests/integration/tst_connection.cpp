@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTest>
 #include <QThread>
@@ -43,6 +44,7 @@ private slots:
     void cancellingAQueuedStatementNeverReachesTheServer();
     void openFailureIsReportedOnce();
     void connectDeadlineFiresOnAPoolThread();
+    void concurrentCatalogQueriesQueueRatherThanCollide();
 
 private:
     std::unique_ptr<app::Connection> makeConnection(bool readOnly = false);
@@ -246,6 +248,41 @@ void TestConnection::connectDeadlineFiresOnAPoolThread() {
 
     const auto error = failed.at(0).at(0).value<core::Error>();
     QVERIFY2(error.message().contains(QStringLiteral("timed out")), qPrintable(error.message()));
+}
+
+void TestConnection::concurrentCatalogQueriesQueueRatherThanCollide() {
+    // Expanding three schemas in quick succession is three clicks, and each is
+    // reasonable. Before these were queued, the second and third came back as
+    // "the connection is busy with another statement" and the sidebar showed
+    // an error where a schema should have been.
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+
+    QList<quint64> ids;
+    ids.append(connection->requestSchemas());
+    ids.append(connection->requestRelations(QStringLiteral("app")));
+    ids.append(connection->requestRelations(QStringLiteral("public")));
+    ids.append(connection->requestColumns(QStringLiteral("app"), QStringLiteral("customer")));
+
+    QVERIFY(test::waitForCount(finished, ids.size(), 20000));
+
+    for (const QList<QVariant>& call : finished) {
+        const auto summary = call.at(1).value<db::CommandSummary>();
+        QVERIFY2(!summary.error.isError(), qPrintable(summary.error.toDisplayString()));
+    }
+
+    // And every one of them was answered, not merely not-failed.
+    QSet<quint64> answered;
+    for (const QList<QVariant>& call : finished) {
+        answered.insert(call.at(0).value<quint64>());
+    }
+    for (const quint64 id : ids) {
+        QVERIFY2(answered.contains(id), qPrintable(QStringLiteral("id %1 never finished").arg(id)));
+    }
 }
 
 BAZASHI_INTEGRATION_MAIN(TestConnection)

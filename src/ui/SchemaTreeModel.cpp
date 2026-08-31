@@ -12,6 +12,7 @@
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
 #include "ui/ConnectionIcons.h"
+#include "ui/SchemaTreeDelegate.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -400,6 +401,15 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         }
     }
 
+    case kDetailRole:
+        // A column's type and a relation's kind are both already in `detail`;
+        // a connection's is its target, which the header shows instead and
+        // would only repeat here.
+        if (node->kind == NodeKind::Column || node->kind == NodeKind::Relation) {
+            return node->detail;
+        }
+        return {};
+
     case kNodeKindRole:
         return static_cast<int>(node->kind);
     case kSchemaNameRole:
@@ -412,11 +422,45 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
     case Qt::DecorationRole: {
         // Read from the connection rather than cached on the node: editing a
         // connection's icon or environment then has one place to take effect.
-        if (node->kind != NodeKind::Connection || node->connection == nullptr) {
+        if (node->kind == NodeKind::Connection && node->connection != nullptr) {
+            const db::ConnectionConfig& config = node->connection->config();
+            return icons::connectionIcon(config.icon,
+                                         Palette::environmentAccent(config.environment));
+        }
+        return {};
+    }
+
+    case kGlyphRole: {
+        // A glyph rather than a pixmap for everything below a connection: the
+        // tree draws it in the monospace font it already uses, so a schema, a
+        // view and a primary key are distinguishable at a glance without eight
+        // more drawn icons to keep in step with the theme. Empty when the
+        // resolved font has no Nerd Font glyphs, and the delegate then draws
+        // nothing rather than a row of boxes.
+        if (!Typography::shared().monoHasNerdGlyphs) {
             return {};
         }
-        const db::ConnectionConfig& config = node->connection->config();
-        return icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment));
+        switch (node->kind) {
+        case NodeKind::Schema:
+            return QString::fromUtf16(u"\uf07b"); // folder
+        case NodeKind::Relation:
+            if (node->relationKind == QChar(u'v') || node->relationKind == QChar(u'm')) {
+                return QString::fromUtf16(u"\uf06e"); // eye, for a view
+            }
+            if (node->relationKind == QChar(u'f')) {
+                return QString::fromUtf16(u"\uf0c1"); // link, for a foreign table
+            }
+            return QString::fromUtf16(u"\uf0ce"); // table
+        case NodeKind::Column:
+            if (node->isPrimaryKey) {
+                return QString::fromUtf16(u"\uf084"); // key
+            }
+            return QString::fromUtf16(u"\uf141"); // ellipsis, a plain column
+        case NodeKind::Root:
+        case NodeKind::Connection:
+            return {};
+        }
+        return {};
     }
 
     case Qt::FontRole: {

@@ -58,6 +58,33 @@ struct Palette {
     [[nodiscard]] static QColor environmentAccent(db::Environment environment);
 };
 
+/// The two typefaces the interface uses, resolved against what is installed.
+///
+/// Hybrid on purpose. SQL, identifiers and cell values are monospaced, because
+/// alignment carries meaning there: a column of numbers that does not line up
+/// is harder to read, and an identifier in a proportional face hides the
+/// difference between `l` and `1`. Everything else -- labels, buttons, dialog
+/// text -- is proportional, because prose set in a monospace face is slower to
+/// read and this is a desktop application, not a terminal.
+struct Typography {
+    /// Proportional, for chrome and prose.
+    QString uiFamily;
+    /// Monospaced, for SQL, identifiers and data.
+    QString monoFamily;
+    /// True when `monoFamily` is a Nerd Font, so glyphs may be used as icons.
+    /// Checked rather than assumed: drawing U+F1C0 in a font without it gives
+    /// the user a box, which is worse than no icon at all.
+    bool monoHasNerdGlyphs = false;
+
+    /// Point size for chrome. The editor and grid follow it.
+    int basePointSize = 10;
+
+    /// Resolves against the installed font list, once. The first family that
+    /// exists wins; the platform default is the last resort, so a machine with
+    /// none of the preferred fonts still gets something legible.
+    [[nodiscard]] static const Typography& shared();
+};
+
 /// Loads the Omarchy theme, watches it, and falls back to a built-in dark
 /// palette everywhere else.
 ///

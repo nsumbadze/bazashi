@@ -6,9 +6,11 @@ add_library(bazashi_ui STATIC
     ConnectionDialog.cpp
     ConnectionIcons.cpp
     EmptyState.cpp
+    HeaderBar.cpp
     QueryTab.cpp
     ResultGrid.cpp
     ResultTableModel.cpp
+    SchemaTreeDelegate.cpp
     SchemaTreeModel.cpp
     SqlEditor.cpp
     StatusStrip.cpp

@@ -103,6 +103,13 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * **Never edit a shipped migration.** Every installed workspace has already run it and
   never will again; a new column means a new migration and a bumped
   `WorkspaceStore::kSchemaVersion`, with a test that opens a file at the old version.
+* **There is no menu bar.** Every command becomes a window `QAction` (for its shortcut)
+  and a palette row (for discovery). Do not add a `QMenuBar`; a test asserts its absence
+  and asserts that no command lost its shortcut or its palette row.
+* **Never name a font you have not checked is installed.** `ui::Typography::shared()`
+  resolves against `QFontDatabase::families()`; a missing family becomes a silent Qt
+  substitution, which is how an application looks different for everyone but its author.
+  The same goes for Nerd Font glyphs: check `monoHasNerdGlyphs` before drawing one.
 * Shortcuts are stored as portable text (`"Ctrl+Shift+P"`), not `QKeySequence`:
   `bazashi_app` links no Qt GUI, and the shortcut editor will persist that form.
 

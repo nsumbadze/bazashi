@@ -7,13 +7,15 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QFontDatabase>
 #include <QImage>
 #include <QKeySequence>
 #include <QLineEdit>
-#include <QMenu>
 #include <QMenuBar>
 #include <QSet>
 #include <QSignalSpy>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTest>
 
 #include "app/CommandRegistry.h"
@@ -28,31 +30,26 @@ using bazashi::app::CommandCategory;
 using bazashi::app::CommandRegistry;
 using bazashi::ui::CommandPalette;
 using bazashi::ui::MainWindow;
+using bazashi::ui::Typography;
 
 namespace {
 
-QStringList actionTitlesIn(const QMenuBar* bar) {
+/// Every command's window action. There is no menu bar: the actions live on
+/// the window itself, which is what keeps their shortcuts alive.
+QStringList actionTitlesIn(const QWidget* window) {
     QStringList titles;
-    for (QAction* menuAction : bar->actions()) {
-        if (const QMenu* menu = menuAction->menu()) {
-            for (const QAction* action : menu->actions()) {
-                if (!action->isSeparator()) {
-                    titles.append(action->text());
-                }
-            }
+    for (const QAction* action : window->actions()) {
+        if (!action->isSeparator()) {
+            titles.append(action->text());
         }
     }
     return titles;
 }
 
-const QAction* actionWithText(const QMenuBar* bar, const QString& text) {
-    for (QAction* menuAction : bar->actions()) {
-        if (const QMenu* menu = menuAction->menu()) {
-            for (const QAction* action : menu->actions()) {
-                if (action->text() == text) {
-                    return action;
-                }
-            }
+const QAction* actionWithText(const QWidget* window, const QString& text) {
+    for (const QAction* action : window->actions()) {
+        if (action->text() == text) {
+            return action;
         }
     }
     return nullptr;
@@ -66,11 +63,11 @@ class TestCommandPalette : public QObject {
 private slots:
     void init();
 
-    void everyRegisteredCommandReachesTheMenuBar();
+    void everyRegisteredCommandBecomesAWindowAction();
     void everyRegisteredCommandReachesThePalette();
     void shortcutsComeFromTheRegistry();
     void commandsThatNeedAConnectionStartDisabled();
-    void aContextChangeReEvaluatesMenuEnablement();
+    void aContextChangeReEvaluatesActionEnablement();
     void theFilterRanksTheBestMatchFirst();
     void aFilterThatMatchesNothingSelectsNothing();
     void disabledCommandsAreListedButNotSelectable();
@@ -81,23 +78,26 @@ private slots:
     void tabsCanBeReachedFromTheKeyboard();
     void theConsoleAnswersToEveryBindingItAdvertises();
     void transactionCommandsFollowTheConnectionNotTheTab();
+    void thereIsNoMenuBarAndNothingBecameUnreachable();
+    void tabsOnOneConnectionAreTellableApart();
+    void theResolvedFontsAreOnesThisMachineHas();
 };
 
 void TestCommandPalette::init() {
     QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
 }
 
-void TestCommandPalette::everyRegisteredCommandReachesTheMenuBar() {
+void TestCommandPalette::everyRegisteredCommandBecomesAWindowAction() {
     MainWindow window;
-    const QStringList titles = actionTitlesIn(window.menuBar());
+    const QStringList titles = actionTitlesIn(&window);
     QVERIFY(!window.commands().commands().empty());
 
     for (const Command& command : window.commands().commands()) {
-        QVERIFY2(
-            titles.contains(command.title),
-            qPrintable(QStringLiteral("%1 is registered but has no menu entry").arg(command.id)));
+        QVERIFY2(titles.contains(command.title),
+                 qPrintable(
+                     QStringLiteral("%1 is registered but has no window action").arg(command.id)));
     }
-    // And nothing reached the menus that the registry does not know about.
+    // And nothing reached the window that the registry does not know about.
     QCOMPARE(titles.size(), static_cast<qsizetype>(window.commands().commands().size()));
 }
 
@@ -123,7 +123,7 @@ void TestCommandPalette::shortcutsComeFromTheRegistry() {
     QVERIFY(run != nullptr);
     QCOMPARE(run->defaultShortcut, QStringLiteral("Ctrl+Return"));
 
-    const QAction* action = actionWithText(window.menuBar(), run->title);
+    const QAction* action = actionWithText(&window, run->title);
     QVERIFY(action != nullptr);
     QCOMPARE(action->shortcut(),
              QKeySequence::fromString(run->defaultShortcut, QKeySequence::PortableText));
@@ -146,7 +146,7 @@ void TestCommandPalette::commandsThatNeedAConnectionStartDisabled() {
 
         const Command* command = window.commands().find(commandId);
         QVERIFY(command != nullptr);
-        const QAction* action = actionWithText(window.menuBar(), command->title);
+        const QAction* action = actionWithText(&window, command->title);
         QVERIFY(action != nullptr);
         QVERIFY2(!action->isEnabled(), id);
     }
@@ -159,11 +159,11 @@ void TestCommandPalette::commandsThatNeedAConnectionStartDisabled() {
     QVERIFY(window.commands().isEnabled(QStringLiteral("view.commandPalette")));
 }
 
-void TestCommandPalette::aContextChangeReEvaluatesMenuEnablement() {
+void TestCommandPalette::aContextChangeReEvaluatesActionEnablement() {
     MainWindow window;
     const Command* closeTab = window.commands().find(QStringLiteral("query.closeTab"));
     QVERIFY(closeTab != nullptr);
-    const QAction* action = actionWithText(window.menuBar(), closeTab->title);
+    const QAction* action = actionWithText(&window, closeTab->title);
     QVERIFY(action != nullptr);
     QVERIFY(!action->isEnabled());
 
@@ -342,7 +342,7 @@ void TestCommandPalette::theConsoleAnswersToEveryBindingItAdvertises() {
     QVERIFY(console != nullptr);
     QCOMPARE(console->defaultShortcut, QStringLiteral("Ctrl+`"));
 
-    const QAction* action = actionWithText(window.menuBar(), console->title);
+    const QAction* action = actionWithText(&window, console->title);
     QVERIFY(action != nullptr);
 
     QList<QKeySequence> expected;
@@ -372,7 +372,7 @@ void TestCommandPalette::transactionCommandsFollowTheConnectionNotTheTab() {
         // And unreachable by every route, not merely greyed in the menu.
         QVERIFY2(!window.commands().invoke(commandId), id);
 
-        const QAction* action = actionWithText(window.menuBar(), command->title);
+        const QAction* action = actionWithText(&window, command->title);
         QVERIFY(action != nullptr);
         QVERIFY2(!action->isEnabled(), id);
     }
@@ -383,6 +383,71 @@ void TestCommandPalette::transactionCommandsFollowTheConnectionNotTheTab() {
     QVERIFY(palette->visibleCommandIds().contains(QStringLiteral("query.commit")));
     QVERIFY2(palette->currentCommandId() != QStringLiteral("query.commit"),
              "a disabled command must not be what Enter would run");
+}
+
+void TestCommandPalette::thereIsNoMenuBarAndNothingBecameUnreachable() {
+    // Dropping the menu bar is only defensible if the discoverability it
+    // provided moved somewhere. Two things have to hold: nothing is left with
+    // a menu entry, and every command still has a live shortcut and a palette
+    // row.
+    MainWindow window;
+    QVERIFY2(window.findChild<QMenuBar*>() == nullptr, "the menu bar came back");
+
+    window.showCommandPalette();
+    const QStringList listed = window.commandPalette()->visibleCommandIds();
+
+    for (const Command& command : window.commands().commands()) {
+        QVERIFY2(listed.contains(command.id), qPrintable(command.id));
+
+        const QAction* action = actionWithText(&window, command.title);
+        QVERIFY2(action != nullptr, qPrintable(command.id));
+        if (!command.defaultShortcut.isEmpty()) {
+            QVERIFY2(!action->shortcuts().isEmpty(), qPrintable(command.id));
+            // Window context, or the shortcut dies with the menu that used to
+            // own it.
+            QCOMPARE(action->shortcutContext(), Qt::WindowShortcut);
+        }
+    }
+}
+
+void TestCommandPalette::tabsOnOneConnectionAreTellableApart() {
+    // Every tab used to be labelled with its connection's name, so two
+    // consoles on one connection were two tabs the user could not tell apart.
+    MainWindow window;
+    window.addQueryTab(nullptr);
+    window.addQueryTab(nullptr);
+    QCOMPARE(window.tabCount(), 2);
+
+    auto* tabs = window.findChild<QTabWidget*>();
+    QVERIFY(tabs != nullptr);
+    QVERIFY(!tabs->tabText(0).isEmpty());
+    QVERIFY2(tabs->tabText(0) != tabs->tabText(1),
+             qPrintable(QStringLiteral("both tabs are called %1").arg(tabs->tabText(0))));
+
+    // And the tab bar is left-aligned rather than stretched across the pane.
+    QVERIFY(!tabs->tabBar()->expanding());
+}
+
+void TestCommandPalette::theResolvedFontsAreOnesThisMachineHas() {
+    // The typography is resolved against the installed font list rather than
+    // named and hoped for; a family that is not installed silently becomes
+    // whatever Qt substitutes, which is how an app ends up looking different
+    // on the machine of everyone but its author.
+    const Typography& type = Typography::shared();
+    QVERIFY(!type.uiFamily.isEmpty());
+    QVERIFY(!type.monoFamily.isEmpty());
+
+    const QStringList installed = QFontDatabase::families();
+    QVERIFY2(installed.contains(type.uiFamily, Qt::CaseInsensitive), qPrintable(type.uiFamily));
+    QVERIFY2(installed.contains(type.monoFamily, Qt::CaseInsensitive), qPrintable(type.monoFamily));
+
+    // And the mono family really is fixed-pitch, or the grid stops lining up.
+    QVERIFY2(QFontDatabase::isFixedPitch(type.monoFamily), qPrintable(type.monoFamily));
+
+    // Nerd Font glyphs are claimed only when the family actually is one.
+    if (type.monoHasNerdGlyphs) {
+        QVERIFY(type.monoFamily.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive));
+    }
 }
 
 int main(int argc, char** argv) {

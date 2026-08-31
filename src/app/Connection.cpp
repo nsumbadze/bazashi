@@ -66,6 +66,7 @@ void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
                 m_open = true;
                 emit opened();
                 pumpQueue();
+                pumpMetadataQueue();
             }
         });
 
@@ -152,7 +153,9 @@ void Connection::open(const QString& password) {
 
 void Connection::close() {
     m_queue.clear();
+    m_metadataQueue.clear();
     m_running = 0;
+    m_metadataRunning = 0;
     m_open = false;
     m_openedSessions = 0;
     // Dropping the connection rolls an open transaction back on the server, so
@@ -196,11 +199,31 @@ quint64 Connection::executeMetadata(const QString& sql) {
     request.span.submittedText = sql;
     request.span.editorLengthUtf16 = static_cast<int>(sql.size());
 
+    // Queued rather than posted straight at the session. Expanding three
+    // schemas in quick succession is one click each, and firing them all at a
+    // session that can run one statement at a time turned the second and third
+    // into "the connection is busy" errors in the sidebar. The user's action
+    // was reasonable; the queue is ours to keep.
     const quint64 executionId = request.executionId;
+    m_metadataQueue.push_back(Pending{.request = std::move(request), .queuedAtNs = nowNs()});
+    pumpMetadataQueue();
+    return executionId;
+}
+
+void Connection::pumpMetadataQueue() {
+    if (!m_open || m_metadataRunning != 0 || m_metadataQueue.empty()) {
+        return;
+    }
+
+    Pending pending = std::move(m_metadataQueue.front());
+    m_metadataQueue.pop_front();
+    pending.request.queueWait = std::chrono::microseconds((nowNs() - pending.queuedAtNs) / 1000);
+    m_metadataRunning = pending.request.executionId;
+
     db::pg::PgSession* session = m_metadata;
+    const db::ExecuteRequest request = pending.request;
     QMetaObject::invokeMethod(
         session, [session, request] { session->execute(request); }, Qt::QueuedConnection);
-    return executionId;
 }
 
 quint64 Connection::requestSchemas() {
@@ -275,8 +298,12 @@ void Connection::finishExecution(quint64 executionId, const db::CommandSummary& 
     if (m_running == executionId) {
         m_running = 0;
     }
+    if (m_metadataRunning == executionId) {
+        m_metadataRunning = 0;
+    }
     emit resultFinished(executionId, summary);
     pumpQueue();
+    pumpMetadataQueue();
 }
 
 } // namespace bazashi::app

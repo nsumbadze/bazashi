@@ -32,6 +32,13 @@ public:
     static constexpr int kSchemaNameRole = Qt::UserRole + 2;
     static constexpr int kRelationNameRole = Qt::UserRole + 3;
     static constexpr int kRelationKindRole = Qt::UserRole + 4;
+    /// A Nerd Font glyph for the node's kind, or empty when the resolved
+    /// monospace font has none. See SchemaTreeDelegate.
+    static constexpr int kGlyphRole = Qt::UserRole + 5;
+    /// The node's type, shown right-aligned and muted: a column's data type,
+    /// a relation's kind. Already in the tooltip; this puts it where it can be
+    /// read without hovering.
+    static constexpr int kDetailRole = Qt::UserRole + 6;
 
     explicit SchemaTreeModel(QObject* parent = nullptr);
     ~SchemaTreeModel() override;
