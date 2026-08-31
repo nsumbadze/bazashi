@@ -6,6 +6,7 @@ add_library(bazashi_db STATIC
     api/Capabilities.cpp
     api/ConnectionConfig.cpp
     api/ResultChunk.cpp
+    api/ResultExport.cpp
     api/RowEdit.cpp
     api/TableQuery.cpp
     api/TransactionState.cpp

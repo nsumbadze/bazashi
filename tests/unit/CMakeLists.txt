@@ -60,3 +60,7 @@ bazashi_add_test(NAME tst_settings LABEL unit
 bazashi_add_test(NAME tst_rowedit LABEL unit
     SOURCES tst_rowedit.cpp
     LIBS bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_resultexport LABEL unit
+    SOURCES tst_resultexport.cpp
+    LIBS bazashi_db bazashi_core)
