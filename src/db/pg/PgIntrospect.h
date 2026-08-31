@@ -26,6 +26,13 @@ namespace bazashi::db::pg::introspect {
 /// Columns of one relation, with type, nullability and primary-key membership.
 [[nodiscard]] QString columnsQuery(QStringView schema, QStringView relation);
 
+/// The foreign keys leaving a relation, one row per referencing column.
+///
+/// Multi-column keys produce one row per column with a shared position, which
+/// is what lets a caller tell "two single-column keys" from "one two-column
+/// key" -- following the second by one column would land on the wrong row.
+[[nodiscard]] QString foreignKeysQuery(QStringView schema, QStringView relation);
+
 /// Human label for a pg_class.relkind value.
 [[nodiscard]] QString relationKindLabel(QChar relkind);
 

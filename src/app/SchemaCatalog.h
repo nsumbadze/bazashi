@@ -5,6 +5,8 @@
 #include <QList>
 #include <QString>
 
+#include <optional>
+
 #include "db/api/ResultChunk.h"
 
 namespace bazashi::app {
@@ -42,5 +44,27 @@ struct ColumnInfo {
 [[nodiscard]] QList<RelationInfo> parseRelations(const QList<db::ResultChunkPtr>& chunks,
                                                  const QString& schema);
 [[nodiscard]] QList<ColumnInfo> parseColumns(const QList<db::ResultChunkPtr>& chunks);
+
+/// One column of one foreign key.
+struct ForeignKeyInfo {
+    QString constraintName;
+    QString column;
+    QString referencedSchema;
+    QString referencedRelation;
+    QString referencedColumn;
+    /// 1-based position within its constraint. A multi-column key has several
+    /// rows sharing a constraint name; following one column of such a key
+    /// would land on the wrong row, so callers check this.
+    int position = 1;
+};
+
+[[nodiscard]] QList<ForeignKeyInfo> parseForeignKeys(const QList<db::ResultChunkPtr>& chunks);
+
+/// The single-column foreign key on `column`, if there is exactly one.
+///
+/// Returns nothing for a column that is part of a composite key: "go to the
+/// referenced row" needs every column of the key, and this view has one cell.
+[[nodiscard]] std::optional<ForeignKeyInfo> followableKeyFor(const QList<ForeignKeyInfo>& keys,
+                                                             const QString& column);
 
 } // namespace bazashi::app

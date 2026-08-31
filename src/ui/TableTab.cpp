@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/TableTab.h"
 
+#include <QClipboard>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMenu>
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -87,6 +90,8 @@ TableTab::TableTab(app::Connection* connection,
     m_grid = new ResultGrid(this);
     m_grid->setModel(m_model);
     m_grid->setSortingEnabled(false); // Sorted by the server, not in the view.
+    m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_grid, &QWidget::customContextMenuRequested, this, &TableTab::showCellMenu);
 
     // Clicking a header sorts on the server, because the view only holds one
     // page: sorting the rows in front of the user would order that page and
@@ -245,8 +250,12 @@ void TableTab::refresh() {
 
     // Asked for by description. The connection composes the SQL, because the
     // quoting and paging syntax are engine specific and this is the interface.
+    m_pageOutstanding = true;
+    m_countOutstanding = true;
     m_pageExecution = m_connection->browsePage(m_query);
     if (m_pageExecution == 0) {
+        m_pageOutstanding = false;
+        m_countOutstanding = false;
         return;
     }
     // The count goes to the metadata session so a slow count(*) on a large
@@ -255,6 +264,60 @@ void TableTab::refresh() {
 
     m_status->setText(tr("Loading…"));
     updatePagingLabel();
+
+    // Asked for once. The keys do not change while a tab is open, and asking
+    // again on every page would be a catalog query per click of Next.
+    if (m_foreignKeys.isEmpty() && m_foreignKeyExecution == 0) {
+        m_foreignKeyChunks.clear();
+        m_foreignKeyExecution = m_connection->requestForeignKeys(m_query.schema, m_query.relation);
+    }
+}
+
+void TableTab::showCellMenu(const QPoint& position) {
+    const QModelIndex index = m_grid->indexAt(position);
+    if (!index.isValid()) {
+        return;
+    }
+    if (index.column() >= m_model->columns().size()) {
+        return;
+    }
+
+    QMenu menu(this);
+    const QString column = m_model->columns().at(index.column()).name;
+    const QString value = index.data(Qt::DisplayRole).toString();
+    const bool isNull = index.data(ResultTableModel::kIsNullRole).toBool();
+
+    const std::optional<app::ForeignKeyInfo> key = app::followableKeyFor(m_foreignKeys, column);
+    if (key.has_value() && !isNull) {
+        // NULL references nothing, so there is nowhere to go. Offering the
+        // jump anyway would open a tab filtered to a row that cannot exist.
+        QAction* follow =
+            menu.addAction(tr("Go to %1.%2").arg(key->referencedSchema, key->referencedRelation));
+        connect(follow, &QAction::triggered, this, [this, key, value] {
+            emit followRequested(key->referencedSchema,
+                                 key->referencedRelation,
+                                 db::ColumnFilter{.column = key->referencedColumn,
+                                                  .op = db::FilterOperator::Equals,
+                                                  .value = value});
+        });
+        menu.addSeparator();
+    }
+
+    QAction* filterHere = menu.addAction(tr("Filter this column to this value"));
+    filterHere->setEnabled(!isNull);
+    connect(filterHere, &QAction::triggered, this, [this, column, value] {
+        addFilter(
+            db::ColumnFilter{.column = column, .op = db::FilterOperator::Equals, .value = value});
+    });
+
+    QAction* copy = menu.addAction(tr("Copy value"));
+    connect(copy, &QAction::triggered, this, [value, isNull] {
+        // A NULL copies as nothing rather than as the word NULL, which would
+        // paste into a query as an identifier.
+        QGuiApplication::clipboard()->setText(isNull ? QString() : value);
+    });
+
+    menu.exec(m_grid->viewport()->mapToGlobal(position));
 }
 
 void TableTab::onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns) {
@@ -266,6 +329,10 @@ void TableTab::onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns)
 }
 
 void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
+    if (id == m_foreignKeyExecution) {
+        m_foreignKeyChunks.append(chunk);
+        return;
+    }
     if (id == m_countExecution) {
         // One row, one column: the total.
         bool ok = false;
@@ -282,8 +349,19 @@ void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
 }
 
 void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
+    if (id == m_foreignKeyExecution) {
+        m_foreignKeyExecution = 0;
+        // A catalog query that failed costs the user the jump, not the page.
+        if (!summary.error.isError()) {
+            m_foreignKeys = app::parseForeignKeys(m_foreignKeyChunks);
+        }
+        m_foreignKeyChunks.clear();
+        return;
+    }
     if (id == m_countExecution) {
         m_countExecution = 0;
+        m_countOutstanding = false;
+        announceIfSettled();
         return;
     }
     if (id != m_pageExecution) {
@@ -302,6 +380,14 @@ void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
     }
     updatePagingLabel();
     emit titleHintChanged(m_query.relation);
+    m_pageOutstanding = false;
+    announceIfSettled();
+}
+
+void TableTab::announceIfSettled() {
+    if (!m_pageOutstanding && !m_countOutstanding) {
+        emit refreshed();
+    }
 }
 
 void TableTab::refreshColumnChoices() {

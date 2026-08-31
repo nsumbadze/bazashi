@@ -125,6 +125,9 @@ public:
     quint64 requestRelations(const QString& schema);
     quint64 requestColumns(const QString& schema, const QString& relation);
 
+    /// The foreign keys leaving a relation, for cell-level navigation.
+    quint64 requestForeignKeys(const QString& schema, const QString& relation);
+
     /// A bounded preview query for a relation, with both identifiers quoted.
     ///
     /// Static today because PostgreSQL is the only engine; callers already say

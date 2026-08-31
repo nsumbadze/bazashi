@@ -3,6 +3,7 @@
 
 #include <QWidget>
 
+#include "app/SchemaCatalog.h"
 #include "db/api/ResultChunk.h"
 #include "db/api/TableQuery.h"
 
@@ -61,6 +62,11 @@ public:
     void setPageSize(int rows);
 
     [[nodiscard]] int rowsLoaded() const;
+
+    /// The relation's foreign keys, once the catalog query has answered.
+    [[nodiscard]] const QList<app::ForeignKeyInfo>& foreignKeys() const noexcept {
+        return m_foreignKeys;
+    }
     /// -1 until the count comes back.
     [[nodiscard]] long long totalRows() const noexcept { return m_totalRows; }
 
@@ -69,12 +75,28 @@ public:
 signals:
     void titleHintChanged(const QString& hint);
 
+    /// Both halves of a refresh have landed: the page and the row count.
+    ///
+    /// Two statements go out per refresh and they finish in either order, so
+    /// "the page arrived" is not the same as "this tab is showing a consistent
+    /// answer". Anything that reads totalRows() beside rowsLoaded() -- the
+    /// paging footer, and every test here -- needs the pair.
+    void refreshed();
+
+    /// The user followed a foreign key. The window opens the referenced
+    /// relation filtered to the referenced row -- the tab does not open tabs.
+    void followRequested(const QString& schema,
+                         const QString& relation,
+                         const bazashi::db::ColumnFilter& filter);
+
 private:
     void buildFilterBar(QVBoxLayout* layout);
     void onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns);
     void onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk);
     void onResultFinished(quint64 id, const db::CommandSummary& summary);
     void applyPendingFilter();
+    void showCellMenu(const QPoint& position);
+    void announceIfSettled();
     void updatePagingLabel();
     void refreshColumnChoices();
 
@@ -84,6 +106,11 @@ private:
     quint64 m_pageExecution = 0;
     quint64 m_countExecution = 0;
     long long m_totalRows = -1;
+    bool m_pageOutstanding = false;
+    bool m_countOutstanding = false;
+    quint64 m_foreignKeyExecution = 0;
+    QList<app::ForeignKeyInfo> m_foreignKeys;
+    QList<db::ResultChunkPtr> m_foreignKeyChunks;
     QString m_countText;
 
     QLabel* m_title = nullptr;

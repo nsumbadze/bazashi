@@ -176,6 +176,12 @@ the wrong thing about where they are.
 Filter values are **bound**, never escaped into the SQL, and `%` and `_` in a search term
 are escaped so they mean themselves rather than becoming wildcards nobody asked for.
 
+Right-clicking a cell offers to filter that column to that value, to copy it, and — when
+the column carries a **single-column** foreign key — to open the referenced row. A NULL
+references nothing, so the jump is not offered for one. A composite key is not offered
+either: following one column of a two-column key matches on half a key, which is a
+different row, and no row is better than the wrong one.
+
 ### Transactions
 
 A transaction belongs to the connection, so the status strip of **every** tab on it reads

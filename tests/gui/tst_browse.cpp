@@ -13,6 +13,7 @@
 
 #include "../integration/PgTestFixture.h"
 #include "app/Connection.h"
+#include "app/SchemaCatalog.h"
 #include "support/TestSupport.h"
 #include "ui/MainWindow.h"
 #include "ui/TableTab.h"
@@ -31,11 +32,13 @@ private slots:
     void filteringReturnsToTheFirstPage();
     void pagingWalksTheTableAndStopsAtTheEnds();
     void aValueThatLooksLikeSqlIsJustAValue();
+    void aForeignKeyCanBeFollowedToTheRowItReferences();
+    void aCompositeKeyIsNotOfferedAsFollowable();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
     /// Waits until the tab has finished loading a page.
-    [[nodiscard]] static bool settle(ui::TableTab* tab, app::Connection* connection, int count);
+    [[nodiscard]] static bool settle(ui::TableTab* tab, QSignalSpy& refreshed, int count);
 };
 
 void TestBrowse::init() {
@@ -50,14 +53,14 @@ app::Connection* TestBrowse::open(ui::MainWindow& window) {
     return test::waitForCount(opened, 1, 15000) ? connection : nullptr;
 }
 
-bool TestBrowse::settle(ui::TableTab* tab, app::Connection* connection, int count) {
-    // Both statements have to land: the page and the count. Waiting only for
-    // the page would read a total from the previous query.
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
-    if (!test::waitForCount(finished, count, 20000)) {
-        return false;
-    }
-    return tab->totalRows() >= 0;
+bool TestBrowse::settle(ui::TableTab* tab, QSignalSpy& refreshed, int count) {
+    // Counted refreshes, not counted statements. Two statements go out per
+    // refresh -- three on the first, which also fetches the foreign keys --
+    // and they finish in either order, so counting `resultFinished` was
+    // reading a total that belonged to the previous query. Adding the
+    // foreign-key query is what exposed it.
+    Q_UNUSED(tab);
+    return test::waitForCount(refreshed, count, 20000);
 }
 
 void TestBrowse::aTableOpensWithItsFirstPage() {
@@ -65,11 +68,11 @@ void TestBrowse::aTableOpensWithItsFirstPage() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     ui::TableTab* tab =
         window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
     QVERIFY(tab != nullptr);
-    QVERIFY(test::waitForCount(finished, 2, 20000));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
 
     QCOMPARE(tab->query().schema, QStringLiteral("app"));
     QCOMPARE(tab->query().relation, QStringLiteral("customer"));
@@ -85,10 +88,10 @@ void TestBrowse::clickingAColumnSortsOnTheServerAndThirdClickClears() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     ui::TableTab* tab =
         window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
-    QVERIFY(test::waitForCount(finished, 2, 20000));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
 
     tab->toggleSort(QStringLiteral("id"));
     QCOMPARE(tab->query().sort.size(), 1);
@@ -103,8 +106,10 @@ void TestBrowse::clickingAColumnSortsOnTheServerAndThirdClickClears() {
     tab->toggleSort(QStringLiteral("id"));
     QVERIFY(tab->query().sort.isEmpty());
 
-    QVERIFY(test::waitForCount(finished, 8, 20000));
-    QVERIFY2(tab->rowsLoaded() > 0, "sorting lost the rows");
+    // Waited on the state, not on a count of refreshes. Three clicks in a row
+    // supersede each other -- a refresh that has been replaced correctly never
+    // announces itself -- so "three clicks means three refreshes" is false.
+    QTRY_VERIFY_WITH_TIMEOUT(tab->rowsLoaded() > 0 && tab->totalRows() >= 0, 20000);
 }
 
 void TestBrowse::aFilterNarrowsTheRowsAndTheTotal() {
@@ -112,17 +117,17 @@ void TestBrowse::aFilterNarrowsTheRowsAndTheTotal() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     ui::TableTab* tab =
         window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
-    QVERIFY(test::waitForCount(finished, 2, 20000));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
     const long long everything = tab->totalRows();
     QVERIFY(everything > 0);
 
     tab->addFilter(db::ColumnFilter{.column = QStringLiteral("email"),
                                     .op = db::FilterOperator::StartsWith,
                                     .value = QStringLiteral("user1")});
-    QVERIFY(test::waitForCount(finished, 4, 20000));
+    QVERIFY(settle(tab, refreshed, 2));
 
     // The total has to follow the filter. A count of the whole table beside a
     // filtered page is the paging footer lying about where you are.
@@ -133,7 +138,7 @@ void TestBrowse::aFilterNarrowsTheRowsAndTheTotal() {
                             .arg(everything)));
 
     tab->clearFilters();
-    QVERIFY(test::waitForCount(finished, 6, 20000));
+    QVERIFY(settle(tab, refreshed, 3));
     QCOMPARE(tab->totalRows(), everything);
 }
 
@@ -144,24 +149,23 @@ void TestBrowse::filteringReturnsToTheFirstPage() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     ui::TableTab* tab =
         window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
-    QVERIFY(test::waitForCount(finished, 2, 20000));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
 
     tab->setPageSize(10);
-    QVERIFY(test::waitForCount(finished, 4, 20000));
+    QVERIFY(settle(tab, refreshed, 2));
     tab->nextPage();
     tab->nextPage();
     QVERIFY(tab->query().offset > 0);
-    QVERIFY(test::waitForCount(finished, 8, 20000));
+    QTRY_VERIFY_WITH_TIMEOUT(tab->rowsLoaded() > 0, 20000);
 
     tab->addFilter(db::ColumnFilter{.column = QStringLiteral("email"),
                                     .op = db::FilterOperator::Contains,
                                     .value = QStringLiteral("example.com")});
     QCOMPARE(tab->query().offset, 0);
-    QVERIFY(test::waitForCount(finished, 10, 20000));
-    QVERIFY(tab->rowsLoaded() > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(tab->rowsLoaded() > 0 && tab->totalRows() >= 0, 20000);
 }
 
 void TestBrowse::pagingWalksTheTableAndStopsAtTheEnds() {
@@ -169,13 +173,13 @@ void TestBrowse::pagingWalksTheTableAndStopsAtTheEnds() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     ui::TableTab* tab =
         window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
-    QVERIFY(test::waitForCount(finished, 2, 20000));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
 
     tab->setPageSize(25);
-    QVERIFY(test::waitForCount(finished, 4, 20000));
+    QVERIFY(settle(tab, refreshed, 2));
     QCOMPARE(tab->query().offset, 0);
 
     // Already at the beginning: going back is a no-op rather than a negative
@@ -185,12 +189,12 @@ void TestBrowse::pagingWalksTheTableAndStopsAtTheEnds() {
 
     tab->nextPage();
     QCOMPARE(tab->query().offset, 25);
-    QVERIFY(test::waitForCount(finished, 6, 20000));
+    QVERIFY(settle(tab, refreshed, 3));
     QCOMPARE(tab->rowsLoaded(), 25);
 
     tab->previousPage();
     QCOMPARE(tab->query().offset, 0);
-    QVERIFY(test::waitForCount(finished, 8, 20000));
+    QVERIFY(settle(tab, refreshed, 4));
 }
 
 void TestBrowse::aValueThatLooksLikeSqlIsJustAValue() {
@@ -200,23 +204,117 @@ void TestBrowse::aValueThatLooksLikeSqlIsJustAValue() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     ui::TableTab* tab =
         window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
-    QVERIFY(test::waitForCount(finished, 2, 20000));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
     const long long everything = tab->totalRows();
 
     tab->addFilter(db::ColumnFilter{.column = QStringLiteral("email"),
                                     .op = db::FilterOperator::Equals,
                                     .value = QStringLiteral("x'; DROP TABLE app.customer; --")});
-    QVERIFY(test::waitForCount(finished, 4, 20000));
+    QVERIFY(settle(tab, refreshed, 2));
     QCOMPARE(tab->totalRows(), 0LL);
     QCOMPARE(tab->rowsLoaded(), 0);
 
     // And the table is still there.
     tab->clearFilters();
-    QVERIFY(test::waitForCount(finished, 6, 20000));
+    QVERIFY(settle(tab, refreshed, 3));
     QCOMPARE(tab->totalRows(), everything);
+}
+
+void TestBrowse::aForeignKeyCanBeFollowedToTheRowItReferences() {
+    // The point of the feature: a customer_id in app.order is a number until
+    // you can get from it to the customer.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* orders =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("order"));
+    QVERIFY(orders != nullptr);
+    QSignalSpy refreshed(orders, &ui::TableTab::refreshed);
+    QVERIFY(settle(orders, refreshed, 1));
+    QVERIFY(orders->rowsLoaded() > 0);
+
+    // The foreign-key catalog query is separate from the refresh pair, so it
+    // is waited for on its own rather than assumed to have landed.
+    QTRY_VERIFY_WITH_TIMEOUT(!orders->foreignKeys().isEmpty(), 20000);
+
+    const QList<app::ForeignKeyInfo> keys = orders->foreignKeys();
+    QVERIFY2(!keys.isEmpty(), "app.order should have a foreign key in the fixture");
+
+    const std::optional<app::ForeignKeyInfo> followable =
+        app::followableKeyFor(keys, QStringLiteral("customer_id"));
+    QVERIFY2(followable.has_value(), "customer_id should be a single-column foreign key");
+    QCOMPARE(followable->referencedRelation, QStringLiteral("customer"));
+
+    // Following it opens a tab on the referenced relation, filtered to the
+    // referenced row.
+    const int before = window.tabCount();
+    emit orders->followRequested(followable->referencedSchema,
+                                 followable->referencedRelation,
+                                 db::ColumnFilter{.column = followable->referencedColumn,
+                                                  .op = db::FilterOperator::Equals,
+                                                  .value = QStringLiteral("1")});
+    QCOMPARE(window.tabCount(), before + 1);
+
+    auto* opened = qobject_cast<ui::TableTab*>(window.tabAtIndex(window.tabCount() - 1));
+    QVERIFY(opened != nullptr);
+    QCOMPARE(opened->query().relation, QStringLiteral("customer"));
+    QCOMPARE(opened->query().filters.size(), 1);
+    QCOMPARE(opened->query().filters.first().column, followable->referencedColumn);
+
+    QSignalSpy openedRefreshed(opened, &ui::TableTab::refreshed);
+    QVERIFY(settle(opened, openedRefreshed, 1));
+    // Exactly the row it references, not a page of them.
+    QCOMPARE(opened->totalRows(), 1LL);
+}
+
+void TestBrowse::aCompositeKeyIsNotOfferedAsFollowable() {
+    // Following one column of a two-column key matches on half a key, which
+    // is a different row. Better to offer nothing than the wrong row.
+    const QList<app::ForeignKeyInfo> composite = {
+        app::ForeignKeyInfo{.constraintName = QStringLiteral("two_col"),
+                            .column = QStringLiteral("a"),
+                            .referencedSchema = QStringLiteral("app"),
+                            .referencedRelation = QStringLiteral("other"),
+                            .referencedColumn = QStringLiteral("x"),
+                            .position = 1},
+        app::ForeignKeyInfo{.constraintName = QStringLiteral("two_col"),
+                            .column = QStringLiteral("b"),
+                            .referencedSchema = QStringLiteral("app"),
+                            .referencedRelation = QStringLiteral("other"),
+                            .referencedColumn = QStringLiteral("y"),
+                            .position = 2}};
+    QVERIFY(!app::followableKeyFor(composite, QStringLiteral("a")).has_value());
+    QVERIFY(!app::followableKeyFor(composite, QStringLiteral("b")).has_value());
+
+    // A single-column key beside it is still followable.
+    QList<app::ForeignKeyInfo> mixed = composite;
+    mixed.append(app::ForeignKeyInfo{.constraintName = QStringLiteral("one_col"),
+                                     .column = QStringLiteral("c"),
+                                     .referencedSchema = QStringLiteral("app"),
+                                     .referencedRelation = QStringLiteral("other"),
+                                     .referencedColumn = QStringLiteral("z"),
+                                     .position = 1});
+    QVERIFY(app::followableKeyFor(mixed, QStringLiteral("c")).has_value());
+
+    // And a column carrying two separate constraints is ambiguous, so no.
+    const QList<app::ForeignKeyInfo> ambiguous = {
+        app::ForeignKeyInfo{.constraintName = QStringLiteral("first"),
+                            .column = QStringLiteral("a"),
+                            .referencedSchema = QStringLiteral("app"),
+                            .referencedRelation = QStringLiteral("one"),
+                            .referencedColumn = QStringLiteral("x"),
+                            .position = 1},
+        app::ForeignKeyInfo{.constraintName = QStringLiteral("second"),
+                            .column = QStringLiteral("a"),
+                            .referencedSchema = QStringLiteral("app"),
+                            .referencedRelation = QStringLiteral("two"),
+                            .referencedColumn = QStringLiteral("y"),
+                            .position = 1}};
+    QVERIFY(!app::followableKeyFor(ambiguous, QStringLiteral("a")).has_value());
 }
 
 int main(int argc, char** argv) {

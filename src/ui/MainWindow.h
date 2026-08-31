@@ -5,12 +5,14 @@
 #include <QMainWindow>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "app/CommandRegistry.h"
 #include "app/Settings.h"
 #include "app/WorkspaceStore.h"
 #include "db/api/ConnectionConfig.h"
+#include "db/api/TableQuery.h"
 
 class QAction;
 class QLabel;
@@ -58,12 +60,16 @@ public:
 
     /// Opens a browse tab for one relation. Returns null when there is no
     /// connection to browse it on.
-    TableTab*
-    addTableTab(app::Connection* connection, const QString& schema, const QString& relation);
+    TableTab* addTableTab(app::Connection* connection,
+                          const QString& schema,
+                          const QString& relation,
+                          const std::optional<db::ColumnFilter>& filter = std::nullopt);
 
     [[nodiscard]] QueryTab* currentTab() const;
     /// The tab at a position in the tab bar, or nullptr when out of range.
     [[nodiscard]] QueryTab* tabAt(int index) const;
+    /// Any tab at a position, query console or browse view.
+    [[nodiscard]] QWidget* tabAtIndex(int index) const;
     /// Brings a tab to the front. Used by tests to put a specific tab in the
     /// position the commands read from.
     void setCurrentTab(QueryTab* tab);

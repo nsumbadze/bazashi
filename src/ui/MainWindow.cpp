@@ -426,7 +426,8 @@ void MainWindow::refreshCommandStates() {
 
 TableTab* MainWindow::addTableTab(app::Connection* connection,
                                   const QString& schema,
-                                  const QString& relation) {
+                                  const QString& relation,
+                                  const std::optional<db::ColumnFilter>& filter) {
     if (connection == nullptr) {
         return nullptr;
     }
@@ -435,6 +436,21 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
     if (m_settings != nullptr) {
         tab->setPageSize(m_settings->browsePageSize());
     }
+    if (filter.has_value()) {
+        tab->addFilter(*filter);
+    }
+
+    // Following a key opens another browse tab, which can follow a key of its
+    // own. The window opens tabs and a tab does not, so there is one place
+    // that decides what a new tab looks like.
+    connect(tab,
+            &TableTab::followRequested,
+            this,
+            [this, connection](const QString& targetSchema,
+                               const QString& targetRelation,
+                               const db::ColumnFilter& targetFilter) {
+                addTableTab(connection, targetSchema, targetRelation, targetFilter);
+            });
 
     const db::ConnectionConfig& config = connection->config();
     const int index = m_tabs->addTab(tab, QStringLiteral("%1.%2").arg(schema, relation));
@@ -866,6 +882,10 @@ QueryTab* MainWindow::currentTab() const {
 
 QueryTab* MainWindow::tabAt(int index) const {
     return qobject_cast<QueryTab*>(m_tabs->widget(index));
+}
+
+QWidget* MainWindow::tabAtIndex(int index) const {
+    return m_tabs->widget(index);
 }
 
 void MainWindow::setCurrentTab(QueryTab* tab) {

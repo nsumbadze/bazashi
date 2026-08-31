@@ -78,4 +78,51 @@ QList<ColumnInfo> parseColumns(const QList<db::ResultChunkPtr>& chunks) {
     return columns;
 }
 
+QList<ForeignKeyInfo> parseForeignKeys(const QList<db::ResultChunkPtr>& chunks) {
+    const int rows = totalRows(chunks);
+    QList<ForeignKeyInfo> keys;
+    keys.reserve(rows);
+
+    for (int row = 0; row < rows; ++row) {
+        bool ok = false;
+        const int position = cellAt(chunks, row, 5).toInt(&ok);
+        keys.append(ForeignKeyInfo{.constraintName = cellAt(chunks, row, 0),
+                                   .column = cellAt(chunks, row, 1),
+                                   .referencedSchema = cellAt(chunks, row, 2),
+                                   .referencedRelation = cellAt(chunks, row, 3),
+                                   .referencedColumn = cellAt(chunks, row, 4),
+                                   .position = ok ? position : 1});
+    }
+    return keys;
+}
+
+std::optional<ForeignKeyInfo> followableKeyFor(const QList<ForeignKeyInfo>& keys,
+                                               const QString& column) {
+    const ForeignKeyInfo* found = nullptr;
+    for (const ForeignKeyInfo& key : keys) {
+        if (key.column != column) {
+            continue;
+        }
+        if (found != nullptr) {
+            // Two constraints on one column. Which one "the" referenced row
+            // belongs to is not ours to guess.
+            return std::nullopt;
+        }
+        found = &key;
+    }
+    if (found == nullptr) {
+        return std::nullopt;
+    }
+
+    // Part of a composite key: following it needs every column of the key, and
+    // a cell is one column. Offering the jump would take the user to a row
+    // matched on half a key, which is a different row.
+    for (const ForeignKeyInfo& key : keys) {
+        if (key.constraintName == found->constraintName && key.column != found->column) {
+            return std::nullopt;
+        }
+    }
+    return *found;
+}
+
 } // namespace bazashi::app

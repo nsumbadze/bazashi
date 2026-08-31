@@ -262,6 +262,10 @@ void Connection::pumpMetadataQueue() {
         session, [session, request] { session->execute(request); }, Qt::QueuedConnection);
 }
 
+quint64 Connection::requestForeignKeys(const QString& schema, const QString& relation) {
+    return executeMetadata(db::pg::introspect::foreignKeysQuery(schema, relation));
+}
+
 quint64 Connection::browsePage(const db::TableQuery& query) {
     const db::BoundStatement statement = db::pg::selectPage(query);
     if (statement.sql.isEmpty()) {

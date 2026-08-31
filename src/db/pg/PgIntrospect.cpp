@@ -79,6 +79,36 @@ SELECT a.attname AS name,
         .arg(quoteLiteral(schema), quoteLiteral(relation));
 }
 
+QString foreignKeysQuery(QStringView schema, QStringView relation) {
+    // unnest WITH ORDINALITY over both key arrays at once, so a referencing
+    // column is paired with the referenced column at the *same* position. A
+    // pair of unrelated unnests would produce the cross product, which for a
+    // two-column key is four rows and two of them wrong.
+    return QStringLiteral(R"SQL(
+SELECT con.conname AS constraint_name,
+       src.attname AS column_name,
+       tn.nspname AS referenced_schema,
+       tc.relname AS referenced_relation,
+       tgt.attname AS referenced_column,
+       k.ord AS position
+  FROM pg_catalog.pg_constraint con
+  JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_catalog.pg_class tc ON tc.oid = con.confrelid
+  JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
+  CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(src_attnum, tgt_attnum, ord)
+  JOIN pg_catalog.pg_attribute src
+    ON src.attrelid = con.conrelid AND src.attnum = k.src_attnum
+  JOIN pg_catalog.pg_attribute tgt
+    ON tgt.attrelid = con.confrelid AND tgt.attnum = k.tgt_attnum
+ WHERE con.contype = 'f'
+   AND n.nspname = %1
+   AND c.relname = %2
+ ORDER BY con.conname, k.ord
+)SQL")
+        .arg(quoteLiteral(schema), quoteLiteral(relation));
+}
+
 QString relationKindLabel(QChar relkind) {
     // Every kind the sidebar claims to list is named here. An unlisted kind
     // shows its raw letter rather than being silently mislabelled as a table.
