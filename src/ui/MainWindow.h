@@ -6,6 +6,7 @@
 #include <memory>
 #include <vector>
 
+#include "app/WorkspaceStore.h"
 #include "db/api/ConnectionConfig.h"
 
 class QSplitter;
@@ -48,11 +49,24 @@ public:
     [[nodiscard]] QueryTab* currentTab() const;
     [[nodiscard]] int tabCount() const;
 
+    /// Restores the previous session: window geometry, splitter sizes, saved
+    /// connections and their tabs. Called once, before the window is shown.
+    void restoreWorkspace();
+
+    /// Writes the current session back. Called on close. False if any write
+    /// failed; the reason is WorkspaceStore::lastError().
+    [[nodiscard]] bool saveWorkspace();
+
+    [[nodiscard]] app::WorkspaceStore& workspace() noexcept { return m_workspace; }
+
 public slots:
     void newConnection();
     void runCurrentTab() const;
     void cancelCurrentTab() const;
     void applyTheme();
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     void buildMenus();
@@ -73,6 +87,8 @@ private:
 
     std::vector<app::Connection*> m_connections;
     std::unique_ptr<app::Connection> m_testConnection;
+    app::WorkspaceStore m_workspace;
+    bool m_workspaceUsable = false;
 };
 
 } // namespace bazashi::ui

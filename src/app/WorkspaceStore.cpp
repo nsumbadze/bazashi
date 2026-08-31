@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "app/WorkspaceStore.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+
+#include <sqlite3.h>
+
+namespace bazashi::app {
+namespace {
+
+/// The advice that goes with an outcome.
+///
+/// Derived from *what went wrong*, not from where it was noticed. An earlier
+/// version built the message at each detection site, so a corrupt file found
+/// while setting PRAGMAs was reported with the advice for a permissions
+/// problem.
+QString nextActionFor(WorkspaceOutcome outcome, const QString& backupPath) {
+    switch (outcome) {
+    case WorkspaceOutcome::Corrupt:
+        return QStringLiteral("The workspace file is damaged. bazashi can move it aside and "
+                              "start a new one; the damaged file is kept.");
+    case WorkspaceOutcome::TooNew:
+        return QStringLiteral("Update bazashi, or start it with a different workspace file.");
+    case WorkspaceOutcome::Unusable:
+        return backupPath.isEmpty()
+                   ? QStringLiteral("Check that the directory is writable and that the disk is "
+                                    "not full.")
+                   : QStringLiteral("A backup was kept at %1.").arg(backupPath);
+    case WorkspaceOutcome::Opened:
+    case WorkspaceOutcome::CreatedNew:
+        return {};
+    }
+    return {};
+}
+
+QString nowIso() {
+    return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+}
+
+/// Migration 1: the initial schema.
+///
+/// Note what is absent: there is no password column, anywhere. That is not an
+/// omission to be filled in later -- credentials live in the Secret Service,
+/// and this file is meant to be safe to copy, back up and paste into a bug
+/// report.
+constexpr const char* kMigration1 = R"SQL(
+CREATE TABLE connections (
+    id                 TEXT PRIMARY KEY,
+    name               TEXT NOT NULL,
+    host               TEXT NOT NULL,
+    port               INTEGER NOT NULL,
+    database_name      TEXT NOT NULL,
+    username           TEXT NOT NULL,
+    ssl_mode           TEXT NOT NULL,
+    environment        TEXT NOT NULL,
+    read_only          INTEGER NOT NULL DEFAULT 0,
+    connect_timeout_ms INTEGER NOT NULL DEFAULT 10000,
+    sort_order         INTEGER NOT NULL DEFAULT 0,
+    created_at         TEXT NOT NULL
+);
+
+CREATE TABLE tabs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id   TEXT REFERENCES connections(id) ON DELETE CASCADE,
+    position        INTEGER NOT NULL,
+    sql_text        TEXT NOT NULL DEFAULT '',
+    cursor_position INTEGER NOT NULL DEFAULT 0,
+    splitter_state  BLOB,
+    is_current      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX tabs_position_idx ON tabs (position);
+
+CREATE TABLE layout_state (
+    key            TEXT PRIMARY KEY,
+    value          BLOB NOT NULL,
+    format_version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE settings (
+    key            TEXT PRIMARY KEY,
+    value          TEXT NOT NULL,
+    format_version INTEGER NOT NULL DEFAULT 1
+);
+)SQL";
+
+} // namespace
+
+WorkspaceStore::WorkspaceStore() = default;
+
+WorkspaceStore::~WorkspaceStore() = default;
+
+QString WorkspaceStore::defaultPath() {
+    // QStandardPaths honours XDG_DATA_HOME, which is what lets tests redirect
+    // it and what lets people with unusual setups keep working.
+    const QString directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(directory);
+    return directory + QStringLiteral("/workspace.db");
+}
+
+void WorkspaceStore::close() {
+    m_database.reset();
+    m_path.clear();
+}
+
+bool WorkspaceStore::configure(QString* error) {
+    // WAL so a crash mid-write leaves a recoverable database, and a busy
+    // timeout so a second bazashi window waits rather than failing outright.
+    return sqlite::exec(m_database.get(), QStringLiteral("PRAGMA journal_mode = WAL;"), error) &&
+           sqlite::exec(m_database.get(), QStringLiteral("PRAGMA foreign_keys = ON;"), error) &&
+           sqlite::exec(m_database.get(), QStringLiteral("PRAGMA busy_timeout = 5000;"), error) &&
+           sqlite::exec(m_database.get(), QStringLiteral("PRAGMA synchronous = NORMAL;"), error);
+}
+
+int WorkspaceStore::schemaVersion() const {
+    if (!m_database) {
+        return -1;
+    }
+    sqlite::Statement statement(m_database.get(), QStringLiteral("PRAGMA user_version;"));
+    if (!statement.isValid() || !statement.step()) {
+        return -1;
+    }
+    return statement.columnInt(0);
+}
+
+bool WorkspaceStore::takeBackup(QString* backupPath, QString* error) {
+    const QString target = m_path + QStringLiteral(".bak-v%1").arg(schemaVersion());
+
+    // VACUUM INTO, never a filesystem copy. The database runs in WAL mode, so
+    // copying the file while it is open captures one whose recent commits live
+    // in the -wal sidecar: a backup that looks fine right up until it is
+    // needed.
+    QFile::remove(target);
+    const QString sql = QStringLiteral("VACUUM INTO '%1';")
+                            .arg(QString(target).replace(QLatin1Char('\''), QLatin1String("''")));
+    if (!sqlite::exec(m_database.get(), sql, error)) {
+        return false;
+    }
+
+    if (backupPath != nullptr) {
+        *backupPath = target;
+    }
+    return true;
+}
+
+bool WorkspaceStore::applyMigrations(QString* error) {
+    const int current = schemaVersion();
+    if (current >= kSchemaVersion) {
+        return true;
+    }
+
+    // Each migration in its own transaction, so a failure leaves the database
+    // at the last version that fully applied rather than half-way through one.
+    for (int version = current + 1; version <= kSchemaVersion; ++version) {
+        if (!sqlite::exec(m_database.get(), QStringLiteral("BEGIN IMMEDIATE;"), error)) {
+            return false;
+        }
+
+        bool ok = true;
+        switch (version) {
+        case 1:
+            ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration1), error);
+            break;
+        default:
+            ok = false;
+            if (error != nullptr) {
+                *error = QStringLiteral("no migration for schema version %1").arg(version);
+            }
+            break;
+        }
+
+        if (ok) {
+            ok = sqlite::exec(
+                m_database.get(), QStringLiteral("PRAGMA user_version = %1;").arg(version), error);
+        }
+
+        if (!ok) {
+            sqlite::rollbackQuietly(m_database.get());
+            return false;
+        }
+
+        if (!sqlite::exec(m_database.get(), QStringLiteral("COMMIT;"), error)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+WorkspaceOpenResult WorkspaceStore::openInternal(const QString& path) {
+    WorkspaceOpenResult result;
+    m_path = path;
+
+    const bool existed = QFileInfo::exists(path);
+
+    sqlite3* raw = nullptr;
+    const int rc = sqlite3_open_v2(
+        path.toUtf8().constData(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+    m_database.reset(raw);
+
+    if (rc != SQLITE_OK || !m_database) {
+        const QString message = m_database
+                                    ? sqlite::errorMessage(m_database.get())
+                                    : QStringLiteral("could not open the workspace database");
+        // Only genuine corruption gets the destructive treatment. A read-only
+        // filesystem or a full disk is a different problem with a different
+        // answer.
+        result.outcome =
+            sqlite::isCorruption(rc) ? WorkspaceOutcome::Corrupt : WorkspaceOutcome::Unusable;
+        result.error = core::Error(core::ErrorKind::LocalState, message)
+                           .withDetail(path)
+                           .withNextAction(nextActionFor(result.outcome, result.backupPath));
+        m_database.reset();
+        return result;
+    }
+
+    QString error;
+    if (!configure(&error)) {
+        const int extended = sqlite::extendedErrorCode(m_database.get());
+        result.outcome =
+            sqlite::isCorruption(extended) ? WorkspaceOutcome::Corrupt : WorkspaceOutcome::Unusable;
+        result.error = core::Error(core::ErrorKind::LocalState, error)
+                           .withDetail(path)
+                           .withNextAction(nextActionFor(result.outcome, result.backupPath));
+        m_database.reset();
+        return result;
+    }
+
+    const int version = schemaVersion();
+
+    // Refused, not opened. A newer bazashi may have added columns this build
+    // would silently ignore, and writing to it would quietly lose the user's
+    // newer settings.
+    if (version > kSchemaVersion) {
+        result.outcome = WorkspaceOutcome::TooNew;
+        result.error =
+            core::Error(core::ErrorKind::LocalState,
+                        QStringLiteral("This workspace was written by a newer version of "
+                                       "bazashi (format %1; this build understands %2).")
+                            .arg(version)
+                            .arg(kSchemaVersion))
+                .withDetail(path)
+                .withNextAction(nextActionFor(WorkspaceOutcome::TooNew, QString()));
+        m_database.reset();
+        return result;
+    }
+
+    if (existed && version > 0 && version < kSchemaVersion) {
+        // Backed up before the schema is touched, so a failed migration is
+        // recoverable rather than merely reported.
+        QString backupError;
+        if (takeBackup(&result.backupPath, &backupError)) {
+            // Best effort: a failed backup is reported through the migration
+            // path below if the migration itself then fails.
+        }
+    }
+
+    if (!applyMigrations(&error)) {
+        const int extended = sqlite::extendedErrorCode(m_database.get());
+        result.outcome =
+            sqlite::isCorruption(extended) ? WorkspaceOutcome::Corrupt : WorkspaceOutcome::Unusable;
+        result.error = core::Error(core::ErrorKind::LocalState,
+                                   QStringLiteral("Could not update the workspace: %1").arg(error))
+                           .withDetail(path)
+                           .withNextAction(nextActionFor(result.outcome, result.backupPath));
+        m_database.reset();
+        return result;
+    }
+
+    result.outcome = existed ? WorkspaceOutcome::Opened : WorkspaceOutcome::CreatedNew;
+    return result;
+}
+
+WorkspaceOpenResult WorkspaceStore::open(const QString& path) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    return openInternal(path);
+}
+
+WorkspaceOpenResult WorkspaceStore::moveAsideAndRecreate(const QString& path) {
+    close();
+
+    const QString stamp =
+        QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-hhmmss"));
+    const QString aside = QStringLiteral("%1.damaged-%2").arg(path, stamp);
+
+    // The sidecars go too. Leaving a -wal behind next to a fresh database is
+    // how a "clean start" turns into a second corrupt one.
+    QFile::rename(path, aside);
+    QFile::rename(path + QStringLiteral("-wal"), aside + QStringLiteral("-wal"));
+    QFile::rename(path + QStringLiteral("-shm"), aside + QStringLiteral("-shm"));
+
+    WorkspaceOpenResult result = openInternal(path);
+    result.backupPath = aside;
+    return result;
+}
+
+// --- connections -----------------------------------------------------------
+
+bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sortOrder) {
+    if (!m_database) {
+        return false;
+    }
+
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("INSERT INTO connections (id, name, host, port, database_name, username, "
+                       "ssl_mode, environment, read_only, connect_timeout_ms, sort_order, "
+                       "created_at) "
+                       "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) "
+                       "ON CONFLICT(id) DO UPDATE SET name = excluded.name, host = excluded.host, "
+                       "port = excluded.port, database_name = excluded.database_name, "
+                       "username = excluded.username, ssl_mode = excluded.ssl_mode, "
+                       "environment = excluded.environment, read_only = excluded.read_only, "
+                       "connect_timeout_ms = excluded.connect_timeout_ms, "
+                       "sort_order = excluded.sort_order"));
+    if (!statement.isValid()) {
+        return false;
+    }
+
+    statement.bind(1, config.id)
+        .bind(2, config.name)
+        .bind(3, config.host)
+        .bind(4, config.port)
+        .bind(5, config.database)
+        .bind(6, config.user)
+        .bind(7, QString::fromUtf8(db::toLibpqValue(config.sslMode)))
+        .bind(8, QString::fromUtf8(db::toString(config.environment)))
+        .bind(9, config.readOnly)
+        .bind(10, static_cast<qint64>(config.connectTimeout.count()))
+        .bind(11, sortOrder)
+        .bind(12, nowIso());
+
+    return statement.execute();
+}
+
+QList<db::ConnectionConfig> WorkspaceStore::connections() const {
+    QList<db::ConnectionConfig> result;
+    if (!m_database) {
+        return result;
+    }
+
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("SELECT id, name, host, port, database_name, username, ssl_mode, "
+                       "environment, read_only, connect_timeout_ms "
+                       "FROM connections ORDER BY sort_order, name"));
+    if (!statement.isValid()) {
+        return result;
+    }
+
+    while (statement.step()) {
+        db::ConnectionConfig config;
+        config.id = statement.columnText(0);
+        config.name = statement.columnText(1);
+        config.host = statement.columnText(2);
+        config.port = statement.columnInt(3);
+        config.database = statement.columnText(4);
+        config.user = statement.columnText(5);
+        config.sslMode = db::sslModeFromString(statement.columnText(6));
+        config.environment = db::environmentFromString(statement.columnText(7));
+        config.readOnly = statement.columnBool(8);
+        config.connectTimeout = std::chrono::milliseconds(statement.columnInt64(9));
+        result.append(config);
+    }
+    return result;
+}
+
+bool WorkspaceStore::removeConnection(const QString& id) {
+    if (!m_database) {
+        return false;
+    }
+    sqlite::Statement statement(m_database.get(),
+                                QStringLiteral("DELETE FROM connections WHERE id = ?1"));
+    if (!statement.isValid()) {
+        return false;
+    }
+    statement.bind(1, id);
+    return statement.execute();
+}
+
+// --- tabs ------------------------------------------------------------------
+
+bool WorkspaceStore::replaceTabs(const QList<TabState>& tabs) {
+    if (!m_database) {
+        return false;
+    }
+
+    // One transaction: tabs are only meaningful together, and a half-written
+    // set would restore a workspace the user never had.
+    QString error;
+    if (!sqlite::exec(m_database.get(), QStringLiteral("BEGIN IMMEDIATE;"), &error)) {
+        return false;
+    }
+
+    const auto fail = [this] {
+        sqlite::rollbackQuietly(m_database.get());
+        return false;
+    };
+
+    if (!sqlite::exec(m_database.get(), QStringLiteral("DELETE FROM tabs;"), &error)) {
+        return fail();
+    }
+
+    for (const TabState& tab : tabs) {
+        sqlite::Statement statement(
+            m_database.get(),
+            QStringLiteral("INSERT INTO tabs (connection_id, position, sql_text, "
+                           "cursor_position, splitter_state, is_current) "
+                           "VALUES (?1, ?2, ?3, ?4, ?5, ?6)"));
+        if (!statement.isValid()) {
+            return fail();
+        }
+
+        if (tab.connectionId.isEmpty()) {
+            statement.bindNull(1);
+        } else {
+            statement.bind(1, tab.connectionId);
+        }
+        statement.bind(2, tab.position)
+            .bind(3, tab.sql)
+            .bind(4, tab.cursorPosition)
+            .bind(5, tab.splitterState)
+            .bind(6, tab.isCurrent);
+
+        if (!statement.execute()) {
+            return fail();
+        }
+    }
+
+    return sqlite::exec(m_database.get(), QStringLiteral("COMMIT;"), &error);
+}
+
+QList<TabState> WorkspaceStore::tabs() const {
+    QList<TabState> result;
+    if (!m_database) {
+        return result;
+    }
+
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("SELECT connection_id, position, sql_text, cursor_position, "
+                       "splitter_state, is_current FROM tabs ORDER BY position"));
+    if (!statement.isValid()) {
+        return result;
+    }
+
+    while (statement.step()) {
+        TabState tab;
+        tab.connectionId = statement.columnIsNull(0) ? QString() : statement.columnText(0);
+        tab.position = statement.columnInt(1);
+        tab.sql = statement.columnText(2);
+        tab.cursorPosition = statement.columnInt(3);
+        tab.splitterState = statement.columnBlob(4);
+        tab.isCurrent = statement.columnBool(5);
+        result.append(tab);
+    }
+    return result;
+}
+
+// --- layout and settings ---------------------------------------------------
+
+bool WorkspaceStore::setLayoutState(const QString& key, const QByteArray& value) {
+    if (!m_database) {
+        return false;
+    }
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("INSERT INTO layout_state (key, value, format_version) VALUES (?1, ?2, ?3) "
+                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                       "format_version = excluded.format_version"));
+    if (!statement.isValid()) {
+        return false;
+    }
+    statement.bind(1, key).bind(2, value).bind(3, kBlobFormatVersion);
+    return statement.execute();
+}
+
+QByteArray WorkspaceStore::layoutState(const QString& key) const {
+    if (!m_database) {
+        return {};
+    }
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("SELECT value, format_version FROM layout_state WHERE key = ?1"));
+    if (!statement.isValid()) {
+        return {};
+    }
+    statement.bind(1, key);
+    if (!statement.step()) {
+        return {};
+    }
+
+    // A blob written by a newer format is ignored rather than fed to
+    // restoreState(), which would silently produce a layout nobody chose.
+    if (statement.columnInt(1) > kBlobFormatVersion) {
+        return {};
+    }
+    return statement.columnBlob(0);
+}
+
+bool WorkspaceStore::setSetting(const QString& key, const QString& value) {
+    if (!m_database) {
+        return false;
+    }
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("INSERT INTO settings (key, value, format_version) VALUES (?1, ?2, ?3) "
+                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                       "format_version = excluded.format_version"));
+    if (!statement.isValid()) {
+        return false;
+    }
+    statement.bind(1, key).bind(2, value).bind(3, kBlobFormatVersion);
+    return statement.execute();
+}
+
+QString WorkspaceStore::lastError() const {
+    if (!m_database) {
+        return QStringLiteral("the workspace database is not open");
+    }
+    return sqlite::errorMessage(m_database.get());
+}
+
+QString WorkspaceStore::setting(const QString& key, const QString& fallback) const {
+    if (!m_database) {
+        return fallback;
+    }
+    sqlite::Statement statement(m_database.get(),
+                                QStringLiteral("SELECT value FROM settings WHERE key = ?1"));
+    if (!statement.isValid()) {
+        return fallback;
+    }
+    statement.bind(1, key);
+    return statement.step() ? statement.columnText(0) : fallback;
+}
+
+} // namespace bazashi::app

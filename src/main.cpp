@@ -23,6 +23,9 @@ int main(int argc, char** argv) {
     bazashi::ui::ThemeManager::shared().startWatching();
 
     bazashi::ui::MainWindow window;
+    // Restored before the window is shown, so the user never sees an empty
+    // frame rearrange itself into their actual workspace.
+    window.restoreWorkspace();
     window.show();
 
     return QApplication::exec();

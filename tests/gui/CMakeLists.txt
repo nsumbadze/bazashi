@@ -33,3 +33,9 @@ set_property(TEST tst_schematree APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=of
 bazashi_add_test(NAME tst_secretstore LABEL gui
     SOURCES tst_secretstore.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_workspacerestore LABEL integration
+    SOURCES tst_workspacerestore.cpp ../integration/PgTestFixture.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_include_directories(tst_workspacerestore PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
+set_property(TEST tst_workspacerestore APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -7,12 +7,14 @@ add_library(bazashi_app STATIC
     DbIoPool.cpp
     LibsecretStore.cpp
     SchemaCatalog.cpp
+    Sqlite.cpp
+    WorkspaceStore.cpp
     SecretStore.cpp
 )
 
 target_include_directories(bazashi_app PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(bazashi_app PUBLIC bazashi_core bazashi_db Qt6::Core)
-target_link_libraries(bazashi_app PRIVATE bazashi_branding)
+target_link_libraries(bazashi_app PRIVATE bazashi_branding SQLite::SQLite3)
 
 if(BAZASHI_WITH_LIBSECRET)
     target_link_libraries(bazashi_app PRIVATE PkgConfig::LIBSECRET)

@@ -3,9 +3,11 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QHash>
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -380,6 +382,20 @@ void MainWindow::newConnection() {
         return;
     }
 
+    // Saved to the workspace so it comes back next launch, and to the keyring
+    // so its password does -- two different stores, on purpose.
+    if (m_workspaceUsable &&
+        !m_workspace.saveConnection(config, static_cast<int>(m_connections.size()))) {
+        // The connection still opens; it just will not come back next launch.
+        // Saying so now beats a silent disappearance after a restart.
+        QMessageBox::warning(this,
+                             tr("Connection not saved"),
+                             tr("The connection works, but could not be written to the "
+                                "workspace: %1\n\nIt will not reappear after a restart. "
+                                "Check that %2 is writable.")
+                                 .arg(m_workspace.lastError(), m_workspace.path()));
+    }
+
     // Saved to the keyring, never to the workspace file. An empty password is
     // not stored at all -- there would be nothing to remember, and an empty
     // entry would mask a .pgpass entry that does work.
@@ -390,6 +406,126 @@ void MainWindow::newConnection() {
 
     app::Connection* connection = addConnection(config, dialog.password());
     addQueryTab(connection, QStringLiteral("SELECT version();"));
+}
+
+// --- workspace -------------------------------------------------------------
+
+void MainWindow::restoreWorkspace() {
+    const QString path = app::WorkspaceStore::defaultPath();
+    app::WorkspaceOpenResult result = m_workspace.open(path);
+
+    if (result.outcome == app::WorkspaceOutcome::Corrupt) {
+        // Asked, never assumed. Moving a workspace aside is destructive, and
+        // doing it automatically in response to a problem we may have
+        // misdiagnosed is how a client eats someone's saved connections.
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle(tr("Damaged workspace"));
+        box.setText(result.error.message());
+        box.setInformativeText(result.error.nextAction());
+        QPushButton* startFresh = box.addButton(tr("Start fresh"), QMessageBox::AcceptRole);
+        box.addButton(tr("Continue without saving"), QMessageBox::RejectRole);
+        box.exec();
+
+        if (box.clickedButton() == startFresh) {
+            result = m_workspace.moveAsideAndRecreate(path);
+            if (result.isUsable()) {
+                statusBar()->showMessage(
+                    tr("The damaged workspace was kept at %1.").arg(result.backupPath), 15000);
+            }
+        }
+    }
+
+    m_workspaceUsable = result.isUsable();
+    if (!m_workspaceUsable) {
+        // The application still works; it just will not remember anything.
+        // Saying so beats a silent failure the user only discovers next launch.
+        statusBar()->showMessage(
+            tr("Workspace unavailable — this session will not be remembered. %1")
+                .arg(result.error.nextAction()),
+            15000);
+        return;
+    }
+
+    const QByteArray geometry = m_workspace.layoutState(QStringLiteral("window.geometry"));
+    if (!geometry.isEmpty()) {
+        restoreGeometry(geometry);
+    }
+    const QByteArray splitter = m_workspace.layoutState(QStringLiteral("main.splitter"));
+    if (!splitter.isEmpty()) {
+        m_splitter->restoreState(splitter);
+    }
+
+    QHash<QString, app::Connection*> byId;
+    for (const db::ConnectionConfig& config : m_workspace.connections()) {
+        byId.insert(config.id, addSavedConnection(config));
+    }
+
+    int currentIndex = -1;
+    for (const app::TabState& tab : m_workspace.tabs()) {
+        QueryTab* restored = addQueryTab(byId.value(tab.connectionId), tab.sql);
+        restored->setCursorPosition(tab.cursorPosition);
+        restored->restoreSplitterState(tab.splitterState);
+        if (tab.isCurrent) {
+            currentIndex = m_tabs->indexOf(restored);
+        }
+    }
+    if (currentIndex >= 0) {
+        m_tabs->setCurrentIndex(currentIndex);
+    }
+
+    updateEmptyState();
+    updateWindowTitle();
+}
+
+bool MainWindow::saveWorkspace() {
+    if (!m_workspaceUsable) {
+        return false;
+    }
+
+    // Every write is attempted even after one fails: a workspace that restores
+    // its tabs but not its splitter is worth more than one that gives up at
+    // the first error. The failure is reported once, at the end.
+    bool ok = m_workspace.setLayoutState(QStringLiteral("window.geometry"), saveGeometry());
+    ok = m_workspace.setLayoutState(QStringLiteral("main.splitter"), m_splitter->saveState()) && ok;
+
+    int order = 0;
+    for (const app::Connection* connection : m_connections) {
+        ok = m_workspace.saveConnection(connection->config(), order++) && ok;
+    }
+
+    QList<app::TabState> tabs;
+    tabs.reserve(m_tabs->count());
+    for (int index = 0; index < m_tabs->count(); ++index) {
+        auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index));
+        if (tab == nullptr) {
+            continue;
+        }
+        tabs.append(app::TabState{.connectionId = tab->connection() != nullptr
+                                                      ? tab->connection()->config().id
+                                                      : QString(),
+                                  .position = index,
+                                  .sql = tab->text(),
+                                  .cursorPosition = tab->cursorPosition(),
+                                  .splitterState = tab->splitterState(),
+                                  .isCurrent = index == m_tabs->currentIndex()});
+    }
+    ok = m_workspace.replaceTabs(tabs) && ok;
+    return ok;
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (m_workspaceUsable && !saveWorkspace()) {
+        // Last chance to say it: after this the window is gone and the session
+        // the user expects back on relaunch is not there.
+        QMessageBox::warning(this,
+                             tr("Workspace not saved"),
+                             tr("This session could not be written to the workspace: %1\n\n"
+                                "Tabs and layout may not come back next launch. Check that "
+                                "%2 is writable and has free space.")
+                                 .arg(m_workspace.lastError(), m_workspace.path()));
+    }
+    QMainWindow::closeEvent(event);
 }
 
 } // namespace bazashi::ui
