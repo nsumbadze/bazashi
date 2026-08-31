@@ -134,6 +134,10 @@ public:
     /// that would run it is what keeps the two from drifting apart.
     [[nodiscard]] static db::EditPlan previewChanges(const db::ChangeSet& changes);
 
+    /// A table name quoted for this engine, for an export's INSERT statements.
+    /// Here rather than in the interface because quoting is engine-specific.
+    [[nodiscard]] static QString quotedTableName(const QString& schema, const QString& relation);
+
     [[nodiscard]] bool isApplyingChanges() const noexcept { return m_editStage != EditStage::Idle; }
 
     // --- schema browsing ---------------------------------------------------

@@ -272,6 +272,13 @@ void Connection::pumpMetadataQueue() {
         session, [session, request] { session->execute(request); }, Qt::QueuedConnection);
 }
 
+QString Connection::quotedTableName(const QString& schema, const QString& relation) {
+    if (schema.isEmpty()) {
+        return db::pg::quoteIdentifier(relation);
+    }
+    return db::pg::qualifiedName(schema, relation);
+}
+
 db::EditPlan Connection::previewChanges(const db::ChangeSet& changes) {
     return db::pg::planEdits(changes);
 }

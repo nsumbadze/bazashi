@@ -93,6 +93,15 @@ const db::ResultChunk* ResultTableModel::locate(int row, int* localRow) const {
     return entry->chunk.get();
 }
 
+QList<const db::ResultChunk*> ResultTableModel::chunks() const {
+    QList<const db::ResultChunk*> pointers;
+    pointers.reserve(static_cast<qsizetype>(m_chunks.size()));
+    for (const ChunkEntry& entry : m_chunks) {
+        pointers.append(entry.chunk.get());
+    }
+    return pointers;
+}
+
 const db::ResultChunk* ResultTableModel::chunkForRow(int row) const {
     return locate(row, nullptr);
 }

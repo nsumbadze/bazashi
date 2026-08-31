@@ -58,6 +58,13 @@ public:
     /// The chunk backing a row, for tests that need to prove no copy happened.
     [[nodiscard]] const db::ResultChunk* chunkForRow(int row) const;
 
+    /// The chunks, in order, for streaming the result somewhere else.
+    ///
+    /// Handed out as pointers rather than copied: an export of a large result
+    /// that first duplicates every row defeats the point of never copying them
+    /// in the first place.
+    [[nodiscard]] QList<const db::ResultChunk*> chunks() const;
+
     // --- editing -----------------------------------------------------------
     //
     // Edits are an *overlay*, never a mutation of a chunk. The chunks are
