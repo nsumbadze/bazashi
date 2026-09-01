@@ -50,6 +50,51 @@ SELECT c.relname AS name,
         .arg(quoteLiteral(schema), kinds);
 }
 
+QString indexesQuery(QStringView schema, QStringView relation) {
+    // pg_get_indexdef rather than reassembling the definition from pg_index:
+    // the server already knows how to spell an expression index, a partial
+    // index and an operator class, and rebuilding that is how a structure view
+    // ends up lying about what is actually there.
+    return QStringLiteral(R"SQL(
+SELECT c2.relname AS name,
+       i.indisunique AS is_unique,
+       i.indisprimary AS is_primary,
+       pg_catalog.pg_get_indexdef(i.indexrelid) AS definition
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+  JOIN pg_catalog.pg_class c2 ON c2.oid = i.indexrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = %1
+   AND c.relname = %2
+ ORDER BY i.indisprimary DESC, c2.relname
+)SQL")
+        .arg(quoteLiteral(schema), quoteLiteral(relation));
+}
+
+QString constraintsQuery(QStringView schema, QStringView relation) {
+    // Every constraint kind, not only foreign keys: a CHECK nobody can see is
+    // a rejected INSERT with no explanation.
+    return QStringLiteral(R"SQL(
+SELECT con.conname AS name,
+       CASE con.contype
+            WHEN 'p' THEN 'primary key'
+            WHEN 'f' THEN 'foreign key'
+            WHEN 'u' THEN 'unique'
+            WHEN 'c' THEN 'check'
+            WHEN 'x' THEN 'exclude'
+            ELSE con.contype::text
+       END AS kind,
+       pg_catalog.pg_get_constraintdef(con.oid) AS definition
+  FROM pg_catalog.pg_constraint con
+  JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = %1
+   AND c.relname = %2
+ ORDER BY con.contype, con.conname
+)SQL")
+        .arg(quoteLiteral(schema), quoteLiteral(relation));
+}
+
 QString completionQuery(const QStringList& schemas, bool includeSystemSchemas) {
     // One round trip for every name the editor might suggest: relation and
     // column together, so a database with four hundred tables costs one query

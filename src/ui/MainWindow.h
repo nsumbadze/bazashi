@@ -39,6 +39,7 @@ class EmptyState;
 class SchemaPicker;
 class Sidebar;
 class SettingsDialog;
+class StructureDialog;
 class ShortcutHelp;
 class TableTab;
 class HeaderBar;
@@ -124,6 +125,8 @@ public slots:
     void openMoreDatabases();
     /// Chooses which of the server's schemas the sidebar lists.
     void chooseSchemas();
+    /// Shows the columns, indexes and constraints of the selected relation.
+    void showRelationStructure();
     void showCommandPalette();
     void showSettings();
     /// Every key the application answers to, on one page.

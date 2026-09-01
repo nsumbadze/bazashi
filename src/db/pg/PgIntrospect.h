@@ -41,6 +41,13 @@ namespace bazashi::db::pg::introspect {
 /// position, so the catalog is built by walking them once.
 [[nodiscard]] QString completionQuery(const QStringList& schemas, bool includeSystemSchemas);
 
+/// A relation's indexes, with the server's own definition of each.
+[[nodiscard]] QString indexesQuery(QStringView schema, QStringView relation);
+
+/// A relation's constraints -- keys, unique, check, exclude -- with the
+/// server's own definition of each.
+[[nodiscard]] QString constraintsQuery(QStringView schema, QStringView relation);
+
 /// The foreign keys leaving a relation, one row per referencing column.
 ///
 /// Multi-column keys produce one row per column with a shared position, which

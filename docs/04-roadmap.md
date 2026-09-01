@@ -26,6 +26,7 @@ fails when it is removed — not when the code exists.
 * **done** — Queued changes with the generated SQL shown before it is applied
 * **done** — Every statement must affect exactly one row or the whole set rolls back
 * not yet — Focused row editor
+* **done** — Copy a selection as rows or as INSERT statements
 
 ## Phase 3 — moving data
 
@@ -40,6 +41,7 @@ fails when it is removed — not when the code exists.
 
 * Graphical create and alter for tables and columns
 * Schema comparison
+* **done** (read-only) — Structure view: columns, indexes and constraints
 * Migration-ready SQL generation
 
 ## Phase 5 — connectivity and the second engine

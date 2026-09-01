@@ -116,6 +116,8 @@ private:
     void onResultFinished(quint64 id, const db::CommandSummary& summary);
     void applyPendingFilter();
     void showCellMenu(const QPoint& position);
+    /// Distinct rows touched by the selection, for the menu's wording.
+    [[nodiscard]] int selectedRowCount() const;
     void showEditPreview();
     void refreshEditBar();
     void announceIfSettled();

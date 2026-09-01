@@ -15,6 +15,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -23,6 +24,7 @@
 
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
+#include "ui/ExportRunner.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/Theme.h"
@@ -384,6 +386,14 @@ void TableTab::refresh() {
     }
 }
 
+int TableTab::selectedRowCount() const {
+    QSet<int> rows;
+    for (const QModelIndex& index : m_grid->selectionModel()->selectedIndexes()) {
+        rows.insert(index.row());
+    }
+    return static_cast<int>(rows.size());
+}
+
 void TableTab::showCellMenu(const QPoint& position) {
     const QModelIndex index = m_grid->indexAt(position);
     if (!index.isValid()) {
@@ -427,6 +437,26 @@ void TableTab::showCellMenu(const QPoint& position) {
         // paste into a query as an identifier.
         QGuiApplication::clipboard()->setText(isNull ? QString() : value);
     });
+
+    // The selection, not just the cell under the pointer. Seeing three rows
+    // and wanting them somewhere else is what a grid is for, and no export
+    // dialog is the right answer to it.
+    const QModelIndexList selected = m_grid->selectionModel()->selectedIndexes();
+    if (selected.size() > 1) {
+        QAction* asRows = menu.addAction(tr("Copy %n row(s)", nullptr, selectedRowCount()));
+        connect(asRows, &QAction::triggered, this, [this, selected] {
+            QGuiApplication::clipboard()->setText(copySelection(*m_model, selected, {}, true));
+        });
+
+        QAction* asInsert = menu.addAction(tr("Copy as INSERT"));
+        connect(asInsert, &QAction::triggered, this, [this, selected] {
+            QGuiApplication::clipboard()->setText(
+                copySelection(*m_model,
+                              selected,
+                              app::Connection::quotedTableName(m_query.schema, m_query.relation),
+                              false));
+        });
+    }
 
     menu.addSeparator();
     QAction* exportRows = menu.addAction(tr("Export these rows\u2026"));

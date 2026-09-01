@@ -256,3 +256,8 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   modal before any application event filter sees them, and a test using
   `QTest::mouseClick` passes anyway because it posts straight to the widget.
   Escape closes every dialog; that is the tested route.
+
+- Do not assert catalog *counts* across server versions. PostgreSQL 17 started
+  reporting NOT NULL in `pg_constraint`, so a table with three visible
+  constraints has three on PG 13 and four on PG 18. Assert which kinds are
+  present instead; the suite runs against both.

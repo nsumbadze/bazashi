@@ -24,6 +24,7 @@
 #include "ui/MainWindow.h"
 #include "ui/QueryTab.h"
 #include "ui/Sidebar.h"
+#include "ui/StructureDialog.h"
 #include "ui/TableTab.h"
 
 using namespace bazashi;
@@ -51,6 +52,7 @@ private slots:
     void aTableWithAKeyLetsTheGridStartAnEdit();
     void closeTabWorksOnABrowseTabToo();
     void theWholeTableCanBeExportedNotJustThePage();
+    void theStructureViewShowsIndexesAndConstraints();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -237,6 +239,56 @@ db::CommandSummary TestBrowse::run(app::Connection& connection, const QString& s
         return {};
     }
     return finished.at(0).at(1).value<db::CommandSummary>();
+}
+
+void TestBrowse::theStructureViewShowsIndexesAndConstraints() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    // A table with the three things the schema tree cannot show: an index that
+    // is not the primary key, a foreign key, and a check.
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_child"));
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_parent"));
+    QVERIFY(
+        !run(*connection, QStringLiteral("CREATE TABLE app.structure_parent (id int PRIMARY KEY)"))
+             .error.isError());
+    QVERIFY(!run(*connection,
+                 QStringLiteral("CREATE TABLE app.structure_child ("
+                                "  id int PRIMARY KEY,"
+                                "  parent_id int REFERENCES app.structure_parent(id),"
+                                "  amount int CONSTRAINT amount_positive CHECK (amount > 0))"))
+                 .error.isError());
+    QVERIFY(!run(*connection,
+                 QStringLiteral("CREATE INDEX structure_child_parent_idx "
+                                "ON app.structure_child (parent_id)"))
+                 .error.isError());
+
+    ui::StructureDialog dialog(
+        *connection, QStringLiteral("app"), QStringLiteral("structure_child"));
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.sectionsForTesting().size() == 3, 20000);
+
+    const QStringList sections = dialog.sectionsForTesting();
+    QVERIFY2(sections.at(0).contains(QStringLiteral("Columns (3)")),
+             qPrintable(sections.join(u'|')));
+    // Primary key index plus the one just created.
+    QVERIFY2(sections.at(1).contains(QStringLiteral("Indexes (2)")),
+             qPrintable(sections.join(u'|')));
+    // Kinds, not a count. PostgreSQL 17 started reporting NOT NULL in
+    // pg_constraint, so the number differs between the two servers this suite
+    // runs against -- and what matters is that the three things the schema
+    // tree cannot show are all here: an index that is not the key, a foreign
+    // key, and a check. Each of them explains a rejected write or a
+    // sequential scan that is otherwise unaccountable.
+    const QStringList rows = dialog.rowsForTesting();
+    const QString joined = rows.join(QLatin1Char('\n'));
+    QVERIFY2(joined.contains(QStringLiteral("structure_child_parent_idx | index")),
+             qPrintable(joined));
+    QVERIFY2(joined.contains(QStringLiteral("| foreign key")), qPrintable(joined));
+    QVERIFY2(joined.contains(QStringLiteral("amount_positive | check")), qPrintable(joined));
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_child"));
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_parent"));
 }
 
 app::Connection* TestBrowse::open(ui::MainWindow& window) {

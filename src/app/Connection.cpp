@@ -625,6 +625,14 @@ quint64 Connection::requestRelations(const QString& schema) {
     return executeMetadata(db::pg::introspect::relationsQuery(schema, false));
 }
 
+quint64 Connection::requestIndexes(const QString& schema, const QString& relation) {
+    return executeMetadata(db::pg::introspect::indexesQuery(schema, relation));
+}
+
+quint64 Connection::requestConstraints(const QString& schema, const QString& relation) {
+    return executeMetadata(db::pg::introspect::constraintsQuery(schema, relation));
+}
+
 quint64 Connection::requestColumns(const QString& schema, const QString& relation) {
     return executeMetadata(db::pg::introspect::columnsQuery(schema, relation));
 }

@@ -48,6 +48,7 @@
 #include "ui/ShortcutHelp.h"
 #include "ui/Sidebar.h"
 #include "ui/SqlEditor.h"
+#include "ui/StructureDialog.h"
 #include "ui/TableTab.h"
 #include "ui/Theme.h"
 
@@ -386,6 +387,19 @@ void MainWindow::registerCommands() {
                            .alternateShortcuts = {},
                            .isEnabled = hasConnection,
                            .invoke = [this] { m_sidebar->focusFilter(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("data.structure"),
+                           .title = tr("Table structure\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+I"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && connection->isOpen() &&
+                                          !targetRelation().relation.isEmpty();
+                               },
+                           .invoke = [this] { showRelationStructure(); }});
 
     m_commands.add(Command{.id = QStringLiteral("data.import"),
                            .title = tr("Import CSV\u2026"),
@@ -1177,6 +1191,16 @@ void MainWindow::chooseSchemas() {
     }
 }
 
+void MainWindow::showRelationStructure() {
+    app::Connection* connection = selectedConnection();
+    const db::TableQuery target = targetRelation();
+    if (connection == nullptr || !connection->isOpen() || target.relation.isEmpty()) {
+        return;
+    }
+    StructureDialog dialog(*connection, target.schema, target.relation, this);
+    static_cast<void>(dialog.exec());
+}
+
 void MainWindow::showSidebarMenu(const QPoint& position) {
     const QModelIndex index = m_sidebar->view()->indexAt(position);
     if (index.isValid()) {
@@ -1218,6 +1242,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     const QString preview = m_schemaModel->previewStatementFor(index);
     if (kind == SchemaTreeModel::NodeKind::Relation) {
         addCommand(QStringLiteral("data.browse"));
+        addCommand(QStringLiteral("data.structure"));
         addCommand(QStringLiteral("data.import"));
         addCommand(QStringLiteral("data.export"));
         if (!preview.isEmpty()) {

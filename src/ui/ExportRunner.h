@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QModelIndexList>
 #include <QObject>
 #include <QSaveFile>
 #include <QString>
@@ -79,6 +80,19 @@ private:
     std::unique_ptr<QSaveFile> m_file;
     std::unique_ptr<db::ResultExporter> m_exporter;
 };
+
+/// The selected cells, formatted for the clipboard.
+///
+/// Adminer's most-used affordance and the one thing a grid is for that no
+/// export dialog covers: seeing three rows and wanting them somewhere else,
+/// now. Whole rows when whole rows are selected, otherwise exactly the
+/// rectangle the user picked.
+///
+/// `qualifiedTable` empty means CSV; supplied means INSERT statements.
+[[nodiscard]] QString copySelection(const ResultTableModel& model,
+                                    const QModelIndexList& selected,
+                                    const QString& qualifiedTable,
+                                    bool includeHeader);
 
 /// Turns what a user typed in the table box into something PostgreSQL accepts.
 ///

@@ -28,6 +28,7 @@ add_library(bazashi_ui STATIC
     StatusStrip.cpp
     SqlHighlighter.cpp
     StyleAssets.cpp
+    StructureDialog.cpp
     TableTab.cpp
     Theme.cpp
 )

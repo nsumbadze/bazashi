@@ -81,6 +81,9 @@ private:
     QCheckBox* m_header = nullptr;
     QTableWidget* m_sample = nullptr;
     QTableWidget* m_map = nullptr;
+    QWidget* m_details = nullptr;
+    QLabel* m_sampleLabel = nullptr;
+    QLabel* m_mapLabel = nullptr;
     QLabel* m_status = nullptr;
     QDialogButtonBox* m_buttons = nullptr;
 };

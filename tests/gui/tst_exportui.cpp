@@ -78,6 +78,8 @@ private slots:
     void sqlInsertCannotBeStartedWithoutATable();
     void aPartialResultIsSaidBeforeAFileIsChosen();
     void unsavedEditsAreLeftOutAndSaidSo();
+    void copyingASelectionKeepsRowsAndNulls();
+    void copyingAsInsertQuotesValuesAndNames();
 
 private:
     /// A three-row, two-chunk result. Chunks are separate on purpose: the
@@ -307,6 +309,52 @@ void TestExportUi::unsavedEditsAreLeftOutAndSaidSo() {
                                               .totalRows = -1});
     QVERIFY2(dialog.summaryText().contains(QStringLiteral("unsaved edit")),
              qPrintable(dialog.summaryText()));
+}
+
+void TestExportUi::copyingASelectionKeepsRowsAndNulls() {
+    ui::ResultTableModel model;
+    fill(model);
+
+    // Built out of order on purpose: a selection arrives in the order the user
+    // shift-clicked it, and pasting that unsorted gives rows in whatever
+    // sequence they happened to build.
+    const QModelIndexList selected = {
+        model.index(2, 1), model.index(0, 0), model.index(2, 0), model.index(0, 1)};
+
+    const QString copied = ui::copySelection(model, selected, {}, true);
+    // Tabs, not commas: this is going into a spreadsheet or another grid, and
+    // both split on tabs. Row 3's name is NULL and copies as nothing -- the
+    // word would paste as four characters of text.
+    QCOMPARE(copied, QStringLiteral("id\tname\n1\tone\n3\t"));
+
+    QCOMPARE(ui::copySelection(model, selected, {}, false), QStringLiteral("1\tone\n3\t"));
+    QVERIFY(ui::copySelection(model, {}, {}, true).isEmpty());
+}
+
+void TestExportUi::copyingAsInsertQuotesValuesAndNames() {
+    ui::ResultTableModel model;
+    model.beginResult(columns());
+    model.appendChunk(chunkOf({{QStringLiteral("1"), QStringLiteral("it's here")}}));
+    model.endResult(db::CommandSummary{});
+
+    const QString copied = ui::copySelection(model,
+                                             {model.index(0, 0), model.index(0, 1)},
+                                             QStringLiteral("\"app\".\"customer\""),
+                                             false);
+
+    QVERIFY2(copied.contains(QStringLiteral("INSERT INTO \"app\".\"customer\" (\"id\", \"name\")")),
+             qPrintable(copied));
+    // Doubled, not backslash-escaped: with standard_conforming_strings on a
+    // backslash is an ordinary character.
+    QVERIFY2(copied.contains(QStringLiteral("'it''s here'")), qPrintable(copied));
+    QVERIFY(copied.endsWith(QStringLiteral(");")));
+
+    // And a NULL is the keyword, not a quoted empty string.
+    ui::ResultTableModel withNull;
+    fill(withNull);
+    const QString nulled = ui::copySelection(
+        withNull, {withNull.index(2, 0), withNull.index(2, 1)}, QStringLiteral("t"), false);
+    QVERIFY2(nulled.contains(QStringLiteral("VALUES ('3', NULL)")), qPrintable(nulled));
 }
 
 QTEST_MAIN(TestExportUi)

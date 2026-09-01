@@ -201,6 +201,10 @@ public:
     quint64 requestRelations(const QString& schema);
     quint64 requestColumns(const QString& schema, const QString& relation);
 
+    /// A relation's indexes and constraints, for the structure view.
+    quint64 requestIndexes(const QString& schema, const QString& relation);
+    quint64 requestConstraints(const QString& schema, const QString& relation);
+
     /// The foreign keys leaving a relation, for cell-level navigation.
     quint64 requestForeignKeys(const QString& schema, const QString& relation);
 

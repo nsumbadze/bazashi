@@ -5,10 +5,102 @@
 #include <QFileDevice>
 #include <QSaveFile>
 
+#include <algorithm>
+#include <ranges>
+
 #include "app/Connection.h"
 #include "ui/ResultTableModel.h"
 
 namespace bazashi::ui {
+
+QString copySelection(const ResultTableModel& model,
+                      const QModelIndexList& selected,
+                      const QString& qualifiedTable,
+                      bool includeHeader) {
+    if (selected.isEmpty()) {
+        return {};
+    }
+
+    // Sorted into reading order. A selection arrives in the order the user
+    // built it, so pasting an unsorted one produces rows in whatever sequence
+    // they happened to shift-click.
+    QList<QModelIndex> ordered = selected;
+    std::ranges::sort(ordered, [](const QModelIndex& a, const QModelIndex& b) {
+        return a.row() != b.row() ? a.row() < b.row() : a.column() < b.column();
+    });
+
+    QList<int> columns;
+    for (const QModelIndex& index : ordered) {
+        if (!columns.contains(index.column())) {
+            columns.append(index.column());
+        }
+    }
+    std::ranges::sort(columns);
+
+    QStringList names;
+    for (const int column : columns) {
+        names.append(column < model.columns().size() ? model.columns().at(column).name
+                                                     : QString::number(column));
+    }
+
+    QStringList lines;
+    if (qualifiedTable.isEmpty() && includeHeader) {
+        lines.append(names.join(QLatin1Char('\t')));
+    }
+
+    int currentRow = -1;
+    QStringList cells;
+    const auto flush = [&] {
+        if (cells.isEmpty()) {
+            return;
+        }
+        if (qualifiedTable.isEmpty()) {
+            // Tab-separated for the clipboard, not comma: this is going into a
+            // spreadsheet or another grid, and both split on tabs.
+            lines.append(cells.join(QLatin1Char('\t')));
+        } else {
+            QStringList quotedNames;
+            for (const QString& name : names) {
+                QString escaped = name;
+                escaped.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+                quotedNames.append(QLatin1Char('"') + escaped + QLatin1Char('"'));
+            }
+            lines.append(QStringLiteral("INSERT INTO %1 (%2) VALUES (%3);")
+                             .arg(qualifiedTable,
+                                  quotedNames.join(QStringLiteral(", ")),
+                                  cells.join(QStringLiteral(", "))));
+        }
+        cells.clear();
+    };
+
+    for (const QModelIndex& index : ordered) {
+        if (index.row() != currentRow) {
+            flush();
+            currentRow = index.row();
+        }
+        const bool isNull = index.data(ResultTableModel::kIsNullRole).toBool();
+        const QString text = index.data(Qt::DisplayRole).toString();
+
+        if (qualifiedTable.isEmpty()) {
+            // NULL copies as nothing, the way it exports: the word would paste
+            // into the next grid as four characters of text.
+            cells.append(isNull ? QString() : text);
+            continue;
+        }
+        if (isNull) {
+            cells.append(QStringLiteral("NULL"));
+            continue;
+        }
+        QString escaped = text;
+        // Doubled, not backslash-escaped: with standard_conforming_strings on,
+        // a backslash is an ordinary character.
+        escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
+        cells.append(QLatin1Char('\'') + escaped + QLatin1Char('\''));
+    }
+    flush();
+
+    return lines.join(QLatin1Char('\n'));
+}
 
 QString quoteTableIdentifier(const QString& typed) {
     QString trimmed = typed.trimmed();

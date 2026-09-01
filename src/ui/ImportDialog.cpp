@@ -80,7 +80,8 @@ ImportDialog::ImportDialog(app::Connection& connection,
     m_sample->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_sample->setSelectionMode(QAbstractItemView::NoSelection);
     m_sample->verticalHeader()->setVisible(false);
-    m_sample->setMinimumHeight(120);
+    m_sample->setMaximumHeight(150);
+    m_sample->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
 
     m_map = new QTableWidget(this);
     m_map->setColumnCount(2);
@@ -90,6 +91,7 @@ ImportDialog::ImportDialog(app::Connection& connection,
     m_map->verticalHeader()->setVisible(false);
     m_map->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_map->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_map->verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 10);
 
     m_status = new QLabel(tr("Reading the table's columns…"), this);
     m_status->setWordWrap(true);
@@ -104,14 +106,28 @@ ImportDialog::ImportDialog(app::Connection& connection,
     connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+    // Everything below the file row lives in one block that is hidden until
+    // there is a file. Before, the dialog opened as two large empty boxes
+    // labelled "First lines of the file" and "Where each field goes", which
+    // says nothing and takes half the screen to say it.
+    m_sampleLabel = new QLabel(tr("First lines of the file"), this);
+    m_mapLabel = new QLabel(tr("Where each field goes"), this);
+
+    m_details = new QWidget(this);
+    auto* detailsLayout = new QVBoxLayout(m_details);
+    detailsLayout->setContentsMargins(0, 0, 0, 0);
+    detailsLayout->setSpacing(6);
+    detailsLayout->addWidget(m_sampleLabel);
+    detailsLayout->addWidget(m_sample);
+    detailsLayout->addWidget(m_mapLabel);
+    detailsLayout->addWidget(m_map, 1);
+    m_details->hide();
+
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 12, 14, 12);
     layout->setSpacing(9);
     layout->addLayout(form);
-    layout->addWidget(new QLabel(tr("First lines of the file"), this));
-    layout->addWidget(m_sample, 1);
-    layout->addWidget(new QLabel(tr("Where each field goes"), this));
-    layout->addWidget(m_map, 2);
+    layout->addWidget(m_details, 1);
     layout->addWidget(m_status);
     layout->addWidget(m_buttons);
 
@@ -123,7 +139,7 @@ ImportDialog::ImportDialog(app::Connection& connection,
     connect(&m_connection, &app::Connection::resultFinished, this, &ImportDialog::onResultFinished);
     m_execution = m_connection.requestColumns(m_schema, m_relation);
 
-    resize(640, 620);
+    resize(620, 380);
 }
 
 void ImportDialog::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
@@ -194,8 +210,14 @@ void ImportDialog::reload() {
         }
     }
 
+    // Shown only when there is something to show. An empty preview under a
+    // heading is worse than no preview: it reads as a file that imported to
+    // nothing.
+    m_details->setVisible(!m_path->text().trimmed().isEmpty() && m_preview.error.isEmpty());
+
     rebuildMapping();
     validate();
+    adjustSize();
 }
 
 void ImportDialog::rebuildMapping() {

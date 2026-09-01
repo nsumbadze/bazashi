@@ -13,6 +13,7 @@
 #include "app/Connection.h"
 #include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
+#include "ui/ExportRunner.h"
 #include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -289,6 +290,16 @@ void QueryTab::showResultMenu(const QPoint& position) {
         });
     }
 
+    const QModelIndexList selected = m_grid->selectionModel()->selectedIndexes();
+    if (selected.size() > 1) {
+        QAction* asRows =
+            menu.addAction(tr("Copy %n cell(s)", nullptr, static_cast<int>(selected.size())));
+        connect(asRows, &QAction::triggered, this, [this, selected] {
+            QGuiApplication::clipboard()->setText(copySelection(*m_model, selected, {}, true));
+        });
+    }
+
+    menu.addSeparator();
     QAction* exportResult = menu.addAction(tr("Export result\u2026"));
     exportResult->setEnabled(m_model->columnCount() > 0);
     connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
