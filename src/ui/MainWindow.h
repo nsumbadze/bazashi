@@ -36,6 +36,7 @@ class DatabasePicker;
 class EmptyState;
 class SchemaPicker;
 class SettingsDialog;
+class ShortcutHelp;
 class TableTab;
 class HeaderBar;
 class ResultTableModel;
@@ -125,6 +126,8 @@ public slots:
     /// Reveals the sidebar's filter box and puts the cursor in it.
     void focusSidebarFilter();
     void showSettings();
+    /// Every key the application answers to, on one page.
+    void showShortcuts();
     /// Writes the current tab's loaded rows to a file.
     void exportCurrentResult();
     /// Reads a CSV file into the relation the user is pointing at.

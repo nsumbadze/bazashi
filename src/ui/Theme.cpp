@@ -734,6 +734,13 @@ QToolButton#panelButton:disabled { color: ${muted}; }
 QWidget#browseHeader { background: ${surface}; border-bottom: 1px solid ${border}; }
 QWidget#browseFilterBar { background: ${surface}; border-bottom: 1px solid ${border}; }
 
+/* A key binding, in the monospace face so that Ctrl+Shift+P lines up with
+   Ctrl+W underneath it and the column can be read down. */
+QLabel#shortcutKeys {
+    color: ${accent}; font-family: "${monoFamily}"; background: ${surface};
+    border: 1px solid ${border}; padding: 1px 6px;
+}
+
 /* A panel's own title: small caps, muted, with the hairline that separates it
    from the content doing the work a heavier heading would do badly. */
 QLabel#panelTitle {

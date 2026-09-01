@@ -42,6 +42,7 @@
 #include "ui/SchemaTreeDelegate.h"
 #include "ui/SchemaTreeModel.h"
 #include "ui/SettingsDialog.h"
+#include "ui/ShortcutHelp.h"
 #include "ui/SqlEditor.h"
 #include "ui/TableTab.h"
 #include "ui/Theme.h"
@@ -64,6 +65,11 @@ MainWindow::MainWindow(QWidget* parent)
     m_sidebar->setIndentation(14);
     m_sidebar->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_sidebar, &QTreeView::customContextMenuRequested, this, &MainWindow::showSidebarMenu);
+
+    // "?" from the tree, where there is nothing to type into.
+    auto* help = new QShortcut(QKeySequence(Qt::Key_Question), m_sidebar);
+    help->setContext(Qt::WidgetShortcut);
+    connect(help, &QShortcut::activated, this, &MainWindow::showShortcuts);
     connect(m_sidebar->selectionModel(),
             &QItemSelectionModel::currentChanged,
             this,
@@ -319,7 +325,7 @@ void MainWindow::registerCommands() {
     m_commands.add(Command{.id = QStringLiteral("data.dump"),
                            .title = tr("Dump database\u2026"),
                            .category = CommandCategory::Connection,
-                           .defaultShortcut = {},
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+D"),
                            .alternateShortcuts = {},
                            .isEnabled = [this] { return selectedConnection() != nullptr; },
                            .invoke = [this] { dumpSelectedDatabase(); }});
@@ -382,7 +388,7 @@ void MainWindow::registerCommands() {
                            .title = tr("Export result\u2026"),
                            .category = CommandCategory::Query,
                            .defaultShortcut = QStringLiteral("Ctrl+Shift+E"),
-                           .alternateShortcuts = {},
+                           .alternateShortcuts = {QStringLiteral("Ctrl+E")},
                            .isEnabled =
                                [this] {
                                    // Columns rather than rows: a statement
@@ -395,6 +401,20 @@ void MainWindow::registerCommands() {
                                },
                            .invoke = [this] { exportCurrentResult(); }});
 
+    // F1 is the desktop convention and Ctrl+/ the editor one. "?" is what
+    // anyone coming from vim will press, but it is not registered here: a
+    // window-wide shortcut on a printable character makes that character
+    // impossible to type in the SQL editor. It is bound to the sidebar alone,
+    // where there is nothing to type -- which is also where LazyVim's "?"
+    // lives.
+    m_commands.add(Command{.id = QStringLiteral("view.shortcuts"),
+                           .title = tr("Keys"),
+                           .category = CommandCategory::View,
+                           .defaultShortcut = QStringLiteral("F1"),
+                           .alternateShortcuts = {QStringLiteral("Ctrl+/")},
+                           .isEnabled = {},
+                           .invoke = [this] { showShortcuts(); }});
+
     m_commands.add(Command{.id = QStringLiteral("view.filterSidebar"),
                            .title = tr("Find in connections"),
                            .category = CommandCategory::View,
@@ -406,7 +426,7 @@ void MainWindow::registerCommands() {
     m_commands.add(Command{.id = QStringLiteral("data.import"),
                            .title = tr("Import CSV\u2026"),
                            .category = CommandCategory::Query,
-                           .defaultShortcut = {},
+                           .defaultShortcut = QStringLiteral("Ctrl+I"),
                            .alternateShortcuts = {},
                            .isEnabled =
                                [this] {
@@ -449,11 +469,26 @@ void MainWindow::registerCommands() {
                            .isEnabled = hasSeveralTabs,
                            .invoke = [this] { previousTab(); }});
 
+    // Registered one per position rather than bound with a bare QShortcut, so
+    // each one is in the palette and in the key reference like everything
+    // else. Nine rows is the price of the rule that nothing is reachable by a
+    // key the application cannot also tell you about.
+    for (int position = 1; position <= 9; ++position) {
+        m_commands.add(
+            Command{.id = QStringLiteral("query.goToTab%1").arg(position),
+                    .title = tr("Go to tab %1").arg(position),
+                    .category = CommandCategory::Query,
+                    .defaultShortcut = QStringLiteral("Alt+%1").arg(position),
+                    .alternateShortcuts = {},
+                    .isEnabled = [this, position] { return m_tabs->count() >= position; },
+                    .invoke = [this, position] { m_tabs->setCurrentIndex(position - 1); }});
+    }
+
     m_commands.add(Command{.id = QStringLiteral("query.run"),
                            .title = tr("Run statement"),
                            .category = CommandCategory::Query,
                            .defaultShortcut = QStringLiteral("Ctrl+Return"),
-                           .alternateShortcuts = {},
+                           .alternateShortcuts = {QStringLiteral("Ctrl+R")},
                            .isEnabled =
                                [this] {
                                    const QueryTab* tab = currentTab();
@@ -1012,6 +1047,11 @@ void MainWindow::restoreIntoSelectedDatabase() {
     DumpDialog dialog(
         connection->config(), passwordFor(connection->config()), DumpDialog::Mode::Restore, this);
     static_cast<void>(dialog.exec());
+}
+
+void MainWindow::showShortcuts() {
+    ShortcutHelp help(m_commands, this);
+    static_cast<void>(help.exec());
 }
 
 void MainWindow::closeCurrentTab() {

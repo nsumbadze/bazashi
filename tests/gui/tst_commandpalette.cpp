@@ -24,6 +24,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/MainWindow.h"
 #include "ui/QueryTab.h"
+#include "ui/ShortcutHelp.h"
 #include "ui/Theme.h"
 
 using bazashi::app::Command;
@@ -83,6 +84,8 @@ private slots:
     void tabsOnOneConnectionAreTellableApart();
     void theResolvedFontsAreOnesThisMachineHas();
     void arrowKeysAtTheEndsOfTheListDoNotCrash();
+    void theKeyReferenceListsEveryCommandAndNoneItDoesNotHave();
+    void noTwoCommandsClaimTheSameKey();
 };
 
 void TestCommandPalette::init() {
@@ -482,6 +485,75 @@ void TestCommandPalette::arrowKeysAtTheEndsOfTheListDoNotCrash() {
     // that its own accept path cannot read.
     QVERIFY(!palette->isHidden());
     static_cast<void>(palette->currentCommandId());
+}
+
+void TestCommandPalette::theKeyReferenceListsEveryCommandAndNoneItDoesNotHave() {
+    // Built from the registry rather than written by hand, so it cannot
+    // advertise a binding that does not exist or miss one that does -- which
+    // is how every hand-maintained cheat sheet ends up lying.
+    bazashi::ui::MainWindow window;
+    bazashi::ui::ShortcutHelp help(window.commands());
+
+    QStringList registered;
+    for (const bazashi::app::Command& command : window.commands().commands()) {
+        registered.append(command.id);
+    }
+    QVERIFY(!registered.isEmpty());
+
+    QStringList listed = help.visibleCommandIds();
+    listed.sort();
+    registered.sort();
+    QCOMPARE(listed, registered);
+
+    // Including the ones that cannot run right now: with no connection open
+    // most of these are disabled, and a reference that hides half of itself
+    // depending on focus is one nobody trusts to be complete.
+    QVERIFY(!window.commands().isEnabled(QStringLiteral("query.run")));
+    QVERIFY(listed.contains(QStringLiteral("query.run")));
+
+    // And it can be narrowed, which is the only reason anyone opens a list of
+    // forty keys.
+    help.setFilter(QStringLiteral("connection"));
+    const QStringList filtered = help.visibleCommandIds();
+    QVERIFY(!filtered.isEmpty());
+    QVERIFY(filtered.size() < listed.size());
+
+    help.setFilter(QStringLiteral("zzz-nothing"));
+    QVERIFY(help.visibleCommandIds().isEmpty());
+
+    // The reference is itself a command, so the palette can reach it too.
+    QVERIFY(window.commands().find(QStringLiteral("view.shortcuts")) != nullptr);
+    QCOMPARE(window.commands().find(QStringLiteral("view.shortcuts"))->defaultShortcut,
+             QStringLiteral("F1"));
+}
+
+void TestCommandPalette::noTwoCommandsClaimTheSameKey() {
+    // Two commands on one binding is a coin toss at run time: Qt picks one and
+    // the other silently never fires. Easy to introduce -- every new command
+    // is a new chance -- and invisible until somebody presses the key and the
+    // wrong thing happens.
+    bazashi::ui::MainWindow window;
+
+    QHash<QString, QString> claimed;
+    for (const bazashi::app::Command& command : window.commands().commands()) {
+        QStringList keys;
+        if (!command.defaultShortcut.isEmpty()) {
+            keys.append(command.defaultShortcut);
+        }
+        keys.append(command.alternateShortcuts);
+
+        for (const QString& key : keys) {
+            const QString normalised = QKeySequence::fromString(key, QKeySequence::PortableText)
+                                           .toString(QKeySequence::PortableText);
+            QVERIFY2(!normalised.isEmpty(),
+                     qPrintable(
+                         QStringLiteral("%1 has an unparseable binding %2").arg(command.id, key)));
+            QVERIFY2(!claimed.contains(normalised),
+                     qPrintable(QStringLiteral("%1 and %2 both claim %3")
+                                    .arg(claimed.value(normalised), command.id, normalised)));
+            claimed.insert(normalised, command.id);
+        }
+    }
 }
 
 int main(int argc, char** argv) {
