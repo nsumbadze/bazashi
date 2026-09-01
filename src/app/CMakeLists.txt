@@ -7,6 +7,7 @@ add_library(bazashi_app STATIC
     Connection.cpp
     CsvImportSource.cpp
     DbIoPool.cpp
+    DumpRunner.cpp
     LibsecretStore.cpp
     SafetyPolicy.cpp
     SchemaCatalog.cpp

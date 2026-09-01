@@ -30,6 +30,7 @@
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
 #include "ui/DatabasePicker.h"
+#include "ui/DumpDialog.h"
 #include "ui/EmptyState.h"
 #include "ui/ExportDialog.h"
 #include "ui/ExportRunner.h"
@@ -314,6 +315,26 @@ void MainWindow::registerCommands() {
                                    return connection != nullptr && connection->isOpen();
                                },
                            .invoke = [this] { chooseSchemas(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("data.dump"),
+                           .title = tr("Dump database\u2026"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled = [this] { return selectedConnection() != nullptr; },
+                           .invoke = [this] { dumpSelectedDatabase(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("data.restore"),
+                           .title = tr("Restore a dump\u2026"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && !connection->config().readOnly;
+                               },
+                           .invoke = [this] { restoreIntoSelectedDatabase(); }});
 
     m_commands.add(Command{.id = QStringLiteral("connection.remove"),
                            .title = tr("Remove connection…"),
@@ -959,6 +980,40 @@ void MainWindow::installCloseButton(int index) {
     m_tabs->tabBar()->setTabButton(index, QTabBar::RightSide, close);
 }
 
+void MainWindow::dumpSelectedDatabase() {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr) {
+        return;
+    }
+    DumpDialog dialog(
+        connection->config(), passwordFor(connection->config()), DumpDialog::Mode::Dump, this);
+    static_cast<void>(dialog.exec());
+}
+
+void MainWindow::restoreIntoSelectedDatabase() {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr) {
+        return;
+    }
+
+    // Restoring writes to every table in the database, so it asks once and
+    // says which database -- the name is the thing people get wrong when two
+    // connections differ only by it.
+    if (QMessageBox::question(
+            this,
+            tr("Restore into %1?").arg(connection->config().database),
+            tr("A restore writes over the objects in %1 on %2.\n\nThere is no undo.")
+                .arg(connection->config().database, connection->config().displayTarget()),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+
+    DumpDialog dialog(
+        connection->config(), passwordFor(connection->config()), DumpDialog::Mode::Restore, this);
+    static_cast<void>(dialog.exec());
+}
+
 void MainWindow::closeCurrentTab() {
     const int index = m_tabs->currentIndex();
     if (index < 0) {
@@ -1177,12 +1232,12 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     }
 
     QMenu menu(this);
-    const auto addCommand = [this, &menu](const QString& id) {
+    const auto addCommand = [this, &menu](const QString& id, QMenu* target = nullptr) {
         const app::Command* command = m_commands.find(id);
         if (command == nullptr) {
             return;
         }
-        QAction* action = menu.addAction(command->title);
+        QAction* action = (target == nullptr ? menu : *target).addAction(command->title);
         action->setEnabled(m_commands.isEnabled(id));
         connect(action, &QAction::triggered, this, [this, id] {
             static_cast<void>(m_commands.invoke(id));
@@ -1206,13 +1261,31 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     }
 
     addCommand(QStringLiteral("query.newConsole"));
+
+    // On a table, the connection's own actions go behind one entry. Fifteen
+    // items in a flat list, most of them about the server rather than the
+    // table that was clicked, is a menu people stop reading.
+    const auto connectionCommands = [&addCommand](QMenu& target) {
+        addCommand(QStringLiteral("connection.refresh"), &target);
+        addCommand(QStringLiteral("connection.reconnect"), &target);
+        target.addSeparator();
+        addCommand(QStringLiteral("connection.databases"), &target);
+        addCommand(QStringLiteral("connection.schemas"), &target);
+        target.addSeparator();
+        addCommand(QStringLiteral("data.dump"), &target);
+        addCommand(QStringLiteral("data.restore"), &target);
+        target.addSeparator();
+        addCommand(QStringLiteral("connection.properties"), &target);
+        addCommand(QStringLiteral("connection.remove"), &target);
+    };
+
     menu.addSeparator();
-    addCommand(QStringLiteral("connection.refresh"));
-    addCommand(QStringLiteral("connection.reconnect"));
-    addCommand(QStringLiteral("connection.databases"));
-    addCommand(QStringLiteral("connection.schemas"));
-    addCommand(QStringLiteral("connection.properties"));
-    addCommand(QStringLiteral("connection.remove"));
+    if (preview.isEmpty()) {
+        connectionCommands(menu);
+    } else {
+        QMenu* submenu = menu.addMenu(tr("Connection"));
+        connectionCommands(*submenu);
+    }
 
     menu.exec(m_sidebar->viewport()->mapToGlobal(position));
 }

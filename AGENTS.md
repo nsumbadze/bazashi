@@ -209,3 +209,12 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 - A theme test must set the sheet on `qApp`, the way the application does.
   Setting it on a parent widget rendered the editor correctly while the
   application was visibly broken, and the test passed for several commits.
+
+- Never forward a key event to another widget from `keyPressEvent` and return.
+  If that widget ignores the key, Qt propagates it back to the parent, which
+  forwards it again — an infinite loop that takes the process down with a stack
+  overflow. `CommandPalette` moves its own selection instead. Covered by
+  `tst_commandpalette::arrowKeysAtTheEndsOfTheListDoNotCrash`.
+- pg_dump's password goes in a 0600 `PGPASSFILE`, never in argv and never in
+  the environment: argv is world-readable through `ps`. `tst_dumprunner` checks
+  both the permissions and that no argument contains the password.

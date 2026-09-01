@@ -9,6 +9,7 @@ add_library(bazashi_ui STATIC
     DatabasePicker.cpp
     EmptyState.cpp
     HeaderBar.cpp
+    DumpDialog.cpp
     ExportDialog.cpp
     ExportRunner.cpp
     ImportDialog.cpp

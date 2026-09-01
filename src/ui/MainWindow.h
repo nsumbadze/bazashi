@@ -129,6 +129,10 @@ public slots:
     void exportCurrentResult();
     /// Reads a CSV file into the relation the user is pointing at.
     void importIntoSelectedRelation();
+    /// Writes the selected connection's whole database with pg_dump.
+    void dumpSelectedDatabase();
+    /// Restores a dump into the selected connection's database.
+    void restoreIntoSelectedDatabase();
     /// Browses the relation selected in the sidebar.
     void browseSelectedRelation();
     void closeCurrentTab();

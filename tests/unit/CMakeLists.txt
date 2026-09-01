@@ -72,3 +72,7 @@ bazashi_add_test(NAME tst_csvreader LABEL unit
 bazashi_add_test(NAME tst_rowimport LABEL unit
     SOURCES tst_rowimport.cpp
     LIBS bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_dumprunner LABEL unit
+    SOURCES tst_dumprunner.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)
