@@ -116,7 +116,10 @@ QString whereClause(const TableQuery& query, QList<std::optional<QByteArray>>& p
 
 } // namespace
 
-BoundStatement selectPage(const TableQuery& query) {
+namespace {
+
+/// The SELECT both selectPage() and selectAll() need, without the paging.
+BoundStatement selectBody(const TableQuery& query) {
     BoundStatement statement;
     if (!query.isValid()) {
         return statement;
@@ -140,15 +143,32 @@ BoundStatement selectPage(const TableQuery& query) {
         sql += QStringLiteral("\nORDER BY ") + order.join(QStringLiteral(", "));
     }
 
+    statement.sql = sql;
+    return statement;
+}
+
+} // namespace
+
+BoundStatement selectPage(const TableQuery& query) {
+    BoundStatement statement = selectBody(query);
+    if (statement.sql.isEmpty()) {
+        return statement;
+    }
+
     // LIMIT and OFFSET are numbers we chose, not user text, so they are
     // written in directly -- binding them would be ceremony without a threat.
     // They are clamped because a negative offset is a syntax error and an
     // unbounded limit defeats the point of paging.
-    sql +=
+    statement.sql +=
         QStringLiteral("\nLIMIT %1 OFFSET %2").arg(qMax(1, query.limit)).arg(qMax(0, query.offset));
-
-    statement.sql = sql;
     return statement;
+}
+
+BoundStatement selectAll(const TableQuery& query) {
+    // No LIMIT at all. Only for a consumer that streams what comes back -- an
+    // export writing chunks to a file -- never for the grid, which would hold
+    // every row of it in memory.
+    return selectBody(query);
 }
 
 BoundStatement countRows(const TableQuery& query) {

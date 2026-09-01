@@ -100,7 +100,29 @@ const char* fileExtension(ExportFormat format) noexcept {
 ResultExporter::ResultExporter(QIODevice& device, QList<ColumnMeta> columns, ExportOptions options)
     : m_device(device),
       m_columns(std::move(columns)),
-      m_options(std::move(options)) {}
+      m_options(std::move(options)) {
+    // The chosen columns are resolved once, into a list of chunk indexes, and
+    // every writer below reads through it. Narrowing m_columns and leaving the
+    // writers to iterate it would have them read the wrong cells: the chunk
+    // still has every column, and position 1 of the output is not position 1
+    // of the row.
+    if (m_options.columns.isEmpty()) {
+        m_sources.reserve(m_columns.size());
+        for (int index = 0; index < m_columns.size(); ++index) {
+            m_sources.append(index);
+        }
+        return;
+    }
+
+    QList<ColumnMeta> chosen;
+    for (const int index : m_options.columns) {
+        if (index >= 0 && index < m_columns.size()) {
+            chosen.append(m_columns.at(index));
+            m_sources.append(index);
+        }
+    }
+    m_columns = chosen;
+}
 
 bool ResultExporter::write(const QByteArray& bytes) {
     if (bytes.isEmpty()) {
@@ -146,7 +168,7 @@ void ResultExporter::writeCsvRow(QByteArray& out, const ResultChunk& chunk, int 
         if (column > 0) {
             out += m_options.delimiter.toLatin1();
         }
-        const CellValue value = chunk.value(row, column);
+        const CellValue value = chunk.value(row, m_sources.at(column));
         // NULL is an empty *unquoted* field and the empty string is `""`,
         // which is how PostgreSQL's own COPY CSV tells them apart. Without
         // that distinction the file cannot be imported back faithfully.
@@ -170,7 +192,7 @@ void ResultExporter::writeJsonRow(QByteArray& out, const ResultChunk& chunk, int
         }
         appendJsonString(out, m_columns.at(column).name);
         out += ": ";
-        const CellValue value = chunk.value(row, column);
+        const CellValue value = chunk.value(row, m_sources.at(column));
         if (value.isNull) {
             out += "null";
         } else {
@@ -202,7 +224,7 @@ void ResultExporter::writeSqlRow(QByteArray& out, const ResultChunk& chunk, int 
         if (column > 0) {
             out += ", ";
         }
-        const CellValue value = chunk.value(row, column);
+        const CellValue value = chunk.value(row, m_sources.at(column));
         if (value.isNull) {
             out += "NULL";
         } else {

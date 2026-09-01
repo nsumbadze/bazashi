@@ -13,6 +13,7 @@
 #include "app/Settings.h"
 #include "app/WorkspaceStore.h"
 #include "db/api/ConnectionConfig.h"
+#include "db/api/ResultExport.h"
 #include "db/api/TableQuery.h"
 
 class QAction;
@@ -132,6 +133,10 @@ public slots:
     void exportCurrentResult();
     /// Reads a CSV file into the relation the user is pointing at.
     void importIntoSelectedRelation();
+    /// Reads a relation again, in full, straight into a file. Nothing is held
+    /// in memory beyond one chunk, which is what makes it offerable on a table
+    /// far larger than the grid could show.
+    void exportWholeTable(TableTab& tab, const QString& path, const db::ExportOptions& options);
     /// Writes the selected connection's whole database with pg_dump.
     void dumpSelectedDatabase();
     /// Restores a dump into the selected connection's database.

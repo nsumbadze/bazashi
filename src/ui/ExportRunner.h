@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QObject>
+#include <QSaveFile>
 #include <QString>
 
+#include <memory>
+
 #include "db/api/ResultExport.h"
+
+namespace bazashi::app {
+class Connection;
+}
 
 namespace bazashi::ui {
 
@@ -33,6 +41,44 @@ struct ExportOutcome {
 /// systems would make it world-readable.
 [[nodiscard]] ExportOutcome
 exportResult(const ResultTableModel& model, const QString& path, const db::ExportOptions& options);
+
+/// Writes a result to a file as it arrives from the server.
+///
+/// The other exportResult() writes the rows the grid is holding, which for a
+/// browse tab is one page. This one drives a statement of its own and writes
+/// each chunk as it lands, so "the whole table" costs one chunk of memory
+/// rather than the whole table -- which is the only way it can be offered at
+/// all on a relation with millions of rows.
+///
+/// Owns the file until the result finishes. It deletes itself when the export
+/// ends, so a caller that starts one and walks away leaks nothing.
+class StreamingExport : public QObject {
+    Q_OBJECT
+
+public:
+    StreamingExport(app::Connection& connection,
+                    quint64 executionId,
+                    QString path,
+                    db::ExportOptions options,
+                    QObject* parent = nullptr);
+
+signals:
+    void progress(quint64 rows);
+    void finished(quint64 rows, QString path);
+    void failed(QString message);
+
+private:
+    void onStarted(quint64 executionId, const QList<db::ColumnMeta>& columns);
+    void onChunk(quint64 executionId, const db::ResultChunkPtr& chunk);
+    void onFinished(quint64 executionId, const db::CommandSummary& summary);
+    void fail(const QString& message);
+
+    quint64 m_executionId;
+    QString m_path;
+    db::ExportOptions m_options;
+    std::unique_ptr<QSaveFile> m_file;
+    std::unique_ptr<db::ResultExporter> m_exporter;
+};
 
 /// Turns what a user typed in the table box into something PostgreSQL accepts.
 ///

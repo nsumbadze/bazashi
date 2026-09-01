@@ -3,6 +3,7 @@
 
 #include <QDialog>
 #include <QString>
+#include <QStringList>
 
 #include "db/api/ResultExport.h"
 
@@ -12,6 +13,7 @@ class QDialogButtonBox;
 class QFormLayout;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 
 namespace bazashi::ui {
 
@@ -34,6 +36,12 @@ struct ExportSubject {
     QString qualifiedTable;
     /// Suggested file name, without an extension.
     QString baseName;
+
+    /// The result's columns, in order, so the user can pick from them.
+    QStringList columnNames;
+    /// The relation's total row count, or -1 when it is not a relation or the
+    /// count has not come back yet.
+    long long totalRows = -1;
 };
 
 /// Choosing a format and a destination for a result.
@@ -49,6 +57,9 @@ public:
 
     [[nodiscard]] db::ExportOptions options() const;
     [[nodiscard]] QString filePath() const;
+    /// True when the user asked for the whole relation rather than the rows
+    /// the grid is holding. Only offered when there is a relation to re-read.
+    [[nodiscard]] bool exportsWholeTable() const;
 
     /// For tests, which have no file chooser to click through.
     void setFilePath(const QString& path);
@@ -72,6 +83,8 @@ private:
     QComboBox* m_delimiter = nullptr;
     QCheckBox* m_header = nullptr;
     QLineEdit* m_table = nullptr;
+    QComboBox* m_rows = nullptr;
+    QListWidget* m_columns = nullptr;
     QFormLayout* m_form = nullptr;
     QLineEdit* m_path = nullptr;
     QLabel* m_summary = nullptr;

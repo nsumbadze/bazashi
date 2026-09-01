@@ -863,15 +863,20 @@ void MainWindow::exportCurrentResult() {
     subject.complete = model->isFinished();
     subject.pendingEdits = model->pendingCount();
     subject.baseName = QStringLiteral("query-result");
+    for (const db::ColumnMeta& column : model->columns()) {
+        subject.columnNames.append(column.name);
+    }
 
     // A browse tab knows which relation the rows came from, so it can offer
-    // SQL INSERTs that name it. A console cannot: its rows may come from a
-    // join, and guessing a table there would produce a file that inserts into
-    // the wrong place.
-    if (auto* table = qobject_cast<TableTab*>(m_tabs->currentWidget())) {
+    // SQL INSERTs that name it, and it can read the whole thing again. A
+    // console cannot: its rows may come from a join, and guessing a table
+    // there would produce a file that inserts into the wrong place.
+    auto* table = qobject_cast<TableTab*>(m_tabs->currentWidget());
+    if (table != nullptr) {
         subject.qualifiedTable =
             app::Connection::quotedTableName(table->query().schema, table->query().relation);
         subject.baseName = table->query().relation;
+        subject.totalRows = table->totalRows();
     }
 
     ExportDialog dialog(subject, this);
@@ -880,6 +885,11 @@ void MainWindow::exportCurrentResult() {
     }
 
     const QString path = dialog.filePath();
+
+    if (dialog.exportsWholeTable() && table != nullptr && table->connection() != nullptr) {
+        exportWholeTable(*table, path, dialog.options());
+        return;
+    }
     const ExportOutcome outcome = exportResult(*model, path, dialog.options());
     if (!outcome.ok) {
         QMessageBox::warning(
@@ -905,6 +915,38 @@ db::TableQuery MainWindow::targetRelation() const {
     target.schema = ref.schema;
     target.relation = ref.relation;
     return target;
+}
+
+void MainWindow::exportWholeTable(TableTab& tab,
+                                  const QString& path,
+                                  const db::ExportOptions& options) {
+    app::Connection* connection = tab.connection();
+
+    // The tab's own filters and sort, without its paging: what the user is
+    // looking at, all of it. Re-running the page query with a huge LIMIT would
+    // have the same effect and a worse failure mode on a table that grows
+    // between the count and the read.
+    db::TableQuery query = tab.query();
+    query.offset = 0;
+    query.limit = 0;
+
+    const db::BoundStatement statement = app::Connection::selectAllStatement(query);
+    const quint64 execution = connection->executeBound(statement.sql, statement.parameters);
+
+    auto* streaming = new StreamingExport(*connection, execution, path, options, this);
+    connect(streaming, &StreamingExport::progress, this, [this, path](quint64 rows) {
+        statusBar()->showMessage(tr("Exporting to %1 — %L2 rows…").arg(path).arg(rows));
+    });
+    connect(streaming, &StreamingExport::finished, this, [this](quint64 rows, const QString& file) {
+        statusBar()->showMessage(tr("Wrote %L1 rows to %2.").arg(rows).arg(file), 8000);
+    });
+    connect(streaming, &StreamingExport::failed, this, [this, path](const QString& message) {
+        statusBar()->clearMessage();
+        QMessageBox::warning(
+            this, tr("Export failed"), tr("%1 was not written.\n\n%2").arg(path, message));
+    });
+
+    statusBar()->showMessage(tr("Exporting to %1…").arg(path));
 }
 
 void MainWindow::importIntoSelectedRelation() {

@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -67,6 +68,26 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_table->setToolTip(tr("The table the INSERT statements name. Quoted for you unless you "
                            "quote it yourself."));
 
+    // Which rows. The whole-table option appears only when there is a relation
+    // behind the grid: a console result cannot be re-read without running the
+    // statement again, which may not be the same statement any more.
+    m_rows = new QComboBox(this);
+    m_rows->addItem(tr("The %L1 loaded rows").arg(m_subject.rowsLoaded), false);
+    if (m_subject.totalRows >= 0) {
+        m_rows->addItem(tr("The whole table \u2014 %L1 rows").arg(m_subject.totalRows), true);
+    }
+
+    // Which columns. Everything ticked, because that is what almost every
+    // export wants; the list is here for the grid showing forty columns when
+    // the user needs three.
+    m_columns = new QListWidget(this);
+    m_columns->setMaximumHeight(140);
+    for (const QString& name : m_subject.columnNames) {
+        auto* item = new QListWidgetItem(name, m_columns);
+        item->setCheckState(Qt::Checked);
+    }
+    connect(m_columns, &QListWidget::itemChanged, this, [this](QListWidgetItem*) { validate(); });
+
     m_path = new QLineEdit(this);
     const QString base =
         m_subject.baseName.isEmpty() ? QStringLiteral("result") : m_subject.baseName;
@@ -90,6 +111,8 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_form->setHorizontalSpacing(12);
     m_form->setVerticalSpacing(7);
+    m_form->addRow(tr("Rows"), m_rows);
+    m_form->addRow(tr("Columns"), m_columns);
     m_form->addRow(tr("Format"), m_format);
     m_form->addRow(tr("Separator"), m_delimiter);
     m_form->addRow(tr("Table"), m_table);
@@ -114,6 +137,7 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     layout->addWidget(m_buttons);
 
     connect(m_format, &QComboBox::currentIndexChanged, this, [this](int) { formatChanged(); });
+    connect(m_rows, &QComboBox::currentIndexChanged, this, [this](int) { validate(); });
     connect(m_path, &QLineEdit::textChanged, this, &ExportDialog::validate);
     connect(m_table, &QLineEdit::textChanged, this, &ExportDialog::validate);
 
@@ -143,9 +167,15 @@ void ExportDialog::validate() {
     // "only 500 rows were written" afterwards is not a warning, it is a report
     // of something that already went wrong.
     QStringList notes;
-    notes.append(tr("%1 loaded rows will be written.")
-                     .arg(QLocale().toString(static_cast<qlonglong>(m_subject.rowsLoaded))));
-    if (!m_subject.complete) {
+    const bool whole = m_rows->currentData().toBool();
+    if (whole) {
+        notes.append(tr("The table is read again from the server, so the file holds every row "
+                        "rather than the page on screen."));
+    } else {
+        notes.append(tr("%1 loaded rows will be written.")
+                         .arg(QLocale().toString(static_cast<qlonglong>(m_subject.rowsLoaded))));
+    }
+    if (!m_subject.complete && !whole) {
         notes.append(tr("The result did not finish loading, so this is a part of it."));
     }
     if (m_subject.pendingEdits > 0) {
@@ -153,11 +183,20 @@ void ExportDialog::validate() {
                         nullptr,
                         m_subject.pendingEdits));
     }
+    int ticked = 0;
+    for (int row = 0; row < m_columns->count(); ++row) {
+        ticked += m_columns->item(row)->checkState() == Qt::Checked ? 1 : 0;
+    }
+    if (ticked == 0 && m_columns->count() > 0) {
+        notes.append(tr("Tick at least one column."));
+    }
+
     notes.append(tr("The file is created readable by you only."));
     m_summary->setText(notes.join(QLatin1Char(' ')));
 
     const bool needsTable = currentFormat() == db::ExportFormat::SqlInsert;
     const bool ready = !m_path->text().trimmed().isEmpty() &&
+                       (ticked > 0 || m_columns->count() == 0) &&
                        (!needsTable || !m_table->text().trimmed().isEmpty());
     m_buttons->button(QDialogButtonBox::Save)->setEnabled(ready);
 }
@@ -174,8 +213,22 @@ void ExportDialog::browse() {
     }
 }
 
+bool ExportDialog::exportsWholeTable() const {
+    return m_rows->currentData().toBool();
+}
+
 db::ExportOptions ExportDialog::options() const {
     db::ExportOptions options;
+    for (int row = 0; row < m_columns->count(); ++row) {
+        if (m_columns->item(row)->checkState() == Qt::Checked) {
+            options.columns.append(row);
+        }
+    }
+    // Every column ticked is the same as no choice at all, and saying so keeps
+    // the common case out of the mapping code entirely.
+    if (options.columns.size() == m_columns->count()) {
+        options.columns.clear();
+    }
     options.format = currentFormat();
     const QString delimiter = m_delimiter->currentData().toString();
     options.delimiter = delimiter.isEmpty() ? QLatin1Char(',') : delimiter.at(0);

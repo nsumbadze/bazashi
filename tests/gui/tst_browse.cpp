@@ -8,9 +8,11 @@
 // no longer exists and reporting a total that belongs to a different filter.
 
 #include <QApplication>
+#include <QFile>
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QTableView>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTreeView>
 
@@ -18,6 +20,7 @@
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
 #include "support/TestSupport.h"
+#include "ui/ExportRunner.h"
 #include "ui/MainWindow.h"
 #include "ui/QueryTab.h"
 #include "ui/TableTab.h"
@@ -46,9 +49,11 @@ private slots:
     void theSidebarFilterHidesWhatDoesNotMatch();
     void aTableWithAKeyLetsTheGridStartAnEdit();
     void closeTabWorksOnABrowseTabToo();
+    void theWholeTableCanBeExportedNotJustThePage();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
+    db::CommandSummary run(app::Connection& connection, const QString& sql);
     /// Waits until the tab has finished loading a page.
     [[nodiscard]] static bool settle(ui::TableTab* tab, QSignalSpy& refreshed, int count);
 };
@@ -167,6 +172,70 @@ void TestBrowse::closeTabWorksOnABrowseTabToo() {
              "closing a tab must not depend on the tab being a query console");
     QVERIFY(window.commands().invoke(QStringLiteral("query.closeTab")));
     QCOMPARE(window.tabCount(), before - 1);
+}
+
+void TestBrowse::theWholeTableCanBeExportedNotJustThePage() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    // A table with more rows than one page, so "the loaded rows" and "the
+    // whole table" are different answers.
+    QSignalSpy setup(connection, &app::Connection::resultFinished);
+    const QString ddl = QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS app.export_all AS "
+        "SELECT generate_series(1, 25) AS id, 'row ' || generate_series(1, 25) AS note");
+    core::QuerySourceSpan span;
+    span.submittedText = ddl;
+    span.editorLengthUtf16 = static_cast<int>(ddl.size());
+    connection->execute(ddl, span);
+    QVERIFY(test::waitForCount(setup, 1, 20000));
+
+    db::TableQuery query;
+    query.schema = QStringLiteral("app");
+    query.relation = QStringLiteral("export_all");
+    query.limit = 5;
+
+    const db::BoundStatement statement = app::Connection::selectAllStatement(query);
+    // No LIMIT: the whole point. A paged statement with a large limit would
+    // still cut the file short on a table that grew since the count.
+    QVERIFY2(!statement.sql.contains(QStringLiteral("LIMIT")), qPrintable(statement.sql));
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("all.csv"));
+
+    const quint64 execution = connection->executeBound(statement.sql, statement.parameters);
+    auto* streaming = new ui::StreamingExport(*connection, execution, path, db::ExportOptions{});
+    QSignalSpy finished(streaming, &ui::StreamingExport::finished);
+    QSignalSpy failed(streaming, &ui::StreamingExport::failed);
+
+    QVERIFY2(test::waitForCount(finished, 1, 20000),
+             failed.isEmpty() ? "the export never finished"
+                              : qPrintable(failed.at(0).at(0).toString()));
+    QCOMPARE(finished.at(0).at(0).toULongLong(), quint64{25});
+
+    QFile written(path);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    const QStringList lines =
+        QString::fromUtf8(written.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    // Header plus every row, not the five a page would have held.
+    QCOMPARE(lines.size(), 26);
+    QCOMPARE(lines.first(), QStringLiteral("id,note"));
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.export_all"));
+}
+
+db::CommandSummary TestBrowse::run(app::Connection& connection, const QString& sql) {
+    QSignalSpy finished(&connection, &app::Connection::resultFinished);
+    core::QuerySourceSpan span;
+    span.submittedText = sql;
+    span.editorLengthUtf16 = static_cast<int>(sql.size());
+    connection.execute(sql, span);
+    if (!test::waitForCount(finished, 1, 20000)) {
+        return {};
+    }
+    return finished.at(0).at(1).value<db::CommandSummary>();
 }
 
 app::Connection* TestBrowse::open(ui::MainWindow& window) {

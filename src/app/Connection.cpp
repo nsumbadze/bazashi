@@ -590,6 +590,10 @@ quint64 Connection::browsePage(const db::TableQuery& query) {
     return executeBound(statement.sql, statement.parameters);
 }
 
+db::BoundStatement Connection::selectAllStatement(const db::TableQuery& query) {
+    return db::pg::selectAll(query);
+}
+
 quint64 Connection::browseCount(const db::TableQuery& query) {
     const db::BoundStatement statement = db::pg::countRows(query);
     if (statement.sql.isEmpty()) {

@@ -116,6 +116,10 @@ public:
     /// Counts the rows the same filters match, on the metadata session.
     quint64 browseCount(const db::TableQuery& query);
 
+    /// The unpaged form of a browse query, for an export that streams every
+    /// row to a file. Composed here because the interface links no db/pg.
+    [[nodiscard]] static db::BoundStatement selectAllStatement(const db::TableQuery& query);
+
     // --- editing -----------------------------------------------------------
 
     /// Applies queued grid edits inside a transaction.

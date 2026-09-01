@@ -28,6 +28,11 @@ struct ExportOptions {
     bool includeHeader = true;
     /// SQL only: the table the INSERTs name, already quoted by the adapter.
     QString qualifiedTable;
+
+    /// Which columns to write, by index into the result. Empty means all of
+    /// them, which is what almost every export wants; a subset is for the case
+    /// where the grid is showing forty columns and the user needs three.
+    QList<int> columns;
 };
 
 /// Writes a result to a file, a chunk at a time.
@@ -57,6 +62,8 @@ private:
 
     QIODevice& m_device;
     QList<ColumnMeta> m_columns;
+    /// Chunk column index for each output column. See the constructor.
+    QList<int> m_sources;
     ExportOptions m_options;
     QString m_error;
     quint64 m_rowsWritten = 0;

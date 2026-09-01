@@ -77,6 +77,7 @@ private slots:
     void sqlWritesNullAsNullNotAsTheWord();
     void severalChunksProduceOneDocument();
     void aFailedWriteIsReportedNotSwallowed();
+    void onlyTheChosenColumnsAreWritten();
 };
 
 void TestResultExport::init() {
@@ -138,7 +139,8 @@ void TestResultExport::jsonIsParseableAndKeepsNullApart() {
         ExportOptions{.format = ExportFormat::Json,
                       .delimiter = QLatin1Char(','),
                       .includeHeader = true,
-                      .qualifiedTable = {}});
+                      .qualifiedTable = {},
+                      .columns = {}});
 
     // Parsed rather than string-matched: what matters is that a JSON reader
     // accepts it, not that it looks the way we happened to format it.
@@ -164,7 +166,8 @@ void TestResultExport::jsonEscapesControlCharacters() {
                                  ExportOptions{.format = ExportFormat::Json,
                                                .delimiter = QLatin1Char(','),
                                                .includeHeader = true,
-                                               .qualifiedTable = {}});
+                                               .qualifiedTable = {},
+                                               .columns = {}});
 
     QJsonParseError error{};
     const QJsonDocument document = QJsonDocument::fromJson(out.toUtf8(), &error);
@@ -179,7 +182,8 @@ void TestResultExport::jsonOfNoRowsIsStillAnArray() {
                                  ExportOptions{.format = ExportFormat::Json,
                                                .delimiter = QLatin1Char(','),
                                                .includeHeader = true,
-                                               .qualifiedTable = {}});
+                                               .qualifiedTable = {},
+                                               .columns = {}});
     QJsonParseError error{};
     const QJsonDocument document = QJsonDocument::fromJson(out.toUtf8(), &error);
     QCOMPARE(error.error, QJsonParseError::NoError);
@@ -228,7 +232,8 @@ void TestResultExport::severalChunksProduceOneDocument() {
                             ExportOptions{.format = ExportFormat::Json,
                                           .delimiter = QLatin1Char(','),
                                           .includeHeader = true,
-                                          .qualifiedTable = {}});
+                                          .qualifiedTable = {},
+                                          .columns = {}});
 
     QVERIFY(exporter.begin());
     QVERIFY(exporter.writeChunk(*chunkOf({{QStringLiteral("1")}}, 1)));
@@ -251,6 +256,44 @@ void TestResultExport::aFailedWriteIsReportedNotSwallowed() {
     ResultExporter exporter(buffer, columnsNamed({QStringLiteral("id")}), ExportOptions{});
     QVERIFY2(!exporter.begin(), "writing a header to a read-only device should have failed");
     QVERIFY(!exporter.error().isEmpty());
+}
+
+void TestResultExport::onlyTheChosenColumnsAreWritten() {
+    // A grid showing forty columns when the user needs three. The chunk still
+    // has every column, so the writers read through a mapping: narrowing the
+    // column list alone would have them take position 1 of the output from
+    // position 1 of the row, which is a different column.
+    const QList<ColumnMeta> columns =
+        columnsNamed({QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("note")});
+    const ResultChunkPtr chunk =
+        chunkOf({{QStringLiteral("1"), QStringLiteral("one"), QStringLiteral("first")},
+                 {QStringLiteral("2"), QStringLiteral("two"), QStringLiteral("second")}},
+                3);
+
+    ExportOptions options;
+    options.columns = {2, 0};
+    // Written in the order asked for, not in the table's order: the user put
+    // them in that order for a reason.
+    QCOMPARE(exported(columns, chunk, options), QStringLiteral("note,id\nfirst,1\nsecond,2\n"));
+
+    options.format = ExportFormat::Json;
+    const QJsonDocument document =
+        QJsonDocument::fromJson(exported(columns, chunk, options).toUtf8());
+    const QJsonObject first = document.array().at(0).toObject();
+    QCOMPARE(first.keys(), QStringList({QStringLiteral("id"), QStringLiteral("note")}));
+    QCOMPARE(first.value(QStringLiteral("note")).toString(), QStringLiteral("first"));
+
+    options.format = ExportFormat::SqlInsert;
+    options.qualifiedTable = QStringLiteral("t");
+    const QString sql = exported(columns, chunk, options);
+    QVERIFY2(sql.contains(QStringLiteral("(\"note\", \"id\")")), qPrintable(sql));
+    QVERIFY2(sql.contains(QStringLiteral("('first', '1')")), qPrintable(sql));
+
+    // An index that is not a column is dropped rather than crashing or
+    // writing a blank column nobody asked for.
+    options.format = ExportFormat::Csv;
+    options.columns = {0, 99};
+    QCOMPARE(exported(columns, chunk, options), QStringLiteral("id\n1\n2\n"));
 }
 
 QTEST_GUILESS_MAIN(TestResultExport)
