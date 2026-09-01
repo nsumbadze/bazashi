@@ -8,15 +8,18 @@
 // no longer exists and reporting a total that belongs to a different filter.
 
 #include <QApplication>
+#include <QLineEdit>
 #include <QSignalSpy>
 #include <QTableView>
 #include <QTest>
+#include <QTreeView>
 
 #include "../integration/PgTestFixture.h"
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
 #include "support/TestSupport.h"
 #include "ui/MainWindow.h"
+#include "ui/QueryTab.h"
 #include "ui/TableTab.h"
 
 using namespace bazashi;
@@ -39,6 +42,8 @@ private slots:
     void aTableWithAPrimaryKeyBecomesEditable();
     void anEditIsQueuedThenAppliedAndVisibleAfterwards();
     void aReadOnlyConnectionIsNotEditable();
+    void aNewConsoleOpensOnTheConnectionInFrontNotTheFirstOne();
+    void theSidebarFilterHidesWhatDoesNotMatch();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -48,6 +53,65 @@ private:
 
 void TestBrowse::init() {
     QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
+}
+
+void TestBrowse::aNewConsoleOpensOnTheConnectionInFrontNotTheFirstOne() {
+    ui::MainWindow window;
+
+    db::ConnectionConfig first = test::configFromDsn();
+    first.name = QStringLiteral("first");
+    app::Connection* one = window.addConnection(first, test::passwordFromDsn());
+    QSignalSpy openedOne(one, &app::Connection::opened);
+    QVERIFY(test::waitForCount(openedOne, 1, 15000));
+
+    db::ConnectionConfig second = test::configFromDsn();
+    second.id = QStringLiteral("second-id");
+    second.name = QStringLiteral("second");
+    app::Connection* two = window.addConnection(second, test::passwordFromDsn());
+    QSignalSpy openedTwo(two, &app::Connection::opened);
+    QVERIFY(test::waitForCount(openedTwo, 1, 15000));
+
+    // A browse tab is not a QueryTab. The old code asked for "the current
+    // console", got nothing, and fell straight through to whichever connection
+    // happened to be first in the list -- so every console opened on the wrong
+    // data source as soon as a browse tab was in front.
+    ui::TableTab* browse =
+        window.addTableTab(two, QStringLiteral("app"), QStringLiteral("customer"));
+    QVERIFY(browse != nullptr);
+    QCOMPARE(window.tabAtIndex(window.tabCount() - 1), static_cast<QWidget*>(browse));
+
+    QVERIFY(window.commands().invoke(QStringLiteral("query.newConsole")));
+    auto* console = qobject_cast<ui::QueryTab*>(window.tabAtIndex(window.tabCount() - 1));
+    QVERIFY(console != nullptr);
+    QCOMPARE(console->connection(), two);
+}
+
+void TestBrowse::theSidebarFilterHidesWhatDoesNotMatch() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    QTreeView* sidebar = window.sidebar();
+    const QModelIndex root = sidebar->model()->index(0, 0);
+    QVERIFY(root.isValid());
+
+    QVERIFY2(window.commands().invoke(QStringLiteral("view.filterSidebar")),
+             "the filter must be reachable as a command, not only by clicking");
+    // isHidden, not isVisible: the window is never shown in an offscreen test,
+    // so nothing in it is "visible" and the assertion would test the harness.
+    QVERIFY(!window.sidebarFilter()->isHidden());
+
+    window.sidebarFilter()->setText(QStringLiteral("zzz-nothing-matches-this"));
+    QVERIFY2(sidebar->isRowHidden(0, QModelIndex()),
+             "a connection whose name and loaded children match nothing should be hidden");
+
+    // And the filter has to let go again, or a stray keystroke empties the
+    // sidebar with no way back short of a restart.
+    window.sidebarFilter()->clear();
+    QVERIFY(!sidebar->isRowHidden(0, QModelIndex()));
+
+    window.sidebarFilter()->setText(connection->config().name);
+    QVERIFY(!sidebar->isRowHidden(0, QModelIndex()));
 }
 
 app::Connection* TestBrowse::open(ui::MainWindow& window) {

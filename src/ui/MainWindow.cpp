@@ -7,14 +7,17 @@
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QToolButton>
 #include <QTreeView>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -22,6 +25,7 @@
 #include "app/Connection.h"
 #include "app/SecretStore.h"
 #include "bazashi/branding.h"
+#include "core/Fuzzy.h"
 #include "ui/CommandPalette.h"
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
@@ -98,17 +102,13 @@ MainWindow::MainWindow(QWidget* parent)
         new EmptyState(tr("No connections"), tr("They will appear here with their schemas."), this);
     m_sidebarEmpty->setCompact(true);
 
-    // A titled panel rather than a bare tree. The label is the only thing
-    // saying what the column is for before anything is in it.
-    m_sidebarTitle = new QLabel(tr("CONNECTIONS"), this);
-    m_sidebarTitle->setObjectName(QStringLiteral("panelTitle"));
-
     m_sidebarStack = new QWidget(this);
+    m_sidebarStack->setObjectName(QStringLiteral("sidebarPanel"));
     m_sidebarStack->setMinimumWidth(220);
     auto* sidebarLayout = new QVBoxLayout(m_sidebarStack);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
     sidebarLayout->setSpacing(0);
-    sidebarLayout->addWidget(m_sidebarTitle);
+    sidebarLayout->addWidget(buildSidebarHeader());
     sidebarLayout->addWidget(m_sidebar);
     sidebarLayout->addWidget(m_sidebarEmpty);
 
@@ -203,12 +203,22 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::addTabForCurrentConnection() {
-    // A new tab joins the connection the current tab uses, or the first
-    // open connection when there is no current tab.
-    app::Connection* connection = nullptr;
-    if (QueryTab* tab = currentTab()) {
-        connection = tab->connection();
-    } else if (!m_connections.empty()) {
+    // Whatever the user is pointing at: the sidebar selection first, then the
+    // connection of the tab in front -- of either kind, so a browse tab counts.
+    //
+    // It used to fall straight to m_connections.front() whenever the front tab
+    // was not a console, which opened every new console on whichever
+    // connection happened to be first in the list, offline or not.
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr) {
+        for (app::Connection* candidate : m_connections) {
+            if (candidate->isOpen()) {
+                connection = candidate;
+                break;
+            }
+        }
+    }
+    if (connection == nullptr && !m_connections.empty()) {
         connection = m_connections.front();
     }
     addQueryTab(connection);
@@ -342,6 +352,14 @@ void MainWindow::registerCommands() {
                                    return model != nullptr && model->columnCount() > 0;
                                },
                            .invoke = [this] { exportCurrentResult(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("view.filterSidebar"),
+                           .title = tr("Find in connections"),
+                           .category = CommandCategory::View,
+                           .defaultShortcut = QStringLiteral("Ctrl+F"),
+                           .alternateShortcuts = {},
+                           .isEnabled = hasConnection,
+                           .invoke = [this] { focusSidebarFilter(); }});
 
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
@@ -495,6 +513,10 @@ void MainWindow::buildActions() {
 }
 
 void MainWindow::refreshCommandStates() {
+    for (QToolButton* button : m_sidebarButtons) {
+        button->setEnabled(m_commands.isEnabled(button->property("commandId").toString()));
+    }
+
     // Disabling the QAction disables its shortcut too, so a greyed menu entry
     // and a dead key are the same fact rather than two that can disagree.
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it) {
@@ -811,6 +833,136 @@ app::Connection* MainWindow::selectedConnection() const {
     return currentTabConnection();
 }
 
+QWidget* MainWindow::buildSidebarHeader() {
+    // A titled panel rather than a bare tree. The label is the only thing
+    // saying what the column is for before anything is in it, and the buttons
+    // beside it are the two things done most often to a connection -- reaching
+    // for a right-click menu to reload a schema is a step too many.
+    m_sidebarTitle = new QLabel(tr("CONNECTIONS"), this);
+    m_sidebarTitle->setObjectName(QStringLiteral("panelTitle"));
+
+    const auto glyph = [](char32_t codePoint, const QString& fallback) {
+        return Typography::shared().glyphOr(codePoint, fallback);
+    };
+
+    const auto addButton = [this](const QString& id, const QString& text) {
+        auto* button = new QToolButton(this);
+        button->setObjectName(QStringLiteral("panelButton"));
+        button->setText(text);
+        button->setAutoRaise(true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setProperty("commandId", id);
+        if (const app::Command* command = m_commands.find(id)) {
+            const QString shortcut =
+                QKeySequence::fromString(command->defaultShortcut, QKeySequence::PortableText)
+                    .toString(QKeySequence::NativeText);
+            button->setToolTip(shortcut.isEmpty()
+                                   ? command->title
+                                   : QStringLiteral("%1  (%2)").arg(command->title, shortcut));
+        }
+        connect(button, &QToolButton::clicked, this, [this, id] {
+            static_cast<void>(m_commands.invoke(id));
+        });
+        m_sidebarButtons.append(button);
+        return button;
+    };
+
+    auto* titleRow = new QWidget(this);
+    titleRow->setObjectName(QStringLiteral("panelHeader"));
+    auto* titleLayout = new QHBoxLayout(titleRow);
+    titleLayout->setContentsMargins(0, 0, 4, 0);
+    titleLayout->setSpacing(0);
+    titleLayout->addWidget(m_sidebarTitle);
+    titleLayout->addStretch(1);
+    titleLayout->addWidget(
+        addButton(QStringLiteral("view.filterSidebar"), glyph(U'\uf002', QStringLiteral("/"))));
+    titleLayout->addWidget(addButton(QStringLiteral("connection.refresh"),
+                                     glyph(U'\uf021', QStringLiteral("\u21bb"))));
+    titleLayout->addWidget(
+        addButton(QStringLiteral("connection.new"), glyph(U'\uf067', QStringLiteral("+"))));
+
+    m_sidebarFilter = new QLineEdit(this);
+    m_sidebarFilter->setObjectName(QStringLiteral("panelFilter"));
+    m_sidebarFilter->setClearButtonEnabled(true);
+    // Said plainly: the tree fetches a schema when it is expanded, so there is
+    // nothing to search in a branch nobody has opened, and typing here must
+    // not turn one keystroke into a hundred catalog queries.
+    m_sidebarFilter->setPlaceholderText(tr("Filter what is loaded\u2026"));
+    m_sidebarFilter->hide();
+
+    connect(m_sidebarFilter, &QLineEdit::textChanged, this, [this](const QString& text) {
+        applySidebarFilter(text);
+    });
+
+    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), m_sidebarFilter);
+    escape->setContext(Qt::WidgetShortcut);
+    connect(escape, &QShortcut::activated, this, [this] {
+        m_sidebarFilter->clear();
+        m_sidebarFilter->hide();
+        m_sidebar->setFocus();
+    });
+
+    // Expanding a schema while a filter is on fetches rows that have never
+    // been through it, and they would arrive visible in a tree showing only
+    // matches.
+    connect(m_schemaModel,
+            &QAbstractItemModel::rowsInserted,
+            this,
+            [this](const QModelIndex&, int, int) {
+                if (!m_sidebarFilter->text().trimmed().isEmpty()) {
+                    applySidebarFilter(m_sidebarFilter->text());
+                }
+            });
+
+    auto* header = new QWidget(this);
+    auto* layout = new QVBoxLayout(header);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(titleRow);
+    layout->addWidget(m_sidebarFilter);
+    return header;
+}
+
+void MainWindow::focusSidebarFilter() {
+    m_sidebarFilter->show();
+    m_sidebarFilter->setFocus();
+    m_sidebarFilter->selectAll();
+}
+
+void MainWindow::applySidebarFilter(const QString& query) {
+    const QString trimmed = query.trimmed();
+    const int rows = m_schemaModel->rowCount();
+    for (int row = 0; row < rows; ++row) {
+        static_cast<void>(filterSidebarNode(m_schemaModel->index(row, 0), trimmed, false));
+    }
+}
+
+bool MainWindow::filterSidebarNode(const QModelIndex& index,
+                                   const QString& query,
+                                   bool ancestorMatched) {
+    const QString name = m_schemaModel->data(index, Qt::DisplayRole).toString();
+    const bool selfMatches = query.isEmpty() || core::fuzzyMatch(query, name).has_value();
+    // A node that matched shows everything under it: having found "orders",
+    // hiding its columns would answer the search with an empty branch.
+    const bool showEverything = ancestorMatched || selfMatches;
+
+    bool descendantMatched = false;
+    const int rows = m_schemaModel->rowCount(index);
+    for (int row = 0; row < rows; ++row) {
+        if (filterSidebarNode(m_schemaModel->index(row, 0, index), query, showEverything)) {
+            descendantMatched = true;
+        }
+    }
+
+    m_sidebar->setRowHidden(index.row(), index.parent(), !(showEverything || descendantMatched));
+    if (!query.isEmpty() && descendantMatched && !selfMatches) {
+        // Opened so the match is on screen. A filter that leaves the answer
+        // inside a collapsed branch has not found anything the user can see.
+        m_sidebar->expand(index);
+    }
+    return showEverything || descendantMatched;
+}
+
 void MainWindow::showSidebarMenu(const QPoint& position) {
     const QModelIndex index = m_sidebar->indexAt(position);
     if (index.isValid()) {
@@ -917,17 +1069,34 @@ void MainWindow::editSelectedConnection() {
 
     rememberPassword(connection->config(), dialog.password());
 
-    if (db::requiresReconnect(before, after)) {
-        // Said plainly rather than reconnecting behind the user's back: a
-        // reconnect would discard a running query and any session state.
-        QMessageBox::information(
-            this,
-            tr("Reconnect to apply"),
-            tr("Where the connection points is saved, but this session is still "
-               "using the settings it was opened with.\n\nThe new settings apply "
-               "the next time %1 starts.")
-                .arg(QString::fromUtf8(branding::kDisplayName)));
+    if (!db::requiresReconnect(before, after)) {
+        return;
     }
+
+    // Saving a new host, database or user and then watching nothing happen is
+    // not a saved connection, it is a lie about one. The session has to be
+    // reopened for the new settings to mean anything, so it is -- except when
+    // that would throw away a running query, which is the user's call.
+    bool busy = false;
+    for (int index = 0; index < m_tabs->count(); ++index) {
+        auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index));
+        if (tab != nullptr && tab->connection() == connection && tab->isRunning()) {
+            busy = true;
+            break;
+        }
+    }
+
+    if (busy && QMessageBox::question(
+                    this,
+                    tr("Reconnect now?"),
+                    tr("The new settings only apply to a new session, and this connection is "
+                       "running a statement.\n\nReconnecting cancels it."),
+                    QMessageBox::Yes | QMessageBox::No,
+                    QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+
+    reconnect(connection);
 }
 
 void MainWindow::refreshConnectionPresentation(const app::Connection* connection) {
@@ -1161,7 +1330,10 @@ void MainWindow::openWithStoredPassword(app::Connection* connection) {
 }
 
 void MainWindow::reconnectSelected() {
-    app::Connection* connection = selectedConnection();
+    reconnect(selectedConnection());
+}
+
+void MainWindow::reconnect(app::Connection* connection) {
     if (connection == nullptr) {
         return;
     }

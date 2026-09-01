@@ -553,11 +553,39 @@ QHeaderView::section {
 }
 QHeaderView::section:hover { color: %2; }
 
+/* Regions.
+   Everything below draws the boundaries between the parts of the window. Left
+   flat, the sidebar, the toolbars and the grid are one expanse of the same
+   colour with nothing to tell the eye where one ends and the next begins --
+   which is not minimalism, it is a missing layout. The rule throughout is a
+   surface a shade off the background plus a one-pixel hairline, never a box
+   and never a gradient. */
+QWidget#sidebarPanel { background: %3; border-right: 1px solid %5; }
+QWidget#sidebarPanel QTreeView { background: %3; }
+QWidget#panelHeader { background: %3; border-bottom: 1px solid %5; }
+
+QLineEdit#panelFilter {
+    background: %1; color: %2; border: none; border-bottom: 1px solid %5;
+    padding: 5px 10px;
+}
+QLineEdit#panelFilter:focus { border: none; border-bottom: 1px solid %4; }
+
+QToolButton#panelButton {
+    background: transparent; color: %8; border: none; padding: 3px 7px;
+}
+QToolButton#panelButton:hover { color: %4; }
+QToolButton#panelButton:disabled { color: %5; }
+
+/* The two rows above a browse grid. They are chrome, and they have to look
+   like it, or the paging controls read as data. */
+QWidget#browseHeader { background: %3; border-bottom: 1px solid %5; }
+QWidget#browseFilterBar { background: %3; border-bottom: 1px solid %5; }
+
 /* A panel's own title: small caps, muted, with the hairline that separates it
    from the content doing the work a heavier heading would do badly. */
 QLabel#panelTitle {
-    color: %8; background: %3; padding: 7px 10px 6px 10px;
-    border-bottom: 1px solid %5; letter-spacing: 1px; font-size: 8pt; font-weight: 700;
+    color: %8; background: transparent; padding: 7px 10px 6px 10px;
+    letter-spacing: 1px; font-size: 8pt; font-weight: 700;
 }
 
 QTableView, QTreeView { border: none; alternate-background-color: %10; outline: none; }
@@ -615,7 +643,18 @@ QPushButton {
 QPushButton:hover { background: %9; border: 1px solid %4; }
 QPushButton:pressed { background: %6; color: %7; }
 QPushButton:disabled { color: %8; border: 1px solid %5; }
-QPushButton:default { border: 1px solid %4; }
+/* Keyboard focus, wherever it happens to be. Deliberately not the accent
+   outline that used to mark the default button: the two looked identical, so
+   tabbing to Cancel made Cancel look like the action the dialog was for. */
+QPushButton:focus { border: 1px dashed %4; }
+/* The action the dialog exists to perform. Filled rather than outlined, so it
+   is the button the eye lands on no matter where focus is. */
+QPushButton[primary="true"] {
+    background: %4; color: %14; border: 1px solid %4; font-weight: 600;
+}
+QPushButton[primary="true"]:hover { background: %4; border: 1px solid %2; }
+QPushButton[primary="true"]:focus { border: 1px solid %2; }
+QPushButton[primary="true"]:disabled { background: %9; color: %8; border: 1px solid %5; }
 
 QScrollBar:vertical { background: %1; width: 10px; margin: 0; border: none; }
 QScrollBar:horizontal { background: %1; height: 10px; margin: 0; border: none; }
@@ -648,7 +687,13 @@ QStatusBar::item { border: none; }
                     type.monoFamily,
                     type.uiFamily,
                     QString::number(m_fontPointSizeOverride > 0 ? m_fontPointSizeOverride
-                                                                : type.basePointSize)) +
+                                                                : type.basePointSize),
+                    // Text on the filled accent. Chosen from the accent's own
+                    // lightness rather than from the theme: a theme's
+                    // foreground is picked to sit on the background, and on a
+                    // bright accent it can be unreadable.
+                    p.accent.lightnessF() > 0.55F ? QStringLiteral("#101010")
+                                                  : QStringLiteral("#f5f5f5")) +
            images;
 }
 

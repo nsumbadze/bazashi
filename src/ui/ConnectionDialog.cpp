@@ -142,6 +142,17 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     m_testButton = buttons->addButton(tr("Test connection"), QDialogButtonBox::ActionRole);
 
+    // Three buttons that looked identical, with an accent outline that moved
+    // to whichever one had focus. Saving is what the dialog is for, so it is
+    // filled and it is the default; the other two stop claiming to be the
+    // default the moment they are tabbed to.
+    QPushButton* save = buttons->button(QDialogButtonBox::Save);
+    save->setProperty("primary", true);
+    save->setDefault(true);
+    save->setAutoDefault(true);
+    buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
+    m_testButton->setAutoDefault(false);
+
     // Fields keep a comfortable rhythm; the hints sit directly under what they
     // describe rather than being pushed to the bottom of the dialog by a
     // stretch, which left a hand's width of empty green in the middle of it.

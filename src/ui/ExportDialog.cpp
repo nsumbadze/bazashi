@@ -96,7 +96,11 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_form->addRow(tr("File"), pathRow);
 
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
-    m_buttons->button(QDialogButtonBox::Save)->setText(tr("Export"));
+    QPushButton* run = m_buttons->button(QDialogButtonBox::Save);
+    run->setText(tr("Export"));
+    run->setProperty("primary", true);
+    run->setDefault(true);
+    m_buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
     connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 

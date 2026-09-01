@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
 #include <QMainWindow>
 
 #include <memory>
@@ -19,6 +20,8 @@ class QLabel;
 class QPoint;
 class QSplitter;
 class QTabWidget;
+class QLineEdit;
+class QToolButton;
 class QTreeView;
 
 namespace bazashi::app {
@@ -95,6 +98,11 @@ public:
     /// accessor for an unrelated thing is a trap for the next reader.
     [[nodiscard]] CommandPalette* commandPalette() const noexcept { return m_palette; }
 
+    /// The connection tree. Exposed for tests, which drive selection and read
+    /// row visibility -- neither of which is reachable through a command.
+    [[nodiscard]] QTreeView* sidebar() const noexcept { return m_sidebar; }
+    [[nodiscard]] QLineEdit* sidebarFilter() const noexcept { return m_sidebarFilter; }
+
 public slots:
     void newConnection();
     /// Opens the properties of the connection selected in the sidebar, or of
@@ -104,9 +112,15 @@ public slots:
     void removeSelectedConnection();
     /// Drops the selected connection's sessions and opens them again.
     void reconnectSelected();
+    /// The same, for a named connection. Saving new connection settings goes
+    /// through here rather than through the selection, which by then may have
+    /// moved somewhere else entirely.
+    void reconnect(app::Connection* connection);
     /// Opens further databases from the selected connection's server.
     void openMoreDatabases();
     void showCommandPalette();
+    /// Reveals the sidebar's filter box and puts the cursor in it.
+    void focusSidebarFilter();
     void showSettings();
     /// Writes the current tab's loaded rows to a file.
     void exportCurrentResult();
@@ -141,6 +155,14 @@ private:
     /// current tab second. Null when there is neither.
     [[nodiscard]] app::Connection* selectedConnection() const;
     void showSidebarMenu(const QPoint& position);
+    /// Hides the rows that do not match, keeping the ancestors of the ones
+    /// that do. Only what has been loaded can be filtered -- the tree fetches
+    /// on expand, and filtering must not turn one keystroke into a hundred
+    /// catalog queries.
+    void applySidebarFilter(const QString& query);
+    bool filterSidebarNode(const QModelIndex& index, const QString& query, bool ancestorMatched);
+    /// Builds the title row: the label, the toolbar and the filter box.
+    [[nodiscard]] QWidget* buildSidebarHeader();
     void wireConnection(app::Connection* connection);
     /// Finds the password by policy -- memory, keyring or a prompt -- and
     /// opens the connection with it. Shared by startup restore and Reconnect,
@@ -162,6 +184,8 @@ private:
     QWidget* m_sidebarStack = nullptr;
     QTreeView* m_sidebar = nullptr;
     QLabel* m_sidebarTitle = nullptr;
+    QLineEdit* m_sidebarFilter = nullptr;
+    QList<QToolButton*> m_sidebarButtons;
     EmptyState* m_sidebarEmpty = nullptr;
     SchemaTreeModel* m_schemaModel = nullptr;
     QTabWidget* m_tabs = nullptr;

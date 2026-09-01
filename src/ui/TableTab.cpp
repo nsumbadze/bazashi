@@ -81,7 +81,9 @@ TableTab::TableTab(app::Connection* connection,
     m_next->setToolTip(tr("Next page"));
     connect(m_next, &QToolButton::clicked, this, &TableTab::nextPage);
 
-    auto* header = new QHBoxLayout;
+    auto* headerRow = new QWidget(this);
+    headerRow->setObjectName(QStringLiteral("browseHeader"));
+    auto* header = new QHBoxLayout(headerRow);
     header->setContentsMargins(10, 6, 8, 6);
     header->setSpacing(8);
     header->addWidget(m_title);
@@ -137,7 +139,7 @@ TableTab::TableTab(app::Connection* connection,
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addLayout(header);
+    layout->addWidget(headerRow);
     buildFilterBar(layout);
     layout->addWidget(m_grid, 1);
     layout->addWidget(m_editBar);
@@ -196,15 +198,20 @@ void TableTab::buildFilterBar(QVBoxLayout* layout) {
     connect(m_filterValue, &QLineEdit::returnPressed, this, &TableTab::applyPendingFilter);
     connect(m_filterClear, &QPushButton::clicked, this, &TableTab::clearFilters);
 
-    auto* bar = new QHBoxLayout;
-    bar->setContentsMargins(10, 0, 8, 8);
+    // A named widget rather than a bare layout: without a background of its
+    // own the row of controls floats over the grid with nothing marking it as
+    // a toolbar, which is most of why the window reads as one flat expanse.
+    auto* filterRow = new QWidget(this);
+    filterRow->setObjectName(QStringLiteral("browseFilterBar"));
+    auto* bar = new QHBoxLayout(filterRow);
+    bar->setContentsMargins(10, 6, 8, 6);
     bar->setSpacing(6);
     bar->addWidget(m_filterColumn);
     bar->addWidget(m_filterOperator);
     bar->addWidget(m_filterValue, 1);
     bar->addWidget(m_filterApply);
     bar->addWidget(m_filterClear);
-    layout->addLayout(bar);
+    layout->addWidget(filterRow);
     layout->addWidget(m_activeFilters);
 }
 
