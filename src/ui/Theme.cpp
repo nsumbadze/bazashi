@@ -140,47 +140,48 @@ Palette ThemeManager::builtInLight() {
 }
 
 Palette ThemeManager::builtInOsakaJade() {
-    // Deep jade on near-black: the palette this project was designed against,
-    // shipped so that it does not require Omarchy to be installed.
+    // The colours from Omarchy's own osaka-jade, copied rather than
+    // approximated: a shipped palette called Osaka Jade that is a shade off
+    // the theme of the same name is worse than not shipping one.
     Palette palette;
     palette.isDark = true;
-    palette.background = QColor(0x0B, 0x14, 0x12);
-    palette.foreground = QColor(0xC3, 0xD8, 0xD1);
-    palette.accent = QColor(0x54, 0xC7, 0xA0);
-    palette.selectionBackground = QColor(0x1B, 0x3A, 0x31);
-    palette.selectionForeground = QColor(0xE6, 0xF5, 0xEF);
-    palette.error = QColor(0xE0, 0x6C, 0x75);
-    palette.warning = QColor(0xE2, 0xB7, 0x14);
-    palette.success = QColor(0x54, 0xC7, 0xA0);
-    palette.keyword = QColor(0x6D, 0xD4, 0xB1);
-    palette.string = QColor(0xA7, 0xD1, 0x7A);
-    palette.number = QColor(0xD9, 0xA6, 0x5C);
-    palette.comment = QColor(0x5B, 0x74, 0x6C);
-    palette.function = QColor(0x74, 0xC7, 0xD4);
-    palette.operatorColor = QColor(0xB1, 0x8B, 0xD4);
+    palette.background = QColor(0x11, 0x1c, 0x18);
+    palette.foreground = QColor(0xC1, 0xC4, 0x97);
+    palette.accent = QColor(0x50, 0x94, 0x75);
+    palette.selectionBackground = QColor(0x23, 0x37, 0x2B);
+    palette.selectionForeground = QColor(0xF6, 0xF5, 0xDD);
+    palette.error = QColor(0xFF, 0x53, 0x45);
+    palette.warning = QColor(0xE5, 0xC7, 0x36);
+    palette.success = QColor(0x63, 0xb0, 0x7a);
+    palette.keyword = QColor(0x2D, 0xD5, 0xB7);
+    palette.string = QColor(0x54, 0x9e, 0x6a);
+    palette.number = QColor(0xE5, 0xC7, 0x36);
+    palette.comment = QColor(0x53, 0x68, 0x5B);
+    palette.function = QColor(0x8C, 0xD3, 0xCB);
+    palette.operatorColor = QColor(0xD2, 0x68, 0x9C);
     deriveSurfaces(palette);
     return palette;
 }
 
 Palette ThemeManager::builtInHackerman() {
-    // Phosphor green on black. Not a joke palette: high contrast, one hue, and
-    // it is what a lot of people actually want from a database client at 2am.
+    // Likewise from Omarchy's hackerman: near-black blue, phosphor green
+    // accent, and a pale cyan-white for text.
     Palette palette;
     palette.isDark = true;
-    palette.background = QColor(0x02, 0x06, 0x03);
-    palette.foreground = QColor(0x2C, 0xE6, 0x53);
-    palette.accent = QColor(0x39, 0xFF, 0x6A);
-    palette.selectionBackground = QColor(0x0C, 0x3A, 0x1A);
-    palette.selectionForeground = QColor(0xD2, 0xFF, 0xDE);
-    palette.error = QColor(0xFF, 0x53, 0x53);
-    palette.warning = QColor(0xE8, 0xE3, 0x3D);
-    palette.success = QColor(0x39, 0xFF, 0x6A);
-    palette.keyword = QColor(0x6C, 0xFF, 0x91);
-    palette.string = QColor(0xB6, 0xFF, 0x6C);
-    palette.number = QColor(0xE8, 0xE3, 0x3D);
-    palette.comment = QColor(0x1F, 0x7A, 0x35);
-    palette.function = QColor(0x4C, 0xFF, 0xD0);
-    palette.operatorColor = QColor(0x9E, 0xFF, 0x4C);
+    palette.background = QColor(0x0B, 0x0C, 0x16);
+    palette.foreground = QColor(0xdd, 0xf7, 0xff);
+    palette.accent = QColor(0x82, 0xFB, 0x9C);
+    palette.selectionBackground = QColor(0x3E, 0x40, 0x58);
+    palette.selectionForeground = QColor(0xdd, 0xf7, 0xff);
+    palette.error = QColor(0xFF, 0x6B, 0x6B);
+    palette.warning = QColor(0xa4, 0xff, 0xec);
+    palette.success = QColor(0x50, 0xf8, 0x72);
+    palette.keyword = QColor(0x85, 0xE1, 0xFB);
+    palette.string = QColor(0x9c, 0xf7, 0xc2);
+    palette.number = QColor(0x7c, 0xf8, 0xf7);
+    palette.comment = QColor(0x6a, 0x6e, 0x95);
+    palette.function = QColor(0x50, 0xf7, 0xd4);
+    palette.operatorColor = QColor(0x86, 0xa7, 0xdf);
     deriveSurfaces(palette);
     return palette;
 }

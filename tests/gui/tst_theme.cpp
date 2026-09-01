@@ -52,6 +52,8 @@ private slots:
     void anInPlaceEditReThemesARunningApplication();
     void switchingTheOmarchyThemeReThemesARunningApplication();
     void shippedThemesWorkWithNoOmarchyInstalled();
+    void aShippedPaletteMatchesTheThemeItIsNamedAfter();
+    void aShippedPaletteMatchesTheThemeItIsNamedAfter_data();
     void everyStyleSheetPlaceholderIsFilledIn();
     void theStyleSheetParses();
     void theEditorIsNotWhiteOnADarkTheme();
@@ -457,6 +459,36 @@ void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
     }
 
     qApp->setStyleSheet(previous);
+}
+
+void TestTheme::aShippedPaletteMatchesTheThemeItIsNamedAfter_data() {
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("fixture");
+    QTest::newRow("osaka jade") << QStringLiteral(":osaka-jade") << QStringLiteral("osaka-jade");
+    QTest::newRow("hackerman") << QStringLiteral(":hackerman") << QStringLiteral("hackerman");
+}
+
+void TestTheme::aShippedPaletteMatchesTheThemeItIsNamedAfter() {
+    // A shipped palette called Osaka Jade that is a shade off the theme of the
+    // same name is worse than not shipping one: the user picks it expecting
+    // what their desktop looks like and gets something almost right.
+    QFETCH(QString, name);
+    QFETCH(QString, fixture);
+
+    const QString path = QStringLiteral(BAZASHI_FIXTURE_DIR "/themes/%1/colors.toml").arg(fixture);
+    if (!QFileInfo::exists(path)) {
+        QSKIP(qPrintable(QStringLiteral("no vendored fixture at %1").arg(path)));
+    }
+
+    Palette reference;
+    QVERIFY(ThemeManager::parseOmarchyColors(path, reference));
+
+    const std::optional<Palette> shipped = ThemeManager::builtInPalette(name);
+    QVERIFY(shipped.has_value());
+
+    QCOMPARE(shipped->background.name(), reference.background.name());
+    QCOMPARE(shipped->foreground.name(), reference.foreground.name());
+    QCOMPARE(shipped->accent.name(), reference.accent.name());
 }
 
 int main(int argc, char** argv) {
