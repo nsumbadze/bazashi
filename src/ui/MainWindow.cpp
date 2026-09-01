@@ -34,6 +34,7 @@
 #include "ui/ExportDialog.h"
 #include "ui/ExportRunner.h"
 #include "ui/HeaderBar.h"
+#include "ui/ImportDialog.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SchemaPicker.h"
@@ -373,6 +374,21 @@ void MainWindow::registerCommands() {
                            .alternateShortcuts = {},
                            .isEnabled = hasConnection,
                            .invoke = [this] { focusSidebarFilter(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("data.import"),
+                           .title = tr("Import CSV\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && connection->isOpen() &&
+                                          !connection->config().readOnly &&
+                                          !connection->isImporting() &&
+                                          !targetRelation().relation.isEmpty();
+                               },
+                           .invoke = [this] { importIntoSelectedRelation(); }});
 
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
@@ -813,6 +829,96 @@ void MainWindow::exportCurrentResult() {
         tr("Wrote %n row(s) to %1", nullptr, static_cast<int>(outcome.rows)).arg(path), 6000);
 }
 
+db::TableQuery MainWindow::targetRelation() const {
+    db::TableQuery target;
+    if (auto* table = qobject_cast<TableTab*>(m_tabs->currentWidget())) {
+        target.schema = table->query().schema;
+        target.relation = table->query().relation;
+        return target;
+    }
+    const SchemaTreeModel::RelationRef ref =
+        m_schemaModel->relationForIndex(m_sidebar->currentIndex());
+    target.schema = ref.schema;
+    target.relation = ref.relation;
+    return target;
+}
+
+void MainWindow::importIntoSelectedRelation() {
+    app::Connection* connection = selectedConnection();
+    const db::TableQuery target = targetRelation();
+    if (connection == nullptr || !connection->isOpen() || target.relation.isEmpty()) {
+        return;
+    }
+
+    ImportDialog dialog(*connection, target.schema, target.relation, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    std::shared_ptr<db::ImportSource> source = dialog.buildSource();
+    if (source == nullptr) {
+        QMessageBox::warning(
+            this, tr("Import failed"), tr("%1 could not be opened.").arg(dialog.filePath()));
+        return;
+    }
+
+    const db::ImportTarget importTarget = dialog.target();
+    const QString label = QStringLiteral("%1.%2").arg(importTarget.schema, importTarget.relation);
+
+    // Reported through the status bar rather than a modal progress box: the
+    // import runs on the connection's own thread, and blocking the interface
+    // to watch it would stop the user cancelling anything else.
+    auto* progress = new QMetaObject::Connection;
+    *progress =
+        connect(connection, &app::Connection::importProgress, this, [this, label](qint64 rows) {
+            statusBar()->showMessage(tr("Importing into %1 — %L2 rows…").arg(label).arg(rows));
+        });
+
+    const auto finish = [this, connection, progress] {
+        disconnect(*progress);
+        delete progress;
+        m_commands.contextChanged();
+        // The rows are in the table now, so anything showing that table is
+        // out of date until it reads again.
+        for (int index = 0; index < m_tabs->count(); ++index) {
+            if (auto* table = qobject_cast<TableTab*>(m_tabs->widget(index));
+                table != nullptr && table->connection() == connection) {
+                table->refresh();
+            }
+        }
+    };
+
+    connect(
+        connection,
+        &app::Connection::importFinished,
+        this,
+        [this, label, finish](qint64 rows) {
+            finish();
+            statusBar()->showMessage(tr("Imported %L1 rows into %2.").arg(rows).arg(label), 8000);
+        },
+        Qt::SingleShotConnection);
+
+    connect(
+        connection,
+        &app::Connection::importFailed,
+        this,
+        [this, finish](const core::Error& error) {
+            finish();
+            statusBar()->clearMessage();
+            QMessageBox::warning(this,
+                                 tr("Nothing was imported"),
+                                 error.nextAction().isEmpty()
+                                     ? error.message()
+                                     : tr("%1\n\n%2").arg(error.message(), error.nextAction()));
+        },
+        Qt::SingleShotConnection);
+
+    if (!connection->importRows(importTarget, std::move(source))) {
+        finish();
+    }
+    m_commands.contextChanged();
+}
+
 void MainWindow::closeCurrentTab() {
     const int index = m_tabs->currentIndex();
     if (index < 0) {
@@ -1048,6 +1154,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     const QString preview = m_schemaModel->previewStatementFor(index);
     if (!preview.isEmpty()) {
         addCommand(QStringLiteral("data.browse"));
+        addCommand(QStringLiteral("data.import"));
         QAction* action = menu.addAction(tr("Open in a query console"));
         app::Connection* connection = m_schemaModel->connectionForIndex(index);
         action->setEnabled(connection != nullptr);

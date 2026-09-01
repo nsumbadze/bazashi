@@ -127,6 +127,8 @@ public slots:
     void showSettings();
     /// Writes the current tab's loaded rows to a file.
     void exportCurrentResult();
+    /// Reads a CSV file into the relation the user is pointing at.
+    void importIntoSelectedRelation();
     /// Browses the relation selected in the sidebar.
     void browseSelectedRelation();
     void closeCurrentTab();
@@ -151,6 +153,9 @@ private:
     [[nodiscard]] app::Connection* currentTabConnection() const;
     /// The result model of whichever tab is in front, of either kind.
     [[nodiscard]] ResultTableModel* currentResultModel() const;
+    /// The relation the user is acting on: the browse tab in front first, then
+    /// the sidebar selection. Empty schema when there is neither.
+    [[nodiscard]] db::TableQuery targetRelation() const;
     /// Pushes the preferences that change how things look into the theme.
     void applySettings();
     [[nodiscard]] QString tabLabelFor(const app::Connection* connection) const;
