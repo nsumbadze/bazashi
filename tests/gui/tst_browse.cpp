@@ -23,6 +23,7 @@
 #include "ui/ExportRunner.h"
 #include "ui/MainWindow.h"
 #include "ui/QueryTab.h"
+#include "ui/Sidebar.h"
 #include "ui/TableTab.h"
 
 using namespace bazashi;
@@ -98,7 +99,7 @@ void TestBrowse::theSidebarFilterHidesWhatDoesNotMatch() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
-    QTreeView* sidebar = window.sidebar();
+    QTreeView* sidebar = window.sidebar()->view();
     const QModelIndex root = sidebar->model()->index(0, 0);
     QVERIFY(root.isValid());
 
@@ -106,18 +107,18 @@ void TestBrowse::theSidebarFilterHidesWhatDoesNotMatch() {
              "the filter must be reachable as a command, not only by clicking");
     // isHidden, not isVisible: the window is never shown in an offscreen test,
     // so nothing in it is "visible" and the assertion would test the harness.
-    QVERIFY(!window.sidebarFilter()->isHidden());
+    QVERIFY(!window.sidebar()->filterField()->isHidden());
 
-    window.sidebarFilter()->setText(QStringLiteral("zzz-nothing-matches-this"));
+    window.sidebar()->filterField()->setText(QStringLiteral("zzz-nothing-matches-this"));
     QVERIFY2(sidebar->isRowHidden(0, QModelIndex()),
              "a connection whose name and loaded children match nothing should be hidden");
 
     // And the filter has to let go again, or a stray keystroke empties the
     // sidebar with no way back short of a restart.
-    window.sidebarFilter()->clear();
+    window.sidebar()->filterField()->clear();
     QVERIFY(!sidebar->isRowHidden(0, QModelIndex()));
 
-    window.sidebarFilter()->setText(connection->config().name);
+    window.sidebar()->filterField()->setText(connection->config().name);
     QVERIFY(!sidebar->isRowHidden(0, QModelIndex()));
 }
 

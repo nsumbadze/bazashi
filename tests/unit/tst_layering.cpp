@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QTest>
 
@@ -48,6 +49,7 @@ private slots:
     void everySourceFileCarriesAnSpdxHeader();
     void noProductNameIsHardcodedOutsideBranding();
     void noSourceFileSitsOutsideTheSourceTree();
+    void everySourceFileIsInATarget();
 };
 
 void TestLayering::sourceTreeIsPresent() {
@@ -148,6 +150,47 @@ void TestLayering::noSourceFileSitsOutsideTheSourceTree() {
     QVERIFY2(strays.isEmpty(),
              qPrintable(QStringLiteral("source files outside src/ and tests/: %1")
                             .arg(strays.join(QStringLiteral(", ")))));
+}
+
+void TestLayering::everySourceFileIsInATarget() {
+    // A .cpp that no CMakeLists names is compiled by nothing. It looks like
+    // working code, it is edited like working code, and clang-tidy never sees
+    // it because tidy only visits what the build visits. Two of them survived
+    // four days in this repository before anyone noticed.
+    const QDir root(QStringLiteral(BAZASHI_SOURCE_DIR));
+
+    QStringList lists;
+    QDirIterator listWalk(root.filePath(QStringLiteral("src")),
+                          {QStringLiteral("CMakeLists.txt")},
+                          QDir::Files,
+                          QDirIterator::Subdirectories);
+    while (listWalk.hasNext()) {
+        QFile file(listWalk.next());
+        if (file.open(QIODevice::ReadOnly)) {
+            lists.append(QString::fromUtf8(file.readAll()));
+        }
+    }
+    QFile top(root.filePath(QStringLiteral("src/CMakeLists.txt")));
+    QVERIFY2(!lists.isEmpty(), "no CMakeLists were found; this would check nothing");
+
+    const QString everything = lists.join(QLatin1Char('\n'));
+
+    QStringList orphans;
+    QDirIterator walk(root.filePath(QStringLiteral("src")),
+                      {QStringLiteral("*.cpp")},
+                      QDir::Files,
+                      QDirIterator::Subdirectories);
+    while (walk.hasNext()) {
+        const QFileInfo info(walk.next());
+        if (!everything.contains(info.fileName())) {
+            orphans.append(root.relativeFilePath(info.absoluteFilePath()));
+        }
+    }
+
+    QVERIFY2(
+        orphans.isEmpty(),
+        qPrintable(
+            QStringLiteral("compiled by nothing: %1").arg(orphans.join(QStringLiteral(", ")))));
 }
 
 QTEST_GUILESS_MAIN(TestLayering)

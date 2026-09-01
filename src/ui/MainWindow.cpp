@@ -44,6 +44,7 @@
 #include "ui/SchemaTreeModel.h"
 #include "ui/SettingsDialog.h"
 #include "ui/ShortcutHelp.h"
+#include "ui/Sidebar.h"
 #include "ui/SqlEditor.h"
 #include "ui/TableTab.h"
 #include "ui/Theme.h"
@@ -55,72 +56,28 @@ MainWindow::MainWindow(QWidget* parent)
     setWindowTitle(QString::fromUtf8(branding::kDisplayName));
     resize(1360, 860);
 
-    m_sidebar = new QTreeView(this);
-    m_sidebar->setHeaderHidden(true);
-    m_sidebar->setUniformRowHeights(true);
-    m_sidebar->setExpandsOnDoubleClick(false);
+    m_sidebar = new Sidebar(m_commands, this);
+    m_schemaModel = m_sidebar->model();
 
-    m_schemaModel = new SchemaTreeModel(this);
-    m_sidebar->setModel(m_schemaModel);
-    m_sidebar->setItemDelegate(new SchemaTreeDelegate(m_sidebar));
-    m_sidebar->setIndentation(14);
-    m_sidebar->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_sidebar, &QTreeView::customContextMenuRequested, this, &MainWindow::showSidebarMenu);
-
-    // "?" from the tree, where there is nothing to type into.
-    auto* help = new QShortcut(QKeySequence(Qt::Key_Question), m_sidebar);
-    help->setContext(Qt::WidgetShortcut);
-    connect(help, &QShortcut::activated, this, &MainWindow::showShortcuts);
-    connect(m_sidebar->selectionModel(),
-            &QItemSelectionModel::currentChanged,
+    connect(
+        m_sidebar, &Sidebar::selectionChanged, &m_commands, &app::CommandRegistry::contextChanged);
+    connect(m_sidebar, &Sidebar::menuRequested, this, &MainWindow::showSidebarMenu);
+    connect(m_sidebar, &Sidebar::helpRequested, this, &MainWindow::showShortcuts);
+    connect(
+        m_sidebar, &Sidebar::loadFailed, this, [this](const QString& node, const QString& message) {
+            statusBar()->showMessage(tr("Could not read %1: %2").arg(node, message), 8000);
+        });
+    connect(m_sidebar,
+            &Sidebar::browseRequested,
             this,
-            [this](const QModelIndex&, const QModelIndex&) { m_commands.contextChanged(); });
-
-    connect(m_schemaModel,
-            &SchemaTreeModel::loadFailed,
-            this,
-            [this](const QString& node, const QString& message) {
-                statusBar()->showMessage(tr("Could not read %1: %2").arg(node, message), 8000);
+            [this](app::Connection* connection, const QString& schema, const QString& relation) {
+                addTableTab(connection, schema, relation);
             });
-
-    // Double-clicking a table opens a new tab with a preview query already
-    // written. It runs on the user's word, not automatically -- opening a tab
-    // and executing without being asked is how clients surprise people on
-    // production.
-    connect(m_sidebar, &QTreeView::doubleClicked, this, [this](const QModelIndex& index) {
-        // Double-clicking a table browses it. That is what a double click on a
-        // table means everywhere else, and it is the fastest path to the thing
-        // most sessions start with: looking at some rows.
-        const SchemaTreeModel::RelationRef ref = m_schemaModel->relationForIndex(index);
-        if (!ref.relation.isEmpty()) {
-            addTableTab(m_schemaModel->connectionForIndex(index), ref.schema, ref.relation);
-            return;
-        }
-        const QString sql = m_schemaModel->previewStatementFor(index);
-        if (sql.isEmpty()) {
-            m_sidebar->setExpanded(index, !m_sidebar->isExpanded(index));
-            return;
-        }
-        addQueryTab(m_schemaModel->connectionForIndex(index), sql);
-    });
-
-    // No button here on purpose: the main panel already offers the action, and
-    // two identical calls to action side by side is clutter, not helpfulness.
-    // Compact: a second full-sized composition beside the main one would be
-    // two things competing to be the first thing read.
-    m_sidebarEmpty =
-        new EmptyState(tr("No connections"), tr("They will appear here with their schemas."), this);
-    m_sidebarEmpty->setCompact(true);
-
-    m_sidebarStack = new QWidget(this);
-    m_sidebarStack->setObjectName(QStringLiteral("sidebarPanel"));
-    m_sidebarStack->setMinimumWidth(220);
-    auto* sidebarLayout = new QVBoxLayout(m_sidebarStack);
-    sidebarLayout->setContentsMargins(0, 0, 0, 0);
-    sidebarLayout->setSpacing(0);
-    sidebarLayout->addWidget(buildSidebarHeader());
-    sidebarLayout->addWidget(m_sidebar);
-    sidebarLayout->addWidget(m_sidebarEmpty);
+    connect(
+        m_sidebar,
+        &Sidebar::consoleRequested,
+        this,
+        [this](app::Connection* connection, const QString& sql) { addQueryTab(connection, sql); });
 
     m_tabs = new QTabWidget(this);
     m_tabs->setDocumentMode(true);
@@ -161,7 +118,7 @@ MainWindow::MainWindow(QWidget* parent)
     tabsLayout->addWidget(m_tabsEmpty);
 
     m_splitter = new QSplitter(Qt::Horizontal, this);
-    m_splitter->addWidget(m_sidebarStack);
+    m_splitter->addWidget(m_sidebar);
     m_splitter->addWidget(m_tabsStack);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
@@ -384,7 +341,7 @@ void MainWindow::registerCommands() {
                            .isEnabled =
                                [this] {
                                    return !m_schemaModel
-                                               ->relationForIndex(m_sidebar->currentIndex())
+                                               ->relationForIndex(m_sidebar->view()->currentIndex())
                                                .relation.isEmpty();
                                },
                            .invoke = [this] { browseSelectedRelation(); }});
@@ -426,7 +383,7 @@ void MainWindow::registerCommands() {
                            .defaultShortcut = QStringLiteral("Ctrl+F"),
                            .alternateShortcuts = {},
                            .isEnabled = hasConnection,
-                           .invoke = [this] { focusSidebarFilter(); }});
+                           .invoke = [this] { m_sidebar->focusFilter(); }});
 
     m_commands.add(Command{.id = QStringLiteral("data.import"),
                            .title = tr("Import CSV\u2026"),
@@ -642,9 +599,7 @@ void MainWindow::buildActions() {
 }
 
 void MainWindow::refreshCommandStates() {
-    for (QToolButton* button : m_sidebarButtons) {
-        button->setEnabled(m_commands.isEnabled(button->property("commandId").toString()));
-    }
+    m_sidebar->refreshCommandStates();
 
     // Disabling the QAction disables its shortcut too, so a greyed menu entry
     // and a dead key are the same fact rather than two that can disagree.
@@ -705,12 +660,13 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
 
 void MainWindow::browseSelectedRelation() {
     const SchemaTreeModel::RelationRef ref =
-        m_schemaModel->relationForIndex(m_sidebar->currentIndex());
+        m_schemaModel->relationForIndex(m_sidebar->view()->currentIndex());
     if (ref.relation.isEmpty()) {
         return;
     }
-    addTableTab(
-        m_schemaModel->connectionForIndex(m_sidebar->currentIndex()), ref.schema, ref.relation);
+    addTableTab(m_schemaModel->connectionForIndex(m_sidebar->view()->currentIndex()),
+                ref.schema,
+                ref.relation);
 }
 
 void MainWindow::openMoreDatabases() {
@@ -948,7 +904,7 @@ db::TableQuery MainWindow::targetRelation() const {
         return target;
     }
     const SchemaTreeModel::RelationRef ref =
-        m_schemaModel->relationForIndex(m_sidebar->currentIndex());
+        m_schemaModel->relationForIndex(m_sidebar->view()->currentIndex());
     target.schema = ref.schema;
     target.relation = ref.relation;
     return target;
@@ -1167,143 +1123,11 @@ void MainWindow::wireConnection(app::Connection* connection) {
 
 app::Connection* MainWindow::selectedConnection() const {
     if (m_sidebar->isVisible()) {
-        if (app::Connection* fromTree =
-                m_schemaModel->connectionForIndex(m_sidebar->currentIndex());
-            fromTree != nullptr) {
+        if (app::Connection* fromTree = m_sidebar->selectedConnection(); fromTree != nullptr) {
             return fromTree;
         }
     }
     return currentTabConnection();
-}
-
-QWidget* MainWindow::buildSidebarHeader() {
-    // A titled panel rather than a bare tree. The label is the only thing
-    // saying what the column is for before anything is in it, and the buttons
-    // beside it are the two things done most often to a connection -- reaching
-    // for a right-click menu to reload a schema is a step too many.
-    m_sidebarTitle = new QLabel(tr("CONNECTIONS"), this);
-    m_sidebarTitle->setObjectName(QStringLiteral("panelTitle"));
-
-    const auto glyph = [](char32_t codePoint, const QString& fallback) {
-        return Typography::shared().glyphOr(codePoint, fallback);
-    };
-
-    const auto addButton = [this](const QString& id, const QString& text) {
-        auto* button = new QToolButton(this);
-        button->setObjectName(QStringLiteral("panelButton"));
-        button->setText(text);
-        button->setAutoRaise(true);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setProperty("commandId", id);
-        if (const app::Command* command = m_commands.find(id)) {
-            const QString shortcut =
-                QKeySequence::fromString(command->defaultShortcut, QKeySequence::PortableText)
-                    .toString(QKeySequence::NativeText);
-            button->setToolTip(shortcut.isEmpty()
-                                   ? command->title
-                                   : QStringLiteral("%1  (%2)").arg(command->title, shortcut));
-        }
-        connect(button, &QToolButton::clicked, this, [this, id] {
-            static_cast<void>(m_commands.invoke(id));
-        });
-        m_sidebarButtons.append(button);
-        return button;
-    };
-
-    auto* titleRow = new QWidget(this);
-    titleRow->setObjectName(QStringLiteral("panelHeader"));
-    auto* titleLayout = new QHBoxLayout(titleRow);
-    titleLayout->setContentsMargins(0, 0, 4, 0);
-    titleLayout->setSpacing(0);
-    titleLayout->addWidget(m_sidebarTitle);
-    titleLayout->addStretch(1);
-    titleLayout->addWidget(
-        addButton(QStringLiteral("view.filterSidebar"), glyph(U'\uf002', QStringLiteral("/"))));
-    titleLayout->addWidget(addButton(QStringLiteral("connection.refresh"),
-                                     glyph(U'\uf021', QStringLiteral("\u21bb"))));
-    titleLayout->addWidget(
-        addButton(QStringLiteral("connection.new"), glyph(U'\uf067', QStringLiteral("+"))));
-
-    m_sidebarFilter = new QLineEdit(this);
-    m_sidebarFilter->setObjectName(QStringLiteral("panelFilter"));
-    m_sidebarFilter->setClearButtonEnabled(true);
-    // Said plainly: the tree fetches a schema when it is expanded, so there is
-    // nothing to search in a branch nobody has opened, and typing here must
-    // not turn one keystroke into a hundred catalog queries.
-    m_sidebarFilter->setPlaceholderText(tr("Filter what is loaded\u2026"));
-    m_sidebarFilter->hide();
-
-    connect(m_sidebarFilter, &QLineEdit::textChanged, this, [this](const QString& text) {
-        applySidebarFilter(text);
-    });
-
-    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), m_sidebarFilter);
-    escape->setContext(Qt::WidgetShortcut);
-    connect(escape, &QShortcut::activated, this, [this] {
-        m_sidebarFilter->clear();
-        m_sidebarFilter->hide();
-        m_sidebar->setFocus();
-    });
-
-    // Expanding a schema while a filter is on fetches rows that have never
-    // been through it, and they would arrive visible in a tree showing only
-    // matches.
-    connect(m_schemaModel,
-            &QAbstractItemModel::rowsInserted,
-            this,
-            [this](const QModelIndex&, int, int) {
-                if (!m_sidebarFilter->text().trimmed().isEmpty()) {
-                    applySidebarFilter(m_sidebarFilter->text());
-                }
-            });
-
-    auto* header = new QWidget(this);
-    auto* layout = new QVBoxLayout(header);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    layout->addWidget(titleRow);
-    layout->addWidget(m_sidebarFilter);
-    return header;
-}
-
-void MainWindow::focusSidebarFilter() {
-    m_sidebarFilter->show();
-    m_sidebarFilter->setFocus();
-    m_sidebarFilter->selectAll();
-}
-
-void MainWindow::applySidebarFilter(const QString& query) {
-    const QString trimmed = query.trimmed();
-    const int rows = m_schemaModel->rowCount();
-    for (int row = 0; row < rows; ++row) {
-        static_cast<void>(filterSidebarNode(m_schemaModel->index(row, 0), trimmed, false));
-    }
-}
-
-bool MainWindow::filterSidebarNode(const QModelIndex& index,
-                                   const QString& query,
-                                   bool ancestorMatched) {
-    const QString name = m_schemaModel->data(index, Qt::DisplayRole).toString();
-    const bool selfMatches = query.isEmpty() || core::fuzzyMatch(query, name).has_value();
-    // A node that matched shows everything under it: having found "orders",
-    // hiding its columns would answer the search with an empty branch.
-    const bool showEverything = ancestorMatched || selfMatches;
-
-    bool descendantMatched = false;
-    const int rows = m_schemaModel->rowCount(index);
-    for (int row = 0; row < rows; ++row) {
-        if (filterSidebarNode(m_schemaModel->index(row, 0, index), query, showEverything)) {
-            descendantMatched = true;
-        }
-    }
-
-    m_sidebar->setRowHidden(index.row(), index.parent(), !(showEverything || descendantMatched));
-    if (!query.isEmpty() && descendantMatched && !selfMatches) {
-        // Opened so the match is on screen. A filter that leaves the answer
-        // inside a collapsed branch has not found anything the user can see.
-        m_sidebar->expand(index);
-    }
-    return showEverything || descendantMatched;
 }
 
 void MainWindow::chooseSchemas() {
@@ -1352,11 +1176,11 @@ void MainWindow::chooseSchemas() {
 }
 
 void MainWindow::showSidebarMenu(const QPoint& position) {
-    const QModelIndex index = m_sidebar->indexAt(position);
+    const QModelIndex index = m_sidebar->view()->indexAt(position);
     if (index.isValid()) {
         // Right-clicking acts on what was clicked, not on whatever happened to
         // be selected before.
-        m_sidebar->setCurrentIndex(index);
+        m_sidebar->view()->setCurrentIndex(index);
         m_commands.contextChanged();
     }
 
@@ -1416,7 +1240,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
         connectionCommands(*submenu);
     }
 
-    menu.exec(m_sidebar->viewport()->mapToGlobal(position));
+    menu.exec(m_sidebar->view()->viewport()->mapToGlobal(position));
 }
 
 void MainWindow::editSelectedConnection() {
@@ -1529,8 +1353,7 @@ void MainWindow::updateEmptyState() {
     // which would leave the user with nothing to act on and no hint of what to
     // do next.
     const bool hasConnections = !m_connections.empty();
-    m_sidebar->setVisible(hasConnections);
-    m_sidebarEmpty->setVisible(!hasConnections);
+    m_sidebar->setHasConnections(hasConnections);
 
     const bool hasTabs = m_tabs->count() > 0;
     m_tabs->setVisible(hasTabs);
@@ -1545,7 +1368,6 @@ void MainWindow::applyTheme() {
     if (m_palette != nullptr) {
         m_palette->applyTheme();
     }
-    m_sidebarEmpty->applyTheme();
     m_tabsEmpty->applyTheme();
     for (int i = 0; i < m_tabs->count(); ++i) {
         if (auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(i))) {

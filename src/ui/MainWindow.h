@@ -37,6 +37,7 @@ class ConnectionDialog;
 class DatabasePicker;
 class EmptyState;
 class SchemaPicker;
+class Sidebar;
 class SettingsDialog;
 class ShortcutHelp;
 class TableTab;
@@ -102,10 +103,9 @@ public:
     /// accessor for an unrelated thing is a trap for the next reader.
     [[nodiscard]] CommandPalette* commandPalette() const noexcept { return m_palette; }
 
-    /// The connection tree. Exposed for tests, which drive selection and read
-    /// row visibility -- neither of which is reachable through a command.
-    [[nodiscard]] QTreeView* sidebar() const noexcept { return m_sidebar; }
-    [[nodiscard]] QLineEdit* sidebarFilter() const noexcept { return m_sidebarFilter; }
+    /// The connections panel. Exposed for tests, which drive selection and
+    /// read row visibility -- neither of which is reachable through a command.
+    [[nodiscard]] Sidebar* sidebar() const noexcept { return m_sidebar; }
 
 public slots:
     void newConnection();
@@ -125,8 +125,6 @@ public slots:
     /// Chooses which of the server's schemas the sidebar lists.
     void chooseSchemas();
     void showCommandPalette();
-    /// Reveals the sidebar's filter box and puts the cursor in it.
-    void focusSidebarFilter();
     void showSettings();
     /// Every key the application answers to, on one page.
     void showShortcuts();
@@ -179,14 +177,6 @@ private:
     /// current tab second. Null when there is neither.
     [[nodiscard]] app::Connection* selectedConnection() const;
     void showSidebarMenu(const QPoint& position);
-    /// Hides the rows that do not match, keeping the ancestors of the ones
-    /// that do. Only what has been loaded can be filtered -- the tree fetches
-    /// on expand, and filtering must not turn one keystroke into a hundred
-    /// catalog queries.
-    void applySidebarFilter(const QString& query);
-    bool filterSidebarNode(const QModelIndex& index, const QString& query, bool ancestorMatched);
-    /// Builds the title row: the label, the toolbar and the filter box.
-    [[nodiscard]] QWidget* buildSidebarHeader();
     void wireConnection(app::Connection* connection);
     /// Finds the password by policy -- memory, keyring or a prompt -- and
     /// opens the connection with it. Shared by startup restore and Reconnect,
@@ -205,12 +195,8 @@ private:
     void updateEmptyState();
 
     QSplitter* m_splitter = nullptr;
-    QWidget* m_sidebarStack = nullptr;
-    QTreeView* m_sidebar = nullptr;
-    QLabel* m_sidebarTitle = nullptr;
-    QLineEdit* m_sidebarFilter = nullptr;
-    QList<QToolButton*> m_sidebarButtons;
-    EmptyState* m_sidebarEmpty = nullptr;
+    Sidebar* m_sidebar = nullptr;
+    /// The panel's model, cached because half the window asks it questions.
     SchemaTreeModel* m_schemaModel = nullptr;
     QTabWidget* m_tabs = nullptr;
     EmptyState* m_tabsEmpty = nullptr;

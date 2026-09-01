@@ -238,3 +238,9 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   the streaming path and the idle footprint; the reference numbers are in
   docs/07-performance-budgets.md. Writing the idle test is what found a
   `QStringList::contains` inside a loop over every relation in the database.
+
+- `MainWindow` is the window: tabs, commands, dialogs, the workspace. It is not
+  where a panel's internals live. The connections panel is `ui::Sidebar`, which
+  owns its model, view, toolbar and filter and reports what the user did rather
+  than deciding what it means. Add the next panel the same way — MainWindow
+  reached two thousand lines by absorbing them.

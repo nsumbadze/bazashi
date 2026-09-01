@@ -2,7 +2,7 @@
 
 A fast, keyboard-friendly desktop database client for Linux developers.
 
-Native C++23 / Qt 6 Widgets. Not Electron, not a browser app, not a terminal UI.
+Native C++20 / Qt 6 Widgets. Not Electron, not a browser app, not a terminal UI.
 PostgreSQL first, through `libpq` directly.
 
 > **Status: pre-alpha.** The v0.1 vertical slice is being built increment by increment.

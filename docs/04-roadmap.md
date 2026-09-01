@@ -1,34 +1,40 @@
 # Roadmap
 
 v0.1 is the vertical slice defined in [`01-mvp-boundary.md`](01-mvp-boundary.md).
-Everything below comes after it.
+
+The phases below are the order the work was planned in. They are marked with what has
+actually shipped, because a roadmap that only ever describes the future stops being read.
+An item is **done** when it is reachable from the interface *and* covered by a test that
+fails when it is removed — not when the code exists.
 
 ## Phase 1 — daily driver
 
-The features that turn "it works" into "I use this every day".
+*The features that turn "it works" into "I use this every day".*
 
-* Schema-aware autocomplete
-* SQL formatting
-* EXPLAIN and EXPLAIN ANALYZE, with timings surfaced
-* Filtering, sorting and pagination in the grid
-* Foreign-key navigation
-* Query history browser
-* Server-side cursors for genuinely unbounded results
-* Configurable additional query sessions per connection
+* **done** — Schema-aware autocomplete (`Ctrl+Space`; tables, columns, aliases, keywords)
+* **done** — EXPLAIN and EXPLAIN ANALYZE, with per-node self time and estimate error
+* **done** — Filtering, sorting and pagination in the grid, including multi-value filters
+* **done** — Foreign-key navigation
+* not yet — SQL formatting
+* not yet — Query history browser
+* not yet — Server-side cursors for genuinely unbounded results
+* not yet — Configurable additional query sessions per connection
 
 ## Phase 2 — editing
 
-* Spreadsheet-style cell editing
-* Focused row editor
-* Queued changes with the generated SQL shown before it is applied
-* Preview of affected rows before a write
+* **done** — Spreadsheet-style cell editing, primary-key qualified
+* **done** — Queued changes with the generated SQL shown before it is applied
+* **done** — Every statement must affect exactly one row or the whole set rolls back
+* not yet — Focused row editor
 
 ## Phase 3 — moving data
 
-* CSV and JSON import and export
-* SQL dump import and export
-* Open an export in another application
-* Copy data between databases
+* **done** — CSV and JSON export, with chosen columns, and the whole table or the page
+* **done** — SQL INSERT export
+* **done** — CSV import, all rows or none, with a column mapping
+* **done** — Whole-database dump and restore through `pg_dump` / `pg_restore` / `psql`
+* not yet — Open an export in another application
+* not yet — Copy data between databases
 
 ## Phase 4 — schema authoring
 
@@ -47,9 +53,10 @@ The features that turn "it works" into "I use this every day".
 
 ## Phase 6 — customization
 
-* Shortcut editor over the command registry
-* Appearance settings beyond the automatic theme
-* Saved layouts
+* **done** — Built-in themes, so no Omarchy install is required
+* **done** — A key reference generated from the command registry (`F1`, `Ctrl+/`, `?`)
+* not yet — Shortcut editor over the command registry
+* not yet — Saved layouts
 
 ## Not scheduled
 

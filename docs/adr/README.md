@@ -6,7 +6,7 @@ about hard enough.
 
 | | | |
 |---|---|---|
-| [0001](0001-cpp23-qt6-widgets.md) | C++23 and Qt 6 Widgets | Accepted |
+| [0001](0001-cpp20-qt6-widgets.md) | C++20 and Qt 6 Widgets | Accepted |
 | [0002](0002-native-libpq.md) | Native libpq, not QtSql | Accepted |
 | [0003](0003-sqlite-app-metadata.md) | SQLite C API for application metadata | Accepted |
 | [0004](0004-secrets-secret-service.md) | Secrets in the Secret Service | Accepted |

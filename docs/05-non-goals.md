@@ -15,7 +15,7 @@ ever appears it will be an optional integration at the edge, never the interface
 
 ## Not a browser application
 
-No Electron, no Tauri, no embedded browser, no React. The application is native C++23 and
+No Electron, no Tauri, no embedded browser, no React. The application is native C++20 and
 Qt Widgets. This is a hard constraint, not a current preference.
 
 ## Not a terminal UI
