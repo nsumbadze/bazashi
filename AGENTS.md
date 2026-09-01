@@ -200,3 +200,12 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 - Which schemas a connection lists is a fact about that connection (workspace
   migration 4), not a view setting. An empty list means *all* of them; a picker
   that can empty the sidebar is one that eventually will.
+
+- The stylesheet is filled with `${named}` tokens, never `QString::arg`'s `%1`,
+  `%2`, … Chained `arg` calls assign to the lowest-numbered markers *present in
+  the text*, so deleting the last use of one number silently shifts every later
+  value up by one — that is how the SQL editor came to be painted with the
+  colour meant for text on the accent, with a clean build and a green suite.
+- A theme test must set the sheet on `qApp`, the way the application does.
+  Setting it on a parent widget rendered the editor correctly while the
+  application was visibly broken, and the test passed for several commits.

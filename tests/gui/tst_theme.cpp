@@ -21,6 +21,7 @@
 #include <cstdio>
 
 #include "support/TestSupport.h"
+#include "ui/SqlEditor.h"
 #include "ui/StyleAssets.h"
 #include "ui/Theme.h"
 
@@ -369,7 +370,7 @@ void TestTheme::everyStyleSheetPlaceholderIsFilledIn() {
     const QString sheet = ThemeManager::shared().styleSheet();
     QVERIFY(!sheet.isEmpty());
 
-    static const QRegularExpression marker(QStringLiteral("%\\d"));
+    static const QRegularExpression marker(QStringLiteral("\\$\\{"));
     const QRegularExpressionMatch found = marker.match(sheet);
     QVERIFY2(!found.hasMatch(),
              qPrintable(
@@ -416,20 +417,27 @@ void TestTheme::theStyleSheetParses() {
 
 void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
     // The bug this exists for: a stylesheet that parses, a build with no
-    // warnings, a green test run -- and a SQL editor rendered white in the
-    // middle of a dark green window, because one rule did not reach the widget
-    // and it fell back to the platform's own Base colour.
+    // warnings, a green test run -- and a SQL editor painted white in the
+    // middle of a dark green window, because a chain of QString::arg calls
+    // shifted every value after a placeholder number that had stopped being
+    // used, and the editor's background became the colour meant for text on
+    // the accent.
     //
-    // Rendered and sampled, because nothing short of the pixels answers "what
-    // colour is this widget actually".
+    // Set on qApp, not on a parent widget. An earlier version of this test set
+    // it on the parent, the editor came out dark, and the test passed for
+    // several commits while the application was visibly broken -- the
+    // application sets it on qApp, so that is the only path worth asserting.
+    const QString previous = qApp->styleSheet();
+
     for (const ThemeManager::ThemeChoice& choice : ThemeManager::builtInThemes()) {
         const std::optional<Palette> palette = ThemeManager::builtInPalette(choice.name);
         QVERIFY(palette.has_value());
         QVERIFY2(palette->isDark, "both shipped palettes are dark");
 
+        qApp->setStyleSheet(ThemeManager::styleSheetFor(*palette));
+
         QWidget host;
-        host.setStyleSheet(ThemeManager::shared().styleSheetFor(*palette));
-        auto* editor = new QPlainTextEdit(&host);
+        auto* editor = new SqlEditor(&host);
         editor->setGeometry(0, 0, 240, 80);
         host.resize(240, 80);
         host.ensurePolished();
@@ -439,12 +447,16 @@ void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
         shot.fill(Qt::magenta);
         editor->render(&shot);
 
+        // Past the gutter and below the first line, so neither the line
+        // numbers nor the current-line highlight is being sampled.
         const QColor sampled = shot.pixelColor(180, 60);
         QVERIFY2(sampled.lightness() < 110,
                  qPrintable(QStringLiteral("%1: the editor rendered %2 (lightness %3)")
                                 .arg(choice.name, sampled.name())
                                 .arg(sampled.lightness())));
     }
+
+    qApp->setStyleSheet(previous);
 }
 
 int main(int argc, char** argv) {

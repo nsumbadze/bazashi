@@ -49,6 +49,20 @@ void deriveSurfaces(Palette& palette) {
     palette.muted = blend(palette.background, palette.foreground, 0.55F);
 }
 
+/// Fills ${name} placeholders in a stylesheet.
+///
+/// Named rather than QString::arg's %1, %2, ... on purpose. Chained arg calls
+/// assign to the lowest-numbered markers *present in the text*, so deleting
+/// the last use of one number silently shifts every later value up by one --
+/// which is how the SQL editor came to be painted with the colour meant for
+/// text on the accent. A name cannot slide.
+QString substituteTokens(QString text, const QList<QPair<QString, QString>>& tokens) {
+    for (const auto& [name, value] : tokens) {
+        text.replace(QStringLiteral("${") + name + QLatin1Char('}'), value);
+    }
+    return text;
+}
+
 std::unique_ptr<ThemeManager>& managerStorage() {
     static std::unique_ptr<ThemeManager> storage;
     return storage;
@@ -626,70 +640,68 @@ QString ThemeManager::styleSheetFor(const Palette& palette, int fontPointSizeOve
     QString images;
     if (!assets.isEmpty()) {
         images = QStringLiteral(R"(
-QComboBox::down-arrow { image: url("%1"); width: 16px; height: 16px; }
-QComboBox::down-arrow:on, QComboBox::down-arrow:hover { image: url("%2"); }
-QSpinBox::up-arrow { image: url("%3"); width: 16px; height: 16px; }
-QSpinBox::down-arrow { image: url("%1"); width: 16px; height: 16px; }
-QSpinBox::up-arrow:hover { image: url("%4"); }
-QSpinBox::down-arrow:hover { image: url("%2"); }
+QComboBox::down-arrow { image: url("${arrowDown}"); width: 16px; height: 16px; }
+QComboBox::down-arrow:on, QComboBox::down-arrow:hover { image: url("${arrowDownHover}"); }
+QSpinBox::up-arrow { image: url("${arrowUp}"); width: 16px; height: 16px; }
+QSpinBox::down-arrow { image: url("${arrowDown}"); width: 16px; height: 16px; }
+QSpinBox::up-arrow:hover { image: url("${arrowUpHover}"); }
+QSpinBox::down-arrow:hover { image: url("${arrowDownHover}"); }
 QCheckBox::indicator:unchecked,
 QTreeView::indicator:unchecked, QTableView::indicator:unchecked,
-QListView::indicator:unchecked { image: url("%5"); }
+QListView::indicator:unchecked { image: url("${checkOff}"); }
 QCheckBox::indicator:checked,
 QTreeView::indicator:checked, QTableView::indicator:checked,
-QListView::indicator:checked { image: url("%6"); }
+QListView::indicator:checked { image: url("${checkOn}"); }
 QTreeView::branch:has-children:!has-siblings:closed,
-QTreeView::branch:closed:has-children:has-siblings { image: url("%7"); }
+QTreeView::branch:closed:has-children:has-siblings { image: url("${arrowRight}"); }
 QTreeView::branch:open:has-children:!has-siblings,
-QTreeView::branch:open:has-children:has-siblings { image: url("%1"); }
-QTabBar::close-button { image: url("%8"); width: 14px; height: 14px; }
-QTabBar::close-button:hover { image: url("%9"); }
-)")
-                     .arg(asset("arrow-down.png"),
-                          asset("arrow-down-hover.png"),
-                          asset("arrow-up.png"),
-                          asset("arrow-up-hover.png"),
-                          asset("check-off.png"),
-                          asset("check-on.png"),
-                          asset("arrow-right.png"),
-                          asset("tab-close.png"),
-                          asset("tab-close-hover.png"));
+QTreeView::branch:open:has-children:has-siblings { image: url("${arrowDown}"); }
+)");
+        images =
+            substituteTokens(images,
+                             {{QStringLiteral("arrowDown"), asset("arrow-down.png")},
+                              {QStringLiteral("arrowDownHover"), asset("arrow-down-hover.png")},
+                              {QStringLiteral("arrowUp"), asset("arrow-up.png")},
+                              {QStringLiteral("arrowUpHover"), asset("arrow-up-hover.png")},
+                              {QStringLiteral("checkOff"), asset("check-off.png")},
+                              {QStringLiteral("checkOn"), asset("check-on.png")},
+                              {QStringLiteral("arrowRight"), asset("arrow-right.png")}});
     }
 
     // Flat and dense on purpose: no rounded corners, no gradients, 1px
     // hairlines, and padding measured in single-digit pixels. The theme
     // supplies every colour, so this sheet names none of its own.
-    return QStringLiteral(R"(
-QWidget { background-color: %1; color: %2; font-family: "%12"; font-size: %13pt; }
+    const QString sheet = QStringLiteral(R"(
+QWidget { background-color: ${background}; color: ${foreground}; font-family: "${uiFamily}"; font-size: ${fontSize}pt; }
 
-QSplitter::handle { background: %5; }
-QSplitter::handle:hover { background: %4; }
+QSplitter::handle { background: ${border}; }
+QSplitter::handle:hover { background: ${accent}; }
 
 QMenu {
-    background: %3; border: 1px solid %5; padding: 2px;
+    background: ${surface}; border: 1px solid ${border}; padding: 2px;
 }
 QMenu::item { padding: 4px 20px 4px 12px; }
-QMenu::item:selected { background: %6; color: %7; }
-QMenu::item:disabled { color: %8; }
-QMenu::separator { height: 1px; background: %5; margin: 3px 0; }
+QMenu::item:selected { background: ${selectionBackground}; color: ${selectionForeground}; }
+QMenu::item:disabled { color: ${muted}; }
+QMenu::separator { height: 1px; background: ${border}; margin: 3px 0; }
 
 /* Tabs read as an underline, not as a raised card: the accent bar under the
    active tab is the only decoration, and it doubles as the environment
    colour when a connection has one. */
-QTabBar { background: %3; }
+QTabBar { background: ${surface}; }
 QTabBar::tab {
-    background: %3; color: %8; border: none;
+    background: ${surface}; color: ${muted}; border: none;
     border-bottom: 2px solid transparent; padding: 5px 14px; margin: 0;
 }
-QTabBar::tab:selected { background: %1; color: %2; border-bottom: 2px solid %4; }
-QTabBar::tab:hover:!selected { background: %9; color: %2; }
+QTabBar::tab:selected { background: ${background}; color: ${foreground}; border-bottom: 2px solid ${accent}; }
+QTabBar::tab:hover:!selected { background: ${surfaceAlt}; color: ${foreground}; }
 QTabWidget::pane { border: none; }
 
 QHeaderView::section {
-    background: %3; color: %8; padding: 3px 8px; font-family: "%11";
-    border: none; border-right: 1px solid %5; border-bottom: 1px solid %5;
+    background: ${surface}; color: ${muted}; padding: 3px 8px; font-family: "${monoFamily}";
+    border: none; border-right: 1px solid ${border}; border-bottom: 1px solid ${border};
 }
-QHeaderView::section:hover { color: %2; }
+QHeaderView::section:hover { color: ${foreground}; }
 
 /* Regions.
    Everything below draws the boundaries between the parts of the window. Left
@@ -698,37 +710,37 @@ QHeaderView::section:hover { color: %2; }
    which is not minimalism, it is a missing layout. The rule throughout is a
    surface a shade off the background plus a one-pixel hairline, never a box
    and never a gradient. */
-QWidget#sidebarPanel { background: %3; border-right: 1px solid %5; }
-QWidget#sidebarPanel QTreeView { background: %3; }
-QWidget#panelHeader { background: %3; border-bottom: 1px solid %5; }
+QWidget#sidebarPanel { background: ${surface}; border-right: 1px solid ${border}; }
+QWidget#sidebarPanel QTreeView { background: ${surface}; }
+QWidget#panelHeader { background: ${surface}; border-bottom: 1px solid ${border}; }
 
 QLineEdit#panelFilter {
-    background: %1; color: %2; border: none; border-bottom: 1px solid %5;
+    background: ${background}; color: ${foreground}; border: none; border-bottom: 1px solid ${border};
     padding: 5px 10px;
 }
-QLineEdit#panelFilter:focus { border: none; border-bottom: 1px solid %4; }
+QLineEdit#panelFilter:focus { border: none; border-bottom: 1px solid ${accent}; }
 
 QToolButton#panelButton {
-    background: transparent; color: %8; border: none; padding: 3px 7px;
+    background: transparent; color: ${muted}; border: none; padding: 3px 7px;
 }
-QToolButton#panelButton:hover { color: %4; }
+QToolButton#panelButton:hover { color: ${accent}; }
 /* Border colour was effectively invisible: a disabled Refresh looked like a
    button that had gone missing rather than one that is not available yet. */
-QToolButton#panelButton:disabled { color: %8; }
+QToolButton#panelButton:disabled { color: ${muted}; }
 
 /* The two rows above a browse grid. They are chrome, and they have to look
    like it, or the paging controls read as data. */
-QWidget#browseHeader { background: %3; border-bottom: 1px solid %5; }
-QWidget#browseFilterBar { background: %3; border-bottom: 1px solid %5; }
+QWidget#browseHeader { background: ${surface}; border-bottom: 1px solid ${border}; }
+QWidget#browseFilterBar { background: ${surface}; border-bottom: 1px solid ${border}; }
 
 /* A panel's own title: small caps, muted, with the hairline that separates it
    from the content doing the work a heavier heading would do badly. */
 QLabel#panelTitle {
-    color: %8; background: transparent; padding: 7px 10px 6px 10px;
+    color: ${muted}; background: transparent; padding: 7px 10px 6px 10px;
     letter-spacing: 1px; font-size: 8pt; font-weight: 700;
 }
 
-QTableView, QTreeView { border: none; alternate-background-color: %18; outline: none; }
+QTableView, QTreeView { border: none; alternate-background-color: ${stripe}; outline: none; }
 /* The sidebar's rows are painted by SchemaTreeDelegate; these cover the parts
    of the view it does not draw, so a selected row never falls back to the
    system highlight -- a blue block on a green theme.
@@ -737,14 +749,14 @@ QTableView, QTreeView { border: none; alternate-background-color: %18; outline: 
    have no delegate and were left with a row that did not look selected. */
 QWidget#sidebarPanel QTreeView::item:selected,
 QWidget#sidebarPanel QTreeView::item:selected:active,
-QWidget#sidebarPanel QTreeView::item:selected:!active { background: transparent; color: %2; }
+QWidget#sidebarPanel QTreeView::item:selected:!active { background: transparent; color: ${foreground}; }
 QWidget#sidebarPanel QTreeView::branch:selected { background: transparent; }
 
 /* Every other list: the same accent wash the grid and the sidebar use, so
    "this row is selected" looks like one thing across the application. */
-QTreeView::item:selected, QListView::item:selected { background: %19; color: %2; }
-QTreeView::item:hover, QListView::item:hover { background: %20; }
-QTreeView::branch:selected { background: %19; }
+QTreeView::item:selected, QListView::item:selected { background: ${selectionWash}; color: ${foreground}; }
+QTreeView::item:hover, QListView::item:hover { background: ${hoverWash}; }
+QTreeView::branch:selected { background: ${selectionWash}; }
 
 /* Check marks inside item views. QCheckBox::indicator does not reach these --
    an item view draws its own -- so without these rules the ticks came from
@@ -753,26 +765,33 @@ QTreeView::branch:selected { background: %19; }
 QTreeView::indicator, QTableView::indicator, QListView::indicator {
     width: 15px; height: 15px;
 }
-QTableView::item:selected { background: %19; color: %2; }
-QTableView::item:hover { background: %20; }
-QTableView { font-family: "%11"; gridline-color: %5; }
+QTableView::item:selected { background: ${selectionWash}; color: ${foreground}; }
+QTableView::item:hover { background: ${hoverWash}; }
+QTableView { font-family: "${monoFamily}"; gridline-color: ${border}; }
 /* The corner above the row numbers is a button, and an unstyled one shows up
    as a pale rectangle in the middle of a dark grid. */
 QTableView QTableCornerButton::section {
-    background: %3; border: none; border-right: 1px solid %5; border-bottom: 1px solid %5;
+    background: ${surface}; border: none; border-right: 1px solid ${border}; border-bottom: 1px solid ${border};
 }
-QTabBar::close-button { subcontrol-position: right; margin-left: 4px; }
+/* The close mark is a real QToolButton, so it is styled like everything else
+   rather than being a generated image squeezed into a subcontrol. Muted until
+   the pointer is on it, then the colour that means "this removes something". */
+QToolButton#tabClose {
+    background: transparent; color: ${muted}; border: none;
+    font-size: 13pt; padding: 0; margin-left: 4px;
+}
+QToolButton#tabClose:hover { color: ${error}; background: ${hoverWash}; }
 QTreeView::item { padding: 2px 0; }
 
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
-    background: %15; color: %2; border: 1px solid %16; padding: 4px 6px;
-    selection-background-color: %6; selection-color: %7;
+    background: ${inputBackground}; color: ${foreground}; border: 1px solid ${strongBorder}; padding: 4px 6px;
+    selection-background-color: ${selectionBackground}; selection-color: ${selectionForeground};
 }
-QLineEdit:hover, QSpinBox:hover, QComboBox:hover { border: 1px solid %4; }
+QLineEdit:hover, QSpinBox:hover, QComboBox:hover { border: 1px solid ${accent}; }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
-    border: 1px solid %4;
+    border: 1px solid ${accent};
 }
-QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: %8; }
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: ${muted}; }
 
 /* A combo box's popup is its own window with its own view, and none of the
    rules above reach it: left alone it came up in the platform's own colours --
@@ -780,106 +799,105 @@ QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: %8; }
    palette exists to avoid. selection-background-color is the property that
    works here; ::item:selected is not. */
 QComboBox QAbstractItemView {
-    background: %15; color: %2; border: 1px solid %16; outline: none;
-    selection-background-color: %4; selection-color: %14;
+    background: ${inputBackground}; color: ${foreground}; border: 1px solid ${strongBorder}; outline: none;
+    selection-background-color: ${accent}; selection-color: ${onAccent};
 }
 QComboBox QAbstractItemView::item { padding: 4px 8px; min-height: 20px; }
 
 /* The arrows themselves are drawn by AppStyle; this only gives them room. */
 QComboBox::drop-down {
     subcontrol-origin: padding; subcontrol-position: center right;
-    width: 20px; border: none; border-left: 1px solid %5;
-}
-QComboBox QAbstractItemView {
-    background: %3; border: 1px solid %5; outline: none;
-    selection-background-color: %6; selection-color: %7;
+    width: 20px; border: none; border-left: 1px solid ${border};
 }
 QSpinBox::up-button, QSpinBox::down-button {
     subcontrol-origin: border; width: 18px; border: none; background: transparent;
 }
 QSpinBox::up-button { subcontrol-position: top right; }
 QSpinBox::down-button { subcontrol-position: bottom right; }
-QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: %9; }
+QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: ${surfaceAlt}; }
 
 QCheckBox, QRadioButton { spacing: 7px; }
 QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px; }
 
-QLabel:disabled { color: %8; }
-QGroupBox { border: 1px solid %5; margin-top: 8px; padding-top: 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: %8; }
+QLabel:disabled { color: ${muted}; }
+QGroupBox { border: 1px solid ${border}; margin-top: 8px; padding-top: 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: ${muted}; }
 
 QPushButton {
-    background: %17; color: %2; border: 1px solid %16; padding: 5px 14px; outline: none;
+    background: ${buttonBackground}; color: ${foreground}; border: 1px solid ${strongBorder}; padding: 5px 14px; outline: none;
 }
-QPushButton:hover { background: %9; border: 1px solid %4; }
-QPushButton:pressed { background: %6; color: %7; }
-QPushButton:disabled { color: %8; border: 1px solid %5; }
+QPushButton:hover { background: ${surfaceAlt}; border: 1px solid ${accent}; }
+QPushButton:pressed { background: ${selectionBackground}; color: ${selectionForeground}; }
+QPushButton:disabled { color: ${muted}; border: 1px solid ${border}; }
 /* Keyboard focus, wherever it happens to be. Deliberately not the accent
    outline that used to mark the default button: the two looked identical, so
    tabbing to Cancel made Cancel look like the action the dialog was for. */
-QPushButton:focus { border: 1px dashed %4; }
+QPushButton:focus { border: 1px dashed ${accent}; }
 /* The action the dialog exists to perform. Filled rather than outlined, so it
    is the button the eye lands on no matter where focus is. */
 QPushButton[primary="true"] {
-    background: %4; color: %14; border: 1px solid %4; font-weight: 600;
+    background: ${accent}; color: ${onAccent}; border: 1px solid ${accent}; font-weight: 600;
 }
-QPushButton[primary="true"]:hover { background: %4; border: 1px solid %2; }
-QPushButton[primary="true"]:focus { border: 1px solid %2; }
-QPushButton[primary="true"]:disabled { background: %9; color: %8; border: 1px solid %5; }
+QPushButton[primary="true"]:hover { background: ${accent}; border: 1px solid ${foreground}; }
+QPushButton[primary="true"]:focus { border: 1px solid ${foreground}; }
+QPushButton[primary="true"]:disabled { background: ${surfaceAlt}; color: ${muted}; border: 1px solid ${border}; }
 
 /* The handle used to be the border colour, which on most themes is a couple of
    percent off the track it sits in: the bar was invisible until the pointer
    was over it, and a scrollbar you cannot see is a page you do not know
    scrolls. It now sits at half the distance to the foreground, on a track that
    is itself distinct from the view. */
-QScrollBar:vertical { background: %3; width: 12px; margin: 0; border: none; }
-QScrollBar:horizontal { background: %3; height: 12px; margin: 0; border: none; }
+QScrollBar:vertical { background: ${surface}; width: 12px; margin: 0; border: none; }
+QScrollBar:horizontal { background: ${surface}; height: 12px; margin: 0; border: none; }
 QScrollBar::handle {
-    background: %21; min-height: 32px; min-width: 32px; border: 2px solid %3;
+    background: ${scrollHandle}; min-height: 32px; min-width: 32px; border: 2px solid ${surface};
 }
-QScrollBar::handle:hover { background: %4; }
-QScrollBar::handle:pressed { background: %4; }
+QScrollBar::handle:hover { background: ${accent}; }
+QScrollBar::handle:pressed { background: ${accent}; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QToolTip {
-    background: %3; color: %2; border: 1px solid %5; padding: 4px 6px;
+    background: ${surface}; color: ${foreground}; border: 1px solid ${border}; padding: 4px 6px;
 }
 
 /* Dialogs get the surface colour so they read as a panel lifted off the
    window rather than a hole cut through it. */
-QDialog { background: %3; }
+QDialog { background: ${surface}; }
 QDialogButtonBox { button-layout: 3; }
-QStatusBar { background: %3; border-top: 1px solid %5; }
+QStatusBar { background: ${surface}; border-top: 1px solid ${border}; }
 QStatusBar::item { border: none; }
-)")
-               .arg(hex(p.background),
-                    hex(p.foreground),
-                    hex(p.surface),
-                    hex(p.accent),
-                    hex(p.border),
-                    hex(p.selectionBackground),
-                    hex(p.selectionForeground),
-                    hex(p.muted),
-                    hex(p.surfaceAlt))
-               .arg(hex(p.surfaceAlt),
-                    type.monoFamily,
-                    type.uiFamily,
-                    QString::number(fontPointSizeOverride > 0 ? fontPointSizeOverride
-                                                              : type.basePointSize),
-                    // Text on the filled accent. Chosen from the accent's own
-                    // lightness rather than from the theme: a theme's
-                    // foreground is picked to sit on the background, and on a
-                    // bright accent it can be unreadable.
-                    p.accent.lightnessF() > 0.55F ? QStringLiteral("#101010")
-                                                  : QStringLiteral("#f5f5f5"))
-               .arg(hex(inputBackground),
-                    hex(strongBorder),
-                    hex(buttonBackground),
-                    hex(stripe),
-                    selectionWash,
-                    hoverWash,
-                    hex(scrollHandle)) +
+)");
+    return substituteTokens(sheet,
+                            {{QStringLiteral("background"), hex(p.background)},
+                             {QStringLiteral("foreground"), hex(p.foreground)},
+                             {QStringLiteral("surface"), hex(p.surface)},
+                             {QStringLiteral("accent"), hex(p.accent)},
+                             {QStringLiteral("border"), hex(p.border)},
+                             {QStringLiteral("selectionBackground"), hex(p.selectionBackground)},
+                             {QStringLiteral("selectionForeground"), hex(p.selectionForeground)},
+                             {QStringLiteral("muted"), hex(p.muted)},
+                             {QStringLiteral("surfaceAlt"), hex(p.surfaceAlt)},
+                             {QStringLiteral("monoFamily"), type.monoFamily},
+                             {QStringLiteral("uiFamily"), type.uiFamily},
+                             {QStringLiteral("fontSize"),
+                              QString::number(fontPointSizeOverride > 0 ? fontPointSizeOverride
+                                                                        : type.basePointSize)},
+                             // Text on the filled accent. Chosen from the accent's own
+                             // lightness rather than from the theme: a theme's foreground is
+                             // picked to sit on the background, and on a bright accent it
+                             // can be unreadable.
+                             {QStringLiteral("onAccent"),
+                              p.accent.lightnessF() > 0.55F ? QStringLiteral("#101010")
+                                                            : QStringLiteral("#f5f5f5")},
+                             {QStringLiteral("inputBackground"), hex(inputBackground)},
+                             {QStringLiteral("strongBorder"), hex(strongBorder)},
+                             {QStringLiteral("buttonBackground"), hex(buttonBackground)},
+                             {QStringLiteral("stripe"), hex(stripe)},
+                             {QStringLiteral("selectionWash"), selectionWash},
+                             {QStringLiteral("hoverWash"), hoverWash},
+                             {QStringLiteral("scrollHandle"), hex(scrollHandle)},
+                             {QStringLiteral("error"), hex(p.error)}}) +
            images;
 }
 

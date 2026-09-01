@@ -21,7 +21,7 @@ constexpr int kSize = 16;
 /// changing how an asset is *drawn* leaves the colours identical, so every
 /// existing installation would keep rendering yesterday's arrows forever. The
 /// version is part of the key for exactly that reason.
-constexpr int kAssetVersion = 5;
+constexpr int kAssetVersion = 6;
 
 QImage chevron(const QColor& color, int direction) {
     QImage image(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
@@ -51,33 +51,6 @@ QImage chevron(const QColor& color, int direction) {
         path.lineTo(centre - (reach * 0.6), centre + reach);
     }
     painter.drawPath(path);
-    return image;
-}
-
-/// The X on a tab.
-///
-/// Drawn rather than left to Qt, whose default is a hairline cross in the text
-/// colour that the eye slides off. No disc behind it on hover: a filled circle
-/// at this size stops reading as a cross and starts reading as a status dot,
-/// which is a different thing entirely. Hover just changes the colour to the
-/// one that means "this removes something".
-QImage tabClose(const Palette& palette, bool hovered) {
-    QImage image(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-
-    QPen pen(hovered ? palette.error : palette.muted, hovered ? 1.9 : 1.5);
-    pen.setCapStyle(Qt::RoundCap);
-    painter.setPen(pen);
-
-    const qreal centre = kSize / 2.0;
-    const qreal reach = 3.0;
-    painter.drawLine(QPointF(centre - reach, centre - reach),
-                     QPointF(centre + reach, centre + reach));
-    painter.drawLine(QPointF(centre + reach, centre - reach),
-                     QPointF(centre - reach, centre + reach));
     return image;
 }
 
@@ -156,8 +129,6 @@ QString StyleAssets::ensureFor(const Palette& palette) {
         {.name = "arrow-right.png", .image = chevron(palette.muted, 2)},
         {.name = "check-off.png", .image = checkbox(palette, false)},
         {.name = "check-on.png", .image = checkbox(palette, true)},
-        {.name = "tab-close.png", .image = tabClose(palette, false)},
-        {.name = "tab-close-hover.png", .image = tabClose(palette, true)},
     };
 
     for (const auto& asset : assets) {
