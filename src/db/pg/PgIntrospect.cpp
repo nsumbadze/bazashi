@@ -50,6 +50,44 @@ SELECT c.relname AS name,
         .arg(quoteLiteral(schema), kinds);
 }
 
+QString completionQuery(const QStringList& schemas, bool includeSystemSchemas) {
+    // One round trip for every name the editor might suggest: relation and
+    // column together, so a database with four hundred tables costs one query
+    // rather than four hundred and one. Ordered so that the catalog can be
+    // built by walking the rows once.
+    QString filter = includeSystemSchemas
+                         ? QStringLiteral("true")
+                         : QStringLiteral("n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                                          "AND n.nspname NOT LIKE 'pg\\_toast%' "
+                                          "AND n.nspname NOT LIKE 'pg\\_temp%'");
+
+    if (!schemas.isEmpty()) {
+        QStringList quoted;
+        quoted.reserve(schemas.size());
+        for (const QString& schema : schemas) {
+            quoted.append(quoteLiteral(schema));
+        }
+        // The user's own choice of schemas, honoured here too: suggesting a
+        // table from a schema the sidebar is hiding is offering something they
+        // have said they do not want to see.
+        filter = QStringLiteral("n.nspname IN (%1)").arg(quoted.join(QStringLiteral(", ")));
+    }
+
+    return QStringLiteral(R"SQL(
+SELECT n.nspname AS schema_name,
+       c.relname AS relation_name,
+       a.attname AS column_name
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  LEFT JOIN pg_catalog.pg_attribute a
+         ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+   AND %1
+ ORDER BY n.nspname, c.relname, a.attnum
+)SQL")
+        .arg(filter);
+}
+
 QString columnsQuery(QStringView schema, QStringView relation) {
     return QStringLiteral(R"SQL(
 SELECT a.attname AS name,

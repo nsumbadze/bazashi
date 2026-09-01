@@ -80,3 +80,9 @@ bazashi_add_test(NAME tst_exportui LABEL gui
 bazashi_add_test(NAME tst_schematreedelegate LABEL gui
     SOURCES tst_schematreedelegate.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_completionui LABEL integration
+    SOURCES tst_completionui.cpp ../integration/PgTestFixture.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_include_directories(tst_completionui PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
+set_property(TEST tst_completionui APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

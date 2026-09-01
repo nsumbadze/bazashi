@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/SqlEditor.h"
 
+#include <QAbstractItemView>
+#include <QCompleter>
 #include <QFontDatabase>
 #include <QKeyEvent>
 #include <QPainter>
@@ -206,8 +208,35 @@ std::optional<core::QuerySourceSpan> SqlEditor::statementToRun() const {
     return span;
 }
 
+void SqlEditor::setCompleter(QCompleter* completer) {
+    m_completer = completer;
+}
+
 void SqlEditor::keyPressEvent(QKeyEvent* event) {
     const bool isReturn = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+
+    // While a suggestion list is open these keys belong to it. Handling them
+    // here as well would run the statement on the Return that was meant to
+    // accept a table name.
+    if (m_completer != nullptr && m_completer->popup() != nullptr &&
+        m_completer->popup()->isVisible()) {
+        switch (event->key()) {
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_Tab:
+        case Qt::Key_Backtab:
+            event->ignore();
+            return;
+        case Qt::Key_Escape:
+            // Closes the list and leaves the text alone -- it does not also
+            // cancel whatever the tab is running.
+            m_completer->popup()->hide();
+            event->accept();
+            return;
+        default:
+            break;
+        }
+    }
 
     if (isReturn && (event->modifiers() & Qt::ControlModifier) != 0) {
         emit runRequested();

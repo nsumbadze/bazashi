@@ -26,8 +26,9 @@ class QToolButton;
 class QTreeView;
 
 namespace bazashi::app {
+class CompletionCatalog;
 class Connection;
-}
+} // namespace bazashi::app
 
 namespace bazashi::ui {
 
@@ -222,6 +223,9 @@ private:
     QHash<QString, QAction*> m_actions;
 
     std::vector<app::Connection*> m_connections;
+    /// One catalog of suggestible names per connection, read once and reused
+    /// by every console on it -- the alternative is a catalog query per tab.
+    QHash<const app::Connection*, app::CompletionCatalog*> m_catalogs;
     std::unique_ptr<app::Connection> m_testConnection;
     app::WorkspaceStore m_workspace;
     std::unique_ptr<app::Settings> m_settings;

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 namespace bazashi::db::pg::introspect {
 
@@ -32,6 +33,13 @@ namespace bazashi::db::pg::introspect {
 
 /// Columns of one relation, with type, nullability and primary-key membership.
 [[nodiscard]] QString columnsQuery(QStringView schema, QStringView relation);
+
+/// Every relation and column the editor might suggest, in one query.
+///
+/// `schemas` narrows it to the connection's chosen set; empty means every
+/// non-system schema. Rows come back ordered by schema, relation and column
+/// position, so the catalog is built by walking them once.
+[[nodiscard]] QString completionQuery(const QStringList& schemas, bool includeSystemSchemas);
 
 /// The foreign keys leaving a relation, one row per referencing column.
 ///

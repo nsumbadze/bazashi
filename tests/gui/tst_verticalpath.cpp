@@ -20,6 +20,7 @@
 #include "support/TestSupport.h"
 #include "ui/MainWindow.h"
 #include "ui/QueryTab.h"
+#include "ui/ResultTableModel.h"
 #include "ui/SqlEditor.h"
 #include "ui/Theme.h"
 
@@ -84,9 +85,12 @@ void TestVerticalPath::ctrlReturnRunsTheStatementUnderTheCursor() {
 
     // The actual keystroke, through the editor, not a direct call to run().
     QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
-    QVERIFY(test::waitForCount(finished, 1, 20000));
+    // The tab's own execution: a connection also finishes catalog queries of
+    // its own, so counting results would take whichever landed first.
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QVERIFY(!finished.isEmpty());
 
-    const auto summary = finished.at(0).at(1).value<db::CommandSummary>();
+    const auto summary = finished.at(finished.size() - 1).at(1).value<db::CommandSummary>();
     QVERIFY2(summary.state == db::ResultState::Complete,
              qPrintable(summary.error.toDisplayString()));
 
@@ -115,8 +119,9 @@ void TestVerticalPath::escapeCancelsARunningStatement() {
     QTest::qWait(300);
     QTest::keyClick(tab->editor(), Qt::Key_Escape);
 
-    QVERIFY(test::waitForCount(finished, 1, 20000));
-    const auto summary = finished.at(0).at(1).value<db::CommandSummary>();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QVERIFY(!finished.isEmpty());
+    const auto summary = finished.at(finished.size() - 1).at(1).value<db::CommandSummary>();
     QCOMPARE(summary.state, db::ResultState::Cancelled);
     // From the server, not from the client giving up on the result.
     QCOMPARE(summary.error.sqlState(), QStringLiteral("57014"));
@@ -137,9 +142,10 @@ void TestVerticalPath::aSyntaxErrorPutsTheCaretOnTheOffendingToken() {
 
     QSignalSpy finished(connection, &app::Connection::resultFinished);
     QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
-    QVERIFY(test::waitForCount(finished, 1, 20000));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QVERIFY(!finished.isEmpty());
 
-    const auto summary = finished.at(0).at(1).value<db::CommandSummary>();
+    const auto summary = finished.at(finished.size() - 1).at(1).value<db::CommandSummary>();
     QCOMPARE(summary.state, db::ResultState::Failed);
     QCOMPARE(summary.error.sqlState(), QStringLiteral("42703"));
 
@@ -165,9 +171,8 @@ void TestVerticalPath::selectionWinsOverTheStatementUnderTheCursor() {
     cursor.setPosition(22, QTextCursor::KeepAnchor);
     tab->editor()->setTextCursor(cursor);
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
-    QVERIFY(test::waitForCount(finished, 1, 20000));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
 
     auto* view = tab->findChild<QTableView*>();
     QVERIFY(view != nullptr);
@@ -186,12 +191,15 @@ void TestVerticalPath::runningWithNoStatementSaysWhatToDo() {
     ui::QueryTab* tab = window.addQueryTab(connection);
     tab->setText(QStringLiteral("   \n  -- nothing but a comment\n"));
 
-    QSignalSpy finished(connection, &app::Connection::resultFinished);
     QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
 
     QTest::qWait(200);
-    QCOMPARE(finished.count(), 0);
+    // About the tab, not about the connection: a connection runs catalog
+    // queries of its own -- the schema tree's and the completion catalog's --
+    // so counting its results would be asserting that nothing else in the
+    // application was busy.
     QVERIFY(!tab->isRunning());
+    QVERIFY2(tab->resultModel()->columnCount() == 0, "nothing should have been executed");
 
     // The message is on the status strip, which is a child of the tab.
     bool foundAdvice = false;

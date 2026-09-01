@@ -8,6 +8,7 @@
 #include "core/Error.h"
 #include "core/QuerySourceSpan.h"
 
+class QCompleter;
 class QPaintEvent;
 class QResizeEvent;
 
@@ -35,6 +36,10 @@ public:
 
     void applyTheme();
 
+    /// Lets the editor stand aside while a completion popup is open: Enter,
+    /// Tab and Escape belong to the list then, not to the text.
+    void setCompleter(QCompleter* completer);
+
     [[nodiscard]] int lineNumberAreaWidth() const;
     void paintLineNumbers(QPaintEvent* event);
 
@@ -53,6 +58,7 @@ private:
 
     QWidget* m_lineNumberArea = nullptr;
     SqlHighlighter* m_highlighter = nullptr;
+    QCompleter* m_completer = nullptr;
     std::optional<core::SourceLocation> m_errorLocation;
 };
 

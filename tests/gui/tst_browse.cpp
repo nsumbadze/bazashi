@@ -529,7 +529,9 @@ void TestBrowse::theServersDatabasesCanBeListed() {
                              chunks.append(chunk);
                          }
                      });
-    QVERIFY(test::waitForCount(finished, 1, 20000));
+    // By id, not by count: a connection also finishes its own catalog
+    // queries, so "the first result" is whichever landed first.
+    QVERIFY(test::waitForResult(finished, id) >= 0);
 
     const QList<app::DatabaseInfo> databases = app::parseDatabases(chunks);
     QVERIFY2(!databases.isEmpty(), "the server should report at least one database");

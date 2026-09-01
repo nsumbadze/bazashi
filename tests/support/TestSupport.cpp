@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QRandomGenerator>
+#include <QTest>
 
 namespace bazashi::test {
 namespace {
@@ -135,6 +136,20 @@ bool SilentTcpServer::isListening() const {
 
 quint16 SilentTcpServer::port() const {
     return m_impl->server.serverPort();
+}
+
+int waitForResult(QSignalSpy& spy, quint64 executionId, int timeoutMs) {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (elapsed.elapsed() < timeoutMs) {
+        for (int index = 0; index < spy.size(); ++index) {
+            if (spy.at(index).at(0).toULongLong() == executionId) {
+                return index;
+            }
+        }
+        QTest::qWait(5);
+    }
+    return -1;
 }
 
 } // namespace bazashi::test

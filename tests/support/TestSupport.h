@@ -60,6 +60,15 @@ private:
 /// immediately, exactly as intended" into a test failure.
 [[nodiscard]] bool waitForCount(QSignalSpy& spy, int count, int timeoutMs = 10000);
 
+/// Waits for the resultFinished carrying `executionId`, and returns its index
+/// in the spy.
+///
+/// A connection emits resultFinished for its own catalog queries too -- schema
+/// loads, the completion catalog -- so "the first result" is whichever landed
+/// first, not the one the test started. Waiting on a count made every test
+/// here quietly depend on there being no other traffic.
+[[nodiscard]] int waitForResult(QSignalSpy& spy, quint64 executionId, int timeoutMs = 20000);
+
 } // namespace bazashi::test
 
 /// Entry point for an integration test binary.

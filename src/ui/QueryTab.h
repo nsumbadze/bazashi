@@ -11,13 +11,15 @@ class QPoint;
 class QSplitter;
 
 namespace bazashi::app {
+class CompletionCatalog;
 class Connection;
-}
+} // namespace bazashi::app
 
 namespace bazashi::ui {
 
 class ResultGrid;
 class ResultTableModel;
+class SqlCompleter;
 class SqlEditor;
 class StatusStrip;
 
@@ -56,6 +58,11 @@ public:
     /// setting lives.
     void setConfirmEveryWrite(bool confirm) { m_confirmEveryWrite = confirm; }
 
+    /// Gives the editor suggestions from this connection's catalog. Pushed in
+    /// rather than fetched, so a tab has no opinion about who owns the names.
+    void setCompletionCatalog(const app::CompletionCatalog& catalog);
+    [[nodiscard]] SqlCompleter* completer() const noexcept { return m_completer; }
+
 public slots:
     void run();
     void cancel();
@@ -81,6 +88,7 @@ private:
 
     app::Connection* m_connection = nullptr;
     SqlEditor* m_editor = nullptr;
+    SqlCompleter* m_completer = nullptr;
     ResultGrid* m_grid = nullptr;
     ResultTableModel* m_model = nullptr;
     StatusStrip* m_status = nullptr;

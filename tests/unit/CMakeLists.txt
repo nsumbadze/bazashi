@@ -76,3 +76,7 @@ bazashi_add_test(NAME tst_rowimport LABEL unit
 bazashi_add_test(NAME tst_dumprunner LABEL unit
     SOURCES tst_dumprunner.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_completion LABEL unit
+    SOURCES tst_completion.cpp
+    LIBS bazashi_core)

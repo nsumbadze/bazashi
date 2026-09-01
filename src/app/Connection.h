@@ -189,6 +189,10 @@ public:
 
     quint64 requestSchemas();
 
+    /// Every relation and column name, for the editor's suggestions. One query
+    /// on the metadata session, honouring the connection's chosen schemas.
+    quint64 requestCompletionCatalog();
+
     /// Every schema on the server, ignoring this connection's own choice.
     ///
     /// The picker has to offer the schemas that are currently hidden -- a

@@ -6,6 +6,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSplitter>
 #include <QVBoxLayout>
 
@@ -13,6 +14,7 @@
 #include "app/SafetyPolicy.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
+#include "ui/SqlCompleter.h"
 #include "ui/SqlEditor.h"
 #include "ui/StatusStrip.h"
 #include "ui/Theme.h"
@@ -196,6 +198,19 @@ void QueryTab::cancel() {
     }
     m_status->showCancelling();
     m_connection->cancel(m_executionId);
+}
+
+void QueryTab::setCompletionCatalog(const app::CompletionCatalog& catalog) {
+    if (m_completer != nullptr) {
+        return;
+    }
+    m_completer = new SqlCompleter(*m_editor, catalog, this);
+
+    // Ctrl+Space asks for the list outright, which is the habit from every
+    // other editor; typing opens it once there is enough to narrow by.
+    auto* request = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space), m_editor);
+    request->setContext(Qt::WidgetShortcut);
+    connect(request, &QShortcut::activated, this, [this] { m_completer->suggest(true); });
 }
 
 void QueryTab::showResultMenu(const QPoint& position) {

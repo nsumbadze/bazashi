@@ -218,3 +218,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 - pg_dump's password goes in a 0600 `PGPASSFILE`, never in argv and never in
   the environment: argv is world-readable through `ps`. `tst_dumprunner` checks
   both the permissions and that no argument contains the password.
+
+- A `Connection` emits `resultFinished` for its own catalog queries — the
+  schema tree's and the completion catalog's — as well as for user statements.
+  Anything reading it must filter by execution id; a test that waits for "the
+  first result" is asserting that nothing else in the application is busy, and
+  it breaks the day something else is. `test::waitForResult(spy, id)` exists
+  for this.

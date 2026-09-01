@@ -610,6 +610,11 @@ quint64 Connection::requestAllSchemas() {
     return executeMetadata(db::pg::introspect::schemasQuery(true));
 }
 
+quint64 Connection::requestCompletionCatalog() {
+    return executeMetadata(
+        db::pg::introspect::completionQuery(m_config.visibleSchemas, m_config.showSystemSchemas));
+}
+
 quint64 Connection::requestSchemas() {
     // Asked of the server rather than filtered afterwards: a connection set to
     // hide the system schemas should not pay to list them.

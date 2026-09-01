@@ -22,6 +22,7 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
+#include "app/CompletionCatalog.h"
 #include "app/Connection.h"
 #include "app/SecretStore.h"
 #include "bazashi/branding.h"
@@ -263,28 +264,32 @@ void MainWindow::registerCommands() {
                            .isEnabled = [this] { return selectedConnection() != nullptr; },
                            .invoke = [this] { editSelectedConnection(); }});
 
-    m_commands.add(Command{.id = QStringLiteral("connection.refresh"),
-                           .title = tr("Refresh schema"),
-                           .category = CommandCategory::Connection,
-                           .defaultShortcut = QStringLiteral("F5"),
-                           .alternateShortcuts = {},
-                           .isEnabled =
-                               [this] {
-                                   const app::Connection* connection = selectedConnection();
-                                   return connection != nullptr && connection->isOpen();
-                               },
-                           .invoke =
-                               [this] {
-                                   // The tree loads lazily and never re-asks,
-                                   // so a table created since a schema was
-                                   // expanded is invisible until a restart.
-                                   if (app::Connection* connection = selectedConnection()) {
-                                       m_schemaModel->refreshConnection(connection);
-                                       statusBar()->showMessage(
-                                           tr("Reloading %1\u2026").arg(connection->config().name),
-                                           4000);
-                                   }
-                               }});
+    m_commands.add(Command{
+        .id = QStringLiteral("connection.refresh"),
+        .title = tr("Refresh schema"),
+        .category = CommandCategory::Connection,
+        .defaultShortcut = QStringLiteral("F5"),
+        .alternateShortcuts = {},
+        .isEnabled =
+            [this] {
+                const app::Connection* connection = selectedConnection();
+                return connection != nullptr && connection->isOpen();
+            },
+        .invoke =
+            [this] {
+                // The tree loads lazily and never re-asks,
+                // so a table created since a schema was
+                // expanded is invisible until a restart.
+                if (app::Connection* connection = selectedConnection()) {
+                    m_schemaModel->refreshConnection(connection);
+                    if (app::CompletionCatalog* catalog = m_catalogs.value(connection, nullptr);
+                        catalog != nullptr) {
+                        catalog->refresh();
+                    }
+                    statusBar()->showMessage(
+                        tr("Reloading %1\u2026").arg(connection->config().name), 4000);
+                }
+            }});
 
     // Refresh reloads the schema of a connection that is up; this is for one
     // that is not. Without it a connection that dropped -- a laptop that slept,
@@ -1110,6 +1115,16 @@ void MainWindow::closeCurrentTab() {
 }
 
 void MainWindow::wireConnection(app::Connection* connection) {
+    // Read once the connection is up, and again whenever the schema is
+    // refreshed -- the same moment a user would expect a table they just
+    // created to start being offered.
+    auto* catalog = new app::CompletionCatalog(*connection, this);
+    m_catalogs.insert(connection, catalog);
+    connect(connection, &app::Connection::opened, catalog, [catalog] { catalog->refresh(); });
+    if (connection->isOpen()) {
+        catalog->refresh();
+    }
+
     // Commit and Roll back become available the moment the server says a
     // transaction is open, on every tab of this connection.
     connect(connection,
@@ -1737,6 +1752,10 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
 
     if (m_settings != nullptr) {
         tab->setConfirmEveryWrite(m_settings->confirmEveryWrite());
+    }
+    if (app::CompletionCatalog* catalog = m_catalogs.value(connection, nullptr);
+        catalog != nullptr) {
+        tab->setCompletionCatalog(*catalog);
     }
 
     // While a statement runs, Run must be unavailable and Cancel available.
