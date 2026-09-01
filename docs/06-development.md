@@ -88,7 +88,28 @@ workspace and keyring entries are not read and not modified.
 tools/format.sh            # apply clang-format in place
 tools/format.sh --check    # verify only — this is what CI runs
 tools/tidy.sh              # clang-tidy over compile_commands.json
+tools/qt-compat.sh         # reject Qt APIs newer than the supported minimum
 ```
+
+## Before pushing
+
+```
+tools/check.sh
+```
+
+One command for every gate CI has, with a real exit status. It runs the
+formatter, the Qt-API check, both builds, clang-tidy, and the unit and GUI
+suites; with `BAZASHI_TEST_PG_DSN` set it adds the integration and performance
+suites and a **headless rehearsal** — the same tests with no fonts and no
+session bus, which is the environment CI actually has and where several tests
+that quietly assumed a desktop have failed. Set `BAZASHI_TEST_PG13_DSN` as well
+to run the integration suite against the oldest supported server.
+
+Anything it cannot run is reported as *skipped*, never as passed. That
+distinction is the whole point: the habit this replaces was a shell pipeline
+ending in an unconditional `echo ok`, which reported a clean build while the
+`-Werror` job had been broken for two commits.
+
 
 ## Supported versions
 

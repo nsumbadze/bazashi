@@ -270,3 +270,9 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   case it misses, so the other tests cannot be read as a completeness claim.
   The real answer is that history can be turned off and cleared, and the
   preferences and the dialog both say so.
+
+- Run `tools/check.sh` before pushing. It is every gate CI has, with a real
+  exit status, and it names what it skipped rather than passing it. Do not
+  hand-roll a pipeline of greps for this: the habit it replaces ended in an
+  unconditional `echo ok` and reported a clean build while the `-Werror` job
+  had been failing for two commits.

@@ -29,6 +29,9 @@ optionally libsecret for keyring storage.
 cmake --preset dev
 cmake --build --preset dev
 ctest --preset dev -L unit
+
+# Everything CI checks, in one command
+tools/check.sh
 ```
 
 Full setup instructions for Arch/Omarchy: [`docs/06-development.md`](docs/06-development.md).
