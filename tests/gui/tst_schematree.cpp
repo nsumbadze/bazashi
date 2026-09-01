@@ -39,6 +39,7 @@ private slots:
     void modelSatisfiesTheItemModelContract();
     void aConnectionThatIsNotOpenSaysSoOnItsRow();
     void onlyTheChosenSchemasAreListed();
+    void refreshingReloadsTheBranchesThatWereOpen();
 
 private:
     /// Expands a node and waits for its children. Not [[nodiscard]]: half the
@@ -113,6 +114,48 @@ void TestSchemaTree::onlyTheChosenSchemasAreListed() {
     m_connection->applyConfig(narrowed);
     m_model->refreshConnection(m_connection.get());
     QCOMPARE(m_model->rowCount(expandAndWait(m_model->index(0, 0))), total);
+}
+
+void TestSchemaTree::refreshingReloadsTheBranchesThatWereOpen() {
+    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    QModelIndex schema;
+    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+        if (m_model->data(candidate, Qt::DisplayRole).toString() == QStringLiteral("app")) {
+            schema = candidate;
+            break;
+        }
+    }
+    QVERIFY(schema.isValid());
+    expandAndWait(schema);
+    const int relations = m_model->rowCount(schema);
+    QVERIFY(relations > 0);
+
+    // Nothing is expanded from here on. The view only fetches on expand, and
+    // the connection node is already expanded -- so a refresh that merely
+    // emptied the tree left the user looking at nothing with no way to get it
+    // back short of collapsing the branch by hand.
+    m_model->refreshConnection(m_connection.get());
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto settled = [this] {
+        const QModelIndex root = m_model->index(0, 0);
+        if (m_model->rowCount(root) == 0) {
+            return false;
+        }
+        for (int row = 0; row < m_model->rowCount(root); ++row) {
+            const QModelIndex child = m_model->index(row, 0, root);
+            if (m_model->data(child, Qt::DisplayRole).toString() == QStringLiteral("app")) {
+                return m_model->rowCount(child) > 0;
+            }
+        }
+        return false;
+    };
+    while (!settled() && elapsed.elapsed() < 20000) {
+        QTest::qWait(10);
+    }
+    QVERIFY2(settled(), "a refresh must reload the branches that were open");
 }
 
 QModelIndex TestSchemaTree::expandAndWait(const QModelIndex& index, int timeoutMs) {

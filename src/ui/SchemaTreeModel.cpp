@@ -80,12 +80,36 @@ void SchemaTreeModel::removeConnection(app::Connection* connection) {
     }
 }
 
+QStringList SchemaTreeModel::pathOf(const Node* node) {
+    QStringList path;
+    for (const Node* walk = node; walk != nullptr && walk->kind != NodeKind::Connection;
+         walk = walk->parent) {
+        path.prepend(walk->name);
+    }
+    return path;
+}
+
+void SchemaTreeModel::collectLoadedPaths(const Node* node, QList<QStringList>& paths) {
+    for (const std::unique_ptr<Node>& child : node->children) {
+        if (child->loaded) {
+            paths.append(pathOf(child.get()));
+            collectLoadedPaths(child.get(), paths);
+        }
+    }
+}
+
 void SchemaTreeModel::refreshConnection(app::Connection* connection) {
     for (std::size_t row = 0; row < m_root->children.size(); ++row) {
         Node* node = m_root->children[row].get();
         if (node->connection != connection) {
             continue;
         }
+
+        // Remembered before the nodes are destroyed: after the clear there is
+        // nothing left to ask which branches the user had open, and a refresh
+        // that collapses the tree is a refresh that loses their place.
+        m_reopening.clear();
+        collectLoadedPaths(node, m_reopening);
 
         const QModelIndex index = createIndex(static_cast<int>(row), 0, node);
         if (!node->children.empty()) {
@@ -99,6 +123,12 @@ void SchemaTreeModel::refreshConnection(app::Connection* connection) {
         }
         node->loaded = false;
         node->loading = false;
+
+        // Started here rather than left to the view. The connection node is
+        // still expanded, and an expanded node is never asked to fetch again --
+        // so without this, Refresh emptied the tree and nothing refilled it
+        // until the user collapsed and reopened the branch by hand.
+        startLoad(node);
         return;
     }
 }
@@ -366,6 +396,18 @@ void SchemaTreeModel::applyLoad(Node* node, const QList<db::ResultChunkPtr>& chu
     beginInsertRows(parentIndex, 0, static_cast<int>(children.size()) - 1);
     node->children = std::move(children);
     endInsertRows();
+
+    // A refresh remembered which branches were open. Now that this level
+    // exists again, the ones on the list are loaded too, so the tree comes
+    // back the way the user left it instead of collapsed to one row.
+    if (m_reopening.isEmpty()) {
+        return;
+    }
+    for (const std::unique_ptr<Node>& child : node->children) {
+        if (m_reopening.contains(pathOf(child.get()))) {
+            startLoad(child.get());
+        }
+    }
 }
 
 QModelIndex SchemaTreeModel::index(int row, int column, const QModelIndex& parent) const {

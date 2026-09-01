@@ -122,6 +122,13 @@ private:
     [[nodiscard]] QModelIndex indexFor(Node* node) const;
     void wireConnection(app::Connection* connection);
     void startLoad(Node* node);
+    /// The names from the connection node down to `node`, which is how a
+    /// branch is identified across a refresh: the Node pointers are destroyed
+    /// and rebuilt, so nothing else survives.
+    [[nodiscard]] static QStringList pathOf(const Node* node);
+    /// Collects the branches that had finished loading, so a refresh can put
+    /// the tree back the way the user left it.
+    static void collectLoadedPaths(const Node* node, QList<QStringList>& paths);
     void applyLoad(Node* node, const QList<db::ResultChunkPtr>& chunks);
 
     /// Drops pending loads aimed at anything inside a subtree that is about to
@@ -131,6 +138,14 @@ private:
 
     std::unique_ptr<Node> m_root;
     QHash<quint64, PendingLoad> m_pending;
+
+    /// Branches to load again as their parents come back during a refresh.
+    ///
+    /// A refresh that only emptied the tree left the user looking at a
+    /// connection with nothing under it and no sign that anything had
+    /// happened -- the view only fetches on expand, and the node was already
+    /// expanded.
+    QList<QStringList> m_reopening;
     int m_catalogQueryCount = 0;
 };
 
