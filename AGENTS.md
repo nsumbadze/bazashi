@@ -225,3 +225,11 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   first result" is asserting that nothing else in the application is busy, and
   it breaks the day something else is. `test::waitForResult(spy, id)` exists
   for this.
+
+- A Qt Test method only runs if it is declared under `private slots:`. Put one
+  under `private:` and it compiles, links, and never executes — the suite goes
+  green having skipped it silently. Check the reported test count, not the
+  colour.
+- Raw string literals holding SQL or JSON need a delimiter: `R"JSON(...)JSON"`.
+  A plain `R"(...)"` is closed early by the `)"` in something as ordinary as
+  `"Filter": "(status = 'open'::text)"`.

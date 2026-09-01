@@ -502,6 +502,38 @@ void MainWindow::registerCommands() {
                                },
                            .invoke = [this] { runCurrentTab(); }});
 
+    const auto canExplain = [this] {
+        const QueryTab* tab = currentTab();
+        return tab != nullptr && tab->connection() != nullptr && !tab->isRunning();
+    };
+
+    m_commands.add(Command{.id = QStringLiteral("query.explain"),
+                           .title = tr("Explain statement"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+X"),
+                           .alternateShortcuts = {},
+                           .isEnabled = canExplain,
+                           .invoke = [this] {
+                               if (QueryTab* tab = currentTab()) {
+                                   tab->explain(false);
+                               }
+                           }});
+
+    // A separate command rather than a checkbox on the first: ANALYZE runs the
+    // statement, and on a DELETE that is a DELETE. Two entries mean the
+    // dangerous one is chosen deliberately and can never be the default.
+    m_commands.add(Command{.id = QStringLiteral("query.explainAnalyze"),
+                           .title = tr("Explain analyze — runs the statement"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Alt+X"),
+                           .alternateShortcuts = {},
+                           .isEnabled = canExplain,
+                           .invoke = [this] {
+                               if (QueryTab* tab = currentTab()) {
+                                   tab->explain(true);
+                               }
+                           }});
+
     m_commands.add(Command{.id = QStringLiteral("query.cancel"),
                            .title = tr("Cancel"),
                            .category = CommandCategory::Query,

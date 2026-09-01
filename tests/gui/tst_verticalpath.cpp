@@ -16,9 +16,11 @@
 
 #include "../integration/PgTestFixture.h"
 #include "app/Connection.h"
+#include "app/SafetyPolicy.h"
 #include "core/Error.h"
 #include "support/TestSupport.h"
 #include "ui/MainWindow.h"
+#include "ui/PlanView.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SqlEditor.h"
@@ -39,6 +41,8 @@ private slots:
     void runningWithNoStatementSaysWhatToDo();
     void productionConnectionsAreVisiblyMarked();
     void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
+    void explainShowsAPlanInsteadOfTheGrid();
+    void explainAnalyzeOnAWriteAsksFirst();
 
 private:
     [[nodiscard]] app::Connection* openConnection(ui::MainWindow& window,
@@ -285,6 +289,66 @@ void TestVerticalPath::anOpenTransactionIsVisibleOnEveryTabOfItsConnection() {
     QVERIFY(test::waitForCount(changed, 2, 20000));
     QCOMPARE(connection->transactionState(), db::TransactionState::Idle);
     QVERIFY(!window.commands().isEnabled(QStringLiteral("query.commit")));
+}
+
+void TestVerticalPath::explainShowsAPlanInsteadOfTheGrid() {
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    tab->setText(QStringLiteral("SELECT * FROM app.customer WHERE id > 0"));
+    tab->setCursorPosition(0);
+
+    QVERIFY(window.commands().invoke(QStringLiteral("query.explain")));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+
+    auto* plan = tab->findChild<ui::PlanView*>();
+    QVERIFY(plan != nullptr);
+
+    const QStringList rows = plan->rowsForTesting();
+    QVERIFY2(!rows.isEmpty(), "an EXPLAIN that returned nothing is an EXPLAIN that failed");
+    QVERIFY2(rows.first().contains(QStringLiteral("Scan")), qPrintable(rows.join(u'\n')));
+    QVERIFY2(rows.first().contains(QStringLiteral("customer")),
+             "the plan should name what it is scanning");
+
+    // The grid gives way rather than sitting there with a stale result beside
+    // a fresh plan.
+    auto* view = tab->findChild<QTableView*>();
+    QVERIFY(view != nullptr);
+    QVERIFY(view->isHidden());
+
+    // And running again brings it back.
+    QVERIFY(window.commands().invoke(QStringLiteral("query.run")));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QVERIFY(!view->isHidden());
+    QVERIFY(plan->isHidden());
+}
+
+void TestVerticalPath::explainAnalyzeOnAWriteAsksFirst() {
+    // EXPLAIN ANALYZE DELETE is a DELETE. It goes through the same
+    // confirmation as running the statement would, which is the whole reason
+    // the wrapped text is what gets evaluated rather than the original.
+    ui::MainWindow window;
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    const app::SafetyDecision decision = app::SafetyPolicy::evaluate(
+        connection->config(),
+        QStringLiteral("EXPLAIN (FORMAT JSON, VERBOSE false, ANALYZE, BUFFERS)\n"
+                       "DELETE FROM app.customer"),
+        false);
+    QVERIFY2(decision.requiresConfirmation,
+             "EXPLAIN ANALYZE on a DELETE must be confirmed like the DELETE it is");
+
+    // While the plain form changes nothing and must not nag.
+    const app::SafetyDecision planOnly = app::SafetyPolicy::evaluate(
+        connection->config(),
+        QStringLiteral("EXPLAIN (FORMAT JSON, VERBOSE false)\nDELETE FROM app.customer"),
+        false);
+    QVERIFY(!planOnly.requiresConfirmation);
 }
 
 int main(int argc, char** argv) {

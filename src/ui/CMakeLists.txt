@@ -14,6 +14,7 @@ add_library(bazashi_ui STATIC
     ExportRunner.cpp
     ImportDialog.cpp
     ModalDismiss.cpp
+    PlanView.cpp
     QueryTab.cpp
     ResultGrid.cpp
     ResultTableModel.cpp

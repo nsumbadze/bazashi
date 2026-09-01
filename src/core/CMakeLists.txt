@@ -10,6 +10,7 @@ add_library(bazashi_core STATIC
     QuerySourceSpan.cpp
     sql/Classifier.cpp
     sql/Completion.cpp
+    sql/ExplainPlan.cpp
     sql/Splitter.cpp
     Error.cpp
 )

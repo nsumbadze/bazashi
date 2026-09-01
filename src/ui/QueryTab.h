@@ -17,6 +17,7 @@ class Connection;
 
 namespace bazashi::ui {
 
+class PlanView;
 class ResultGrid;
 class ResultTableModel;
 class SqlCompleter;
@@ -65,6 +66,10 @@ public:
 
 public slots:
     void run();
+    /// Runs EXPLAIN over the statement under the cursor and shows the plan in
+    /// place of the grid. `analyze` actually executes it, which is why the
+    /// safety policy treats it as a write.
+    void explain(bool analyze);
     void cancel();
 
 signals:
@@ -90,11 +95,17 @@ private:
     SqlEditor* m_editor = nullptr;
     SqlCompleter* m_completer = nullptr;
     ResultGrid* m_grid = nullptr;
+    PlanView* m_plan = nullptr;
     ResultTableModel* m_model = nullptr;
     StatusStrip* m_status = nullptr;
     QSplitter* m_splitter = nullptr;
 
     bool m_confirmEveryWrite = false;
+    /// Set while an EXPLAIN is in flight, so its single JSON row is read as a
+    /// plan rather than shown as a one-cell result.
+    bool m_explaining = false;
+    QString m_planJson;
+
     quint64 m_executionId = 0;
     core::QuerySourceSpan m_span;
 };

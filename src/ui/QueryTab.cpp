@@ -12,6 +12,8 @@
 
 #include "app/Connection.h"
 #include "app/SafetyPolicy.h"
+#include "core/sql/ExplainPlan.h"
+#include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SqlCompleter.h"
@@ -35,9 +37,22 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_grid, &QWidget::customContextMenuRequested, this, &QueryTab::showResultMenu);
 
+    // The plan takes the grid's place rather than sitting beside it: they
+    // answer the same question about the same statement, and showing both
+    // leaves the user reading a stale grid next to a fresh plan.
+    m_plan = new PlanView(this);
+    m_plan->hide();
+
+    auto* results = new QWidget(this);
+    auto* resultsLayout = new QVBoxLayout(results);
+    resultsLayout->setContentsMargins(0, 0, 0, 0);
+    resultsLayout->setSpacing(0);
+    resultsLayout->addWidget(m_grid, 1);
+    resultsLayout->addWidget(m_plan, 1);
+
     m_splitter = new QSplitter(Qt::Vertical, this);
     m_splitter->addWidget(m_editor);
-    m_splitter->addWidget(m_grid);
+    m_splitter->addWidget(results);
     m_splitter->setStretchFactor(0, 2);
     m_splitter->setStretchFactor(1, 3);
     m_splitter->setChildrenCollapsible(false);
@@ -148,6 +163,48 @@ bool QueryTab::confirmDangerousStatement(const app::SafetyDecision& decision, co
     return box.clickedButton() == go;
 }
 
+void QueryTab::explain(bool analyze) {
+    if (m_connection == nullptr || !m_connection->isOpen() || m_executionId != 0) {
+        return;
+    }
+
+    const auto span = m_editor->statementToRun();
+    if (!span.has_value()) {
+        db::CommandSummary summary;
+        summary.state = db::ResultState::Failed;
+        summary.error =
+            core::Error(core::ErrorKind::Config, tr("There is no statement to explain."))
+                .withNextAction(tr("Type a statement, or select the text to run."));
+        m_status->showResult(summary, 0);
+        return;
+    }
+
+    // ANALYZE runs the statement. On a DELETE that is a DELETE, so it goes
+    // through exactly the same confirmation as running it would -- which is
+    // what app::SafetyPolicy already decides, given the wrapped text.
+    const QString wrapped =
+        QStringLiteral("EXPLAIN (FORMAT JSON, VERBOSE false%1)\n%2")
+            .arg(analyze ? QStringLiteral(", ANALYZE, BUFFERS") : QString(), span->submittedText);
+
+    const app::SafetyDecision safety =
+        app::SafetyPolicy::evaluate(m_connection->config(), wrapped, m_confirmEveryWrite);
+    if (safety.requiresConfirmation && !confirmDangerousStatement(safety, wrapped)) {
+        return;
+    }
+
+    m_editor->clearErrorMarker();
+    m_span = *span;
+    m_model->clear();
+    m_planJson.clear();
+    m_explaining = true;
+
+    core::QuerySourceSpan sent = m_span;
+    sent.submittedText = wrapped;
+    m_executionId = m_connection->execute(wrapped, sent);
+    m_status->showRunning();
+    emit runningChanged(true);
+}
+
 void QueryTab::run() {
     if (m_connection == nullptr || !m_connection->isOpen()) {
         db::CommandSummary summary;
@@ -186,6 +243,9 @@ void QueryTab::run() {
     m_span = *span;
     m_model->clear();
     m_grid->resetFitState();
+    m_explaining = false;
+    m_plan->hide();
+    m_grid->show();
 
     m_executionId = m_connection->execute(m_span.submittedText, m_span);
     m_status->showRunning();
@@ -245,6 +305,16 @@ void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>&
 }
 
 void QueryTab::onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk) {
+    if (m_explaining && executionId == m_executionId) {
+        // EXPLAIN (FORMAT JSON) answers with one row and one column. Kept as
+        // text rather than shown, because a plan in a grid cell is a plan
+        // nobody can read.
+        for (int row = 0; row < chunk->rowCount(); ++row) {
+            m_planJson += chunk->value(row, 0).text;
+        }
+        return;
+    }
+
     if (executionId != m_executionId) {
         return;
     }
@@ -255,6 +325,27 @@ void QueryTab::onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk)
 }
 
 void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& summary) {
+    if (m_explaining && executionId == m_executionId) {
+        m_explaining = false;
+        m_executionId = 0;
+        emit runningChanged(false);
+        m_status->showResult(summary, 0);
+
+        if (summary.error.isError()) {
+            // The statement failed to plan at all -- a missing column, a
+            // syntax error. That is the editor's business, not the plan view's.
+            m_plan->hide();
+            m_grid->show();
+            return;
+        }
+
+        m_grid->hide();
+        m_plan->show(core::sql::parseExplainJson(m_planJson.toUtf8()));
+        m_plan->QWidget::show();
+        m_plan->applyTheme();
+        return;
+    }
+
     if (executionId != m_executionId) {
         return;
     }
