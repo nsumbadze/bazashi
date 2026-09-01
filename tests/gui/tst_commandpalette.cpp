@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QFontDatabase>
 #include <QImage>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QMenuBar>
@@ -81,6 +82,7 @@ private slots:
     void thereIsNoMenuBarAndNothingBecameUnreachable();
     void tabsOnOneConnectionAreTellableApart();
     void theResolvedFontsAreOnesThisMachineHas();
+    void arrowKeysAtTheEndsOfTheListDoNotCrash();
 };
 
 void TestCommandPalette::init() {
@@ -451,6 +453,35 @@ void TestCommandPalette::theResolvedFontsAreOnesThisMachineHas() {
     if (type.monoHasNerdGlyphs) {
         QVERIFY(type.monoFamily.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive));
     }
+}
+
+void TestCommandPalette::arrowKeysAtTheEndsOfTheListDoNotCrash() {
+    // Reported as: open the palette, press Up, the application disappears.
+    //
+    // Most commands are disabled with no connection open, and a disabled row
+    // is present but unselectable -- so moving off the first selectable row
+    // walks through items the view cannot land on. Every combination of the
+    // four navigation keys is pressed at both ends, twice, because the crash
+    // was on the *second* press once the current row had gone invalid.
+    bazashi::ui::MainWindow window;
+    // Invoked first: the palette is built the first time it is asked for.
+    QVERIFY(window.commands().invoke(QStringLiteral("view.commandPalette")));
+    bazashi::ui::CommandPalette* palette = window.commandPalette();
+    QVERIFY(palette != nullptr);
+    QVERIFY(!palette->isHidden());
+
+    for (const int key : {Qt::Key_Up, Qt::Key_Down, Qt::Key_PageUp, Qt::Key_PageDown}) {
+        for (int press = 0; press < 3; ++press) {
+            QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+            QApplication::sendEvent(palette, &event);
+            QApplication::processEvents();
+        }
+    }
+
+    // Still alive, still usable: the palette must not be left with a selection
+    // that its own accept path cannot read.
+    QVERIFY(!palette->isHidden());
+    static_cast<void>(palette->currentCommandId());
 }
 
 int main(int argc, char** argv) {

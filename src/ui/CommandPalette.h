@@ -57,6 +57,9 @@ private:
     void rebuild();
     void applySearchColours();
     void selectFirstEnabled();
+    /// Moves the highlight by `delta` rows, skipping commands that cannot run
+    /// and stopping at the ends.
+    void moveSelection(int delta);
 
     app::CommandRegistry& m_registry;
     QLineEdit* m_search = nullptr;

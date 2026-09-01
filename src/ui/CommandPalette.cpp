@@ -372,6 +372,48 @@ bool CommandPalette::acceptCurrent() {
     return m_registry.invoke(id);
 }
 
+void CommandPalette::moveSelection(int delta) {
+    // Moved here rather than forwarded to the list.
+    //
+    // This used to be QApplication::sendEvent(m_list, event). When the list had
+    // nowhere to go -- Up on the first row, with only unselectable rows above
+    // it -- it ignored the key, Qt propagated the event back up to this dialog,
+    // and keyPressEvent forwarded it to the list again. That is an infinite
+    // loop, and it took the application down with a stack overflow rather than
+    // an error anyone could read.
+    const int count = m_list->count();
+    if (count == 0 || delta == 0) {
+        return;
+    }
+
+    const int step = delta > 0 ? 1 : -1;
+    int row = m_list->currentRow();
+    if (row < 0) {
+        row = step > 0 ? -1 : count;
+    }
+
+    for (int remaining = qAbs(delta); remaining > 0; --remaining) {
+        int candidate = row + step;
+        // Disabled commands are shown but cannot be run, so navigation walks
+        // past them rather than landing on one.
+        while (candidate >= 0 && candidate < count &&
+               !m_list->item(candidate)->data(kEnabledRole).toBool()) {
+            candidate += step;
+        }
+        if (candidate < 0 || candidate >= count) {
+            // At the end. Stopping is the whole point: there is nothing above
+            // the first row, and pretending otherwise is what crashed.
+            break;
+        }
+        row = candidate;
+    }
+
+    if (row >= 0 && row < count) {
+        m_list->setCurrentRow(row);
+        m_list->scrollToItem(m_list->item(row));
+    }
+}
+
 void CommandPalette::keyPressEvent(QKeyEvent* event) {
     switch (event->key()) {
     case Qt::Key_Escape:
@@ -382,12 +424,16 @@ void CommandPalette::keyPressEvent(QKeyEvent* event) {
         acceptCurrent();
         return;
     case Qt::Key_Down:
+        moveSelection(1);
+        return;
     case Qt::Key_Up:
+        moveSelection(-1);
+        return;
     case Qt::Key_PageDown:
+        moveSelection(qMax(1, m_list->height() / qMax(1, m_list->sizeHintForRow(0))));
+        return;
     case Qt::Key_PageUp:
-        // Forwarded so the arrow keys move the list while the caret stays in
-        // the search field, which is where the user is typing.
-        QApplication::sendEvent(m_list, event);
+        moveSelection(-qMax(1, m_list->height() / qMax(1, m_list->sizeHintForRow(0))));
         return;
     default:
         break;
