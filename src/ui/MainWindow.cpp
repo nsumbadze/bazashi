@@ -36,6 +36,7 @@
 #include "ui/HeaderBar.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
+#include "ui/SchemaPicker.h"
 #include "ui/SchemaTreeDelegate.h"
 #include "ui/SchemaTreeModel.h"
 #include "ui/SettingsDialog.h"
@@ -293,6 +294,18 @@ void MainWindow::registerCommands() {
                                    return connection != nullptr && connection->isOpen();
                                },
                            .invoke = [this] { openMoreDatabases(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("connection.schemas"),
+                           .title = tr("Schemas to show\u2026"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && connection->isOpen();
+                               },
+                           .invoke = [this] { chooseSchemas(); }});
 
     m_commands.add(Command{.id = QStringLiteral("connection.remove"),
                            .title = tr("Remove connection…"),
@@ -963,6 +976,51 @@ bool MainWindow::filterSidebarNode(const QModelIndex& index,
     return showEverything || descendantMatched;
 }
 
+void MainWindow::chooseSchemas() {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr || !connection->isOpen()) {
+        return;
+    }
+
+    SchemaPicker picker(*connection, this);
+    if (picker.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    db::ConnectionConfig config = connection->config();
+    const QStringList chosen = picker.chosen();
+    const bool showSystem = picker.showSystemSchemas();
+    if (config.visibleSchemas == chosen && config.showSystemSchemas == showSystem) {
+        return;
+    }
+
+    config.visibleSchemas = chosen;
+    config.showSystemSchemas = showSystem;
+    connection->applyConfig(config);
+
+    // The tree was built from the old choice, so it has to be read again. No
+    // reconnect: which schemas are listed is a question about the sidebar, not
+    // about the session.
+    m_schemaModel->refreshConnection(connection);
+
+    if (m_workspaceUsable) {
+        int order = 0;
+        for (const app::Connection* existing : m_connections) {
+            if (existing == connection) {
+                break;
+            }
+            ++order;
+        }
+        if (!m_workspace.saveConnection(connection->config(), order)) {
+            QMessageBox::warning(this,
+                                 tr("Choice not saved"),
+                                 tr("The sidebar was updated for this session, but the choice "
+                                    "could not be written to the workspace: %1")
+                                     .arg(m_workspace.lastError()));
+        }
+    }
+}
+
 void MainWindow::showSidebarMenu(const QPoint& position) {
     const QModelIndex index = m_sidebar->indexAt(position);
     if (index.isValid()) {
@@ -1004,6 +1062,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     addCommand(QStringLiteral("connection.refresh"));
     addCommand(QStringLiteral("connection.reconnect"));
     addCommand(QStringLiteral("connection.databases"));
+    addCommand(QStringLiteral("connection.schemas"));
     addCommand(QStringLiteral("connection.properties"));
     addCommand(QStringLiteral("connection.remove"));
 

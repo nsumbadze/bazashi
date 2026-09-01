@@ -34,6 +34,7 @@ class CommandPalette;
 class ConnectionDialog;
 class DatabasePicker;
 class EmptyState;
+class SchemaPicker;
 class SettingsDialog;
 class TableTab;
 class HeaderBar;
@@ -118,6 +119,8 @@ public slots:
     void reconnect(app::Connection* connection);
     /// Opens further databases from the selected connection's server.
     void openMoreDatabases();
+    /// Chooses which of the server's schemas the sidebar lists.
+    void chooseSchemas();
     void showCommandPalette();
     /// Reveals the sidebar's filter box and puts the cursor in it.
     void focusSidebarFilter();

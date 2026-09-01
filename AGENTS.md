@@ -188,3 +188,15 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   line, so a two-gigabyte file costs one batch of memory and a failure leaves
   the table exactly as it was. Proven by mutating the ROLLBACK to a COMMIT and
   watching `tst_import` fail.
+
+- Dialog buttons carry a `primary` property on the one action the dialog exists
+  to perform; everything else gets `setAutoDefault(false)`. Before this, the
+  accent outline marked whichever button had focus, so tabbing to Cancel made
+  Cancel look like the action.
+- A new console follows `selectedConnection()` — sidebar first, then the tab in
+  front of *either* kind. Asking only for the current `QueryTab` falls through
+  to `m_connections.front()` whenever a browse tab is in front, which opens the
+  console on the wrong data source.
+- Which schemas a connection lists is a fact about that connection (workspace
+  migration 4), not a view setting. An empty list means *all* of them; a picker
+  that can empty the sidebar is one that eventually will.

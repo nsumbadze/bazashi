@@ -508,6 +508,8 @@ QTreeView::branch:has-children:!has-siblings:closed,
 QTreeView::branch:closed:has-children:has-siblings { image: url("%7"); }
 QTreeView::branch:open:has-children:!has-siblings,
 QTreeView::branch:open:has-children:has-siblings { image: url("%1"); }
+QTabBar::close-button { image: url("%8"); width: 14px; height: 14px; }
+QTabBar::close-button:hover { image: url("%9"); }
 )")
                      .arg(asset("arrow-down.png"),
                           asset("arrow-down-hover.png"),
@@ -515,7 +517,9 @@ QTreeView::branch:open:has-children:has-siblings { image: url("%1"); }
                           asset("arrow-up-hover.png"),
                           asset("check-off.png"),
                           asset("check-on.png"),
-                          asset("arrow-right.png"));
+                          asset("arrow-right.png"),
+                          asset("tab-close.png"),
+                          asset("tab-close-hover.png"));
     }
 
     // Flat and dense on purpose: no rounded corners, no gradients, 1px

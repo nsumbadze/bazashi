@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 
 #include <chrono>
 #include <cstdint>
@@ -87,6 +88,17 @@ struct ConnectionConfig {
     /// and kept here rather than in a UI-side map so it travels with the
     /// connection into the workspace like everything else describing it.
     QString icon;
+
+    /// Which schemas the sidebar lists for this connection.
+    ///
+    /// Empty means "every non-system schema", which is what a new connection
+    /// wants and what most stay on. A server with three hundred schemas is a
+    /// server whose tree is useless until this is set, so it travels with the
+    /// connection into the workspace like everything else describing it.
+    QStringList visibleSchemas;
+
+    /// List pg_catalog and information_schema alongside the rest.
+    bool showSystemSchemas = false;
 
     /// Enforced at the session level and re-asserted before every execution.
     /// Defence in depth, not a guarantee -- only a read-only database role is

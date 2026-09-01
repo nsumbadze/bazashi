@@ -14,6 +14,7 @@ add_library(bazashi_ui STATIC
     QueryTab.cpp
     ResultGrid.cpp
     ResultTableModel.cpp
+    SchemaPicker.cpp
     SchemaTreeDelegate.cpp
     SchemaTreeModel.cpp
     SettingsDialog.cpp

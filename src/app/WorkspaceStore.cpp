@@ -6,6 +6,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonValue>
 #include <QStandardPaths>
 
 #include <sqlite3.h>
@@ -38,6 +41,40 @@ QString nextActionFor(WorkspaceOutcome outcome, const QString& backupPath) {
     return {};
 }
 
+/// The visible-schema list, as JSON.
+///
+/// A schema name is a PostgreSQL identifier and a quoted one can hold a comma,
+/// a newline, or whatever else a delimited format would have chosen as its
+/// separator. Anything that is not a JSON array of strings decodes to an empty
+/// list, which means "show them all" -- the safe reading of a corrupt value.
+QString encodeSchemaList(const QStringList& schemas) {
+    if (schemas.isEmpty()) {
+        return {};
+    }
+    QJsonArray array;
+    for (const QString& schema : schemas) {
+        array.append(schema);
+    }
+    return QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+
+QStringList decodeSchemaList(const QString& text) {
+    if (text.isEmpty()) {
+        return {};
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(text.toUtf8());
+    if (!document.isArray()) {
+        return {};
+    }
+    QStringList schemas;
+    for (const auto& value : document.array()) {
+        if (value.isString()) {
+            schemas.append(value.toString());
+        }
+    }
+    return schemas;
+}
+
 QString nowIso() {
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 }
@@ -48,6 +85,16 @@ QString nowIso() {
 /// omission to be filled in later -- credentials live in the Secret Service,
 /// and this file is meant to be safe to copy, back up and paste into a bug
 /// report.
+/// Which schemas a connection shows, and whether the system ones are listed.
+///
+/// The list is JSON rather than a delimited string: a schema name is a
+/// PostgreSQL identifier, and a quoted one may contain a comma, a newline or
+/// anything else that would have been picked as a separator.
+constexpr const char* kMigration4 = R"SQL(
+ALTER TABLE connections ADD COLUMN visible_schemas TEXT NOT NULL DEFAULT '';
+ALTER TABLE connections ADD COLUMN show_system_schemas INTEGER NOT NULL DEFAULT 0;
+)SQL";
+
 /// Records how long each connection's password is kept.
 constexpr const char* kMigration3 = R"SQL(
 ALTER TABLE connections ADD COLUMN password_policy TEXT NOT NULL DEFAULT 'forever';
@@ -256,6 +303,9 @@ bool WorkspaceStore::applyMigrations(QString* error) {
         case 3:
             ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration3), error);
             break;
+        case 4:
+            ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration4), error);
+            break;
         default:
             ok = false;
             if (error != nullptr) {
@@ -434,15 +484,18 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
         m_database.get(),
         QStringLiteral("INSERT INTO connections (id, name, host, port, database_name, username, "
                        "ssl_mode, environment, read_only, connect_timeout_ms, sort_order, "
-                       "created_at, icon, password_policy) "
-                       "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) "
+                       "created_at, icon, password_policy, visible_schemas, show_system_schemas) "
+                       "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, "
+                       "?16) "
                        "ON CONFLICT(id) DO UPDATE SET name = excluded.name, host = excluded.host, "
                        "port = excluded.port, database_name = excluded.database_name, "
                        "username = excluded.username, ssl_mode = excluded.ssl_mode, "
                        "environment = excluded.environment, read_only = excluded.read_only, "
                        "connect_timeout_ms = excluded.connect_timeout_ms, "
                        "sort_order = excluded.sort_order, icon = excluded.icon, "
-                       "password_policy = excluded.password_policy"));
+                       "password_policy = excluded.password_policy, "
+                       "visible_schemas = excluded.visible_schemas, "
+                       "show_system_schemas = excluded.show_system_schemas"));
     if (!statement.isValid()) {
         return false;
     }
@@ -460,7 +513,9 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
         .bind(11, sortOrder)
         .bind(12, nowIso())
         .bind(13, config.icon)
-        .bind(14, QString::fromUtf8(db::toString(config.passwordPolicy)));
+        .bind(14, QString::fromUtf8(db::toString(config.passwordPolicy)))
+        .bind(15, encodeSchemaList(config.visibleSchemas))
+        .bind(16, config.showSystemSchemas);
 
     return statement.execute();
 }
@@ -474,7 +529,8 @@ QList<db::ConnectionConfig> WorkspaceStore::connections() const {
     sqlite::Statement statement(
         m_database.get(),
         QStringLiteral("SELECT id, name, host, port, database_name, username, ssl_mode, "
-                       "environment, read_only, connect_timeout_ms, icon, password_policy "
+                       "environment, read_only, connect_timeout_ms, icon, password_policy, "
+                       "visible_schemas, show_system_schemas "
                        "FROM connections ORDER BY sort_order, name"));
     if (!statement.isValid()) {
         return result;
@@ -494,6 +550,8 @@ QList<db::ConnectionConfig> WorkspaceStore::connections() const {
         config.connectTimeout = std::chrono::milliseconds(statement.columnInt64(9));
         config.icon = statement.columnText(10);
         config.passwordPolicy = db::passwordPolicyFromString(statement.columnText(11));
+        config.visibleSchemas = decodeSchemaList(statement.columnText(12));
+        config.showSystemSchemas = statement.columnBool(13);
         result.append(config);
     }
     return result;

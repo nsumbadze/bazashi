@@ -287,8 +287,18 @@ void SchemaTreeModel::applyLoad(Node* node, const QList<db::ResultChunkPtr>& chu
     switch (node->kind) {
     case NodeKind::Connection: {
         const QList<app::SchemaInfo> schemas = app::parseSchemas(chunks);
+        // An empty choice means "all of them", which is what a new connection
+        // wants. A server with three hundred schemas is one whose tree is
+        // unusable until the user narrows it, so the choice travels with the
+        // connection rather than being a view setting that resets.
+        const QStringList chosen =
+            node->connection == nullptr ? QStringList() : node->connection->config().visibleSchemas;
+
         children.reserve(static_cast<std::size_t>(schemas.size()));
         for (const app::SchemaInfo& schema : schemas) {
+            if (!chosen.isEmpty() && !chosen.contains(schema.name)) {
+                continue;
+            }
             auto child = makeChild();
             child->kind = NodeKind::Schema;
             child->name = schema.name;

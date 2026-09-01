@@ -47,6 +47,7 @@ private slots:
     void moveAsideKeepsTheOldFileAndItsSidecars();
     void theConnectionIconRoundTrips();
     void thePasswordPolicyRoundTripsAndDefaultsSafely();
+    void theVisibleSchemaChoiceRoundTrips();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
 
 private:
@@ -665,6 +666,42 @@ void TestWorkspaceStore::thePasswordPolicyRoundTripsAndDefaultsSafely() {
     QCOMPARE(db::passwordPolicyFromString(QString()), db::PasswordPolicy::Forever);
 }
 
+void TestWorkspaceStore::theVisibleSchemaChoiceRoundTrips() {
+    WorkspaceStore store;
+    QVERIFY(store.open(path()).isUsable());
+
+    db::ConnectionConfig narrowed;
+    narrowed.id = QStringLiteral("narrowed");
+    narrowed.name = QStringLiteral("Narrowed");
+    narrowed.database = QStringLiteral("app");
+    narrowed.user = QStringLiteral("app");
+    // A name with a comma and one with a newline: the reason this column is
+    // JSON rather than a delimited string, since a quoted PostgreSQL
+    // identifier can contain either and a separator would corrupt both.
+    narrowed.visibleSchemas = {
+        QStringLiteral("app"), QStringLiteral("odd,name"), QStringLiteral("two\nlines")};
+    narrowed.showSystemSchemas = true;
+    QVERIFY(store.saveConnection(narrowed, 0));
+
+    db::ConnectionConfig everything;
+    everything.id = QStringLiteral("everything");
+    everything.name = QStringLiteral("Everything");
+    everything.database = QStringLiteral("app");
+    everything.user = QStringLiteral("app");
+    QVERIFY(store.saveConnection(everything, 1));
+
+    const QList<db::ConnectionConfig> loaded = store.connections();
+    QCOMPARE(loaded.size(), 2);
+    QCOMPARE(loaded.at(0).visibleSchemas, narrowed.visibleSchemas);
+    QVERIFY(loaded.at(0).showSystemSchemas);
+
+    // Empty means "all of them", and it has to survive as empty rather than
+    // coming back as a list containing one blank name -- which would match no
+    // schema at all and leave the sidebar empty.
+    QVERIFY(loaded.at(1).visibleSchemas.isEmpty());
+    QVERIFY(!loaded.at(1).showSystemSchemas);
+}
+
 void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections() {
     // The failure this guards against is a schema-2 build reading a schema-1
     // file: the icon column does not exist yet, and every SELECT naming it
@@ -713,6 +750,11 @@ void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnectio
     // connections working.
     QVERIFY(loaded.first().icon.isEmpty());
     QCOMPARE(loaded.first().passwordPolicy, db::PasswordPolicy::Forever);
+    // And it shows every schema, which is the only safe reading of a row that
+    // predates the column: a migrated connection with an empty sidebar looks
+    // exactly like a broken one.
+    QVERIFY(loaded.first().visibleSchemas.isEmpty());
+    QVERIFY(!loaded.first().showSystemSchemas);
 
     // And the migrated file accepts an icon from here on.
     db::ConnectionConfig updated = loaded.first();

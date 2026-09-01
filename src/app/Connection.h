@@ -184,6 +184,12 @@ public:
     quint64 requestDatabases();
 
     quint64 requestSchemas();
+
+    /// Every schema on the server, ignoring this connection's own choice.
+    ///
+    /// The picker has to offer the schemas that are currently hidden -- a
+    /// dialog that only listed what is already shown could never add one back.
+    quint64 requestAllSchemas();
     quint64 requestRelations(const QString& schema);
     quint64 requestColumns(const QString& schema, const QString& relation);
 

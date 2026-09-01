@@ -38,6 +38,7 @@ private slots:
     void previewStatementQuotesAwkwardNames();
     void modelSatisfiesTheItemModelContract();
     void aConnectionThatIsNotOpenSaysSoOnItsRow();
+    void onlyTheChosenSchemasAreListed();
 
 private:
     /// Expands a node and waits for its children. Not [[nodiscard]]: half the
@@ -86,6 +87,32 @@ void TestSchemaTree::aConnectionThatIsNotOpenSaysSoOnItsRow() {
     QVERIFY(test::waitForCount(opened, 1, 15000));
     QVERIFY2(m_model->data(root, SchemaTreeModel::kDetailRole).toString().isEmpty(),
              "and reopening must take the label away again");
+}
+
+void TestSchemaTree::onlyTheChosenSchemasAreListed() {
+    // Without a choice, everything non-system is listed.
+    const QModelIndex all = expandAndWait(m_model->index(0, 0));
+    const int total = m_model->rowCount(all);
+    QVERIFY2(total > 1, "the fixture needs more than one schema for this to mean anything");
+
+    db::ConnectionConfig narrowed = m_connection->config();
+    narrowed.visibleSchemas = {QStringLiteral("app")};
+    m_connection->applyConfig(narrowed);
+
+    // Narrowing is a question about the sidebar, not about the session, so the
+    // tree is read again rather than the connection being reopened.
+    m_model->refreshConnection(m_connection.get());
+    const QModelIndex chosen = expandAndWait(m_model->index(0, 0));
+    QCOMPARE(m_model->rowCount(chosen), 1);
+    QCOMPARE(m_model->data(m_model->index(0, 0, chosen), Qt::DisplayRole).toString(),
+             QStringLiteral("app"));
+
+    // And an empty choice means every one of them again, not none -- a picker
+    // that could empty the sidebar is one that eventually will.
+    narrowed.visibleSchemas.clear();
+    m_connection->applyConfig(narrowed);
+    m_model->refreshConnection(m_connection.get());
+    QCOMPARE(m_model->rowCount(expandAndWait(m_model->index(0, 0))), total);
 }
 
 QModelIndex TestSchemaTree::expandAndWait(const QModelIndex& index, int timeoutMs) {

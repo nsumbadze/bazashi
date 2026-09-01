@@ -602,8 +602,14 @@ quint64 Connection::requestDatabases() {
     return executeMetadata(db::pg::introspect::databasesQuery(false));
 }
 
+quint64 Connection::requestAllSchemas() {
+    return executeMetadata(db::pg::introspect::schemasQuery(true));
+}
+
 quint64 Connection::requestSchemas() {
-    return executeMetadata(db::pg::introspect::schemasQuery(false));
+    // Asked of the server rather than filtered afterwards: a connection set to
+    // hide the system schemas should not pay to list them.
+    return executeMetadata(db::pg::introspect::schemasQuery(m_config.showSystemSchemas));
 }
 
 quint64 Connection::requestRelations(const QString& schema) {
