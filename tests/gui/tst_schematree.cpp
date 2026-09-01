@@ -40,8 +40,15 @@ private slots:
     void aConnectionThatIsNotOpenSaysSoOnItsRow();
     void onlyTheChosenSchemasAreListed();
     void refreshingReloadsTheBranchesThatWereOpen();
+    void databasesOnOneServerShareARow();
 
 private:
+    /// The connection's own row. Servers group their databases, so the
+    /// connection is one level below the root rather than at it.
+    [[nodiscard]] QModelIndex connectionIndex() const {
+        return m_model->index(0, 0, m_model->index(0, 0));
+    }
+
     /// Expands a node and waits for its children. Not [[nodiscard]]: half the
     /// calls expand a node for its side effect and have no use for the index.
     QModelIndex expandAndWait(const QModelIndex& index, int timeoutMs = 15000);
@@ -68,7 +75,7 @@ void TestSchemaTree::cleanup() {
 }
 
 void TestSchemaTree::aConnectionThatIsNotOpenSaysSoOnItsRow() {
-    const QModelIndex root = m_model->index(0, 0);
+    const QModelIndex root = connectionIndex();
     QVERIFY(root.isValid());
     QVERIFY2(m_model->data(root, SchemaTreeModel::kDetailRole).toString().isEmpty(),
              "a working connection needs no label saying so");
@@ -92,7 +99,7 @@ void TestSchemaTree::aConnectionThatIsNotOpenSaysSoOnItsRow() {
 
 void TestSchemaTree::onlyTheChosenSchemasAreListed() {
     // Without a choice, everything non-system is listed.
-    const QModelIndex all = expandAndWait(m_model->index(0, 0));
+    const QModelIndex all = expandAndWait(connectionIndex());
     const int total = m_model->rowCount(all);
     QVERIFY2(total > 1, "the fixture needs more than one schema for this to mean anything");
 
@@ -103,7 +110,7 @@ void TestSchemaTree::onlyTheChosenSchemasAreListed() {
     // Narrowing is a question about the sidebar, not about the session, so the
     // tree is read again rather than the connection being reopened.
     m_model->refreshConnection(m_connection.get());
-    const QModelIndex chosen = expandAndWait(m_model->index(0, 0));
+    const QModelIndex chosen = expandAndWait(connectionIndex());
     QCOMPARE(m_model->rowCount(chosen), 1);
     QCOMPARE(m_model->data(m_model->index(0, 0, chosen), Qt::DisplayRole).toString(),
              QStringLiteral("app"));
@@ -113,14 +120,14 @@ void TestSchemaTree::onlyTheChosenSchemasAreListed() {
     narrowed.visibleSchemas.clear();
     m_connection->applyConfig(narrowed);
     m_model->refreshConnection(m_connection.get());
-    QCOMPARE(m_model->rowCount(expandAndWait(m_model->index(0, 0))), total);
+    QCOMPARE(m_model->rowCount(expandAndWait(connectionIndex())), total);
 }
 
 void TestSchemaTree::refreshingReloadsTheBranchesThatWereOpen() {
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    const QModelIndex database = expandAndWait(connectionIndex());
     QModelIndex schema;
-    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
-        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+    for (int row = 0; row < m_model->rowCount(database); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, database);
         if (m_model->data(candidate, Qt::DisplayRole).toString() == QStringLiteral("app")) {
             schema = candidate;
             break;
@@ -140,7 +147,7 @@ void TestSchemaTree::refreshingReloadsTheBranchesThatWereOpen() {
     QElapsedTimer elapsed;
     elapsed.start();
     const auto settled = [this] {
-        const QModelIndex root = m_model->index(0, 0);
+        const QModelIndex root = connectionIndex();
         if (m_model->rowCount(root) == 0) {
             return false;
         }
@@ -156,6 +163,47 @@ void TestSchemaTree::refreshingReloadsTheBranchesThatWereOpen() {
         QTest::qWait(10);
     }
     QVERIFY2(settled(), "a refresh must reload the branches that were open");
+}
+
+void TestSchemaTree::databasesOnOneServerShareARow() {
+    // PostgreSQL cannot switch database on an open connection, so every
+    // database the user opens is a connection of its own. Without a row for
+    // the server they all sat side by side at the top of the tree as
+    // "name \u00b7 database", with nothing saying they were one machine.
+    QCOMPARE(m_model->rowCount(), 1);
+    QCOMPARE(m_model->rowCount(m_model->index(0, 0)), 1);
+
+    db::ConnectionConfig second = test::configFromDsn();
+    second.id = QStringLiteral("second");
+    second.name = QStringLiteral("same server, other database");
+    second.database = QStringLiteral("postgres");
+    app::Connection sameServer(second);
+    m_model->addConnection(&sameServer);
+
+    // Same host, port and user: a sibling under the row that is already there.
+    QCOMPARE(m_model->rowCount(), 1);
+    QCOMPARE(m_model->rowCount(m_model->index(0, 0)), 2);
+    // Labelled by database, because the server's name is on the row above and
+    // repeating it on every child is noise.
+    QCOMPARE(m_model->data(m_model->index(1, 0, m_model->index(0, 0)), Qt::DisplayRole).toString(),
+             QStringLiteral("postgres"));
+
+    db::ConnectionConfig elsewhere = test::configFromDsn();
+    elsewhere.id = QStringLiteral("elsewhere");
+    elsewhere.host = QStringLiteral("192.0.2.1"); // TEST-NET-1, never routable
+    app::Connection otherServer(elsewhere);
+    m_model->addConnection(&otherServer);
+    QCOMPARE(m_model->rowCount(), 2);
+
+    // A server row stands for its databases; commands invoked on it act on the
+    // first, which is the connection it was opened as.
+    QCOMPARE(m_model->connectionForIndex(m_model->index(0, 0)), m_connection.get());
+
+    // And the last database out takes its server with it.
+    m_model->removeConnection(&otherServer);
+    QCOMPARE(m_model->rowCount(), 1);
+    m_model->removeConnection(&sameServer);
+    QCOMPARE(m_model->rowCount(m_model->index(0, 0)), 1);
 }
 
 QModelIndex TestSchemaTree::expandAndWait(const QModelIndex& index, int timeoutMs) {
@@ -179,24 +227,24 @@ void TestSchemaTree::nothingIsReadUntilANodeIsExpanded() {
     QCOMPARE(m_model->catalogQueryCount(), 0);
     QCOMPARE(m_model->rowCount(), 1);
 
-    const QModelIndex connectionIndex = m_model->index(0, 0);
+    const QModelIndex database = connectionIndex();
     // The expander is offered before anything is loaded, or there would be
     // nothing to click and nothing would ever load.
-    QVERIFY(m_model->hasChildren(connectionIndex));
-    QVERIFY(m_model->canFetchMore(connectionIndex));
-    QCOMPARE(m_model->rowCount(connectionIndex), 0);
+    QVERIFY(m_model->hasChildren(database));
+    QVERIFY(m_model->canFetchMore(database));
+    QCOMPARE(m_model->rowCount(database), 0);
     QCOMPARE(m_model->catalogQueryCount(), 0);
 }
 
 void TestSchemaTree::schemasLoadOnExpandingAConnection() {
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    const QModelIndex database = expandAndWait(connectionIndex());
 
     QCOMPARE(m_model->catalogQueryCount(), 1);
-    QVERIFY(m_model->rowCount(connectionIndex) >= 2);
+    QVERIFY(m_model->rowCount(database) >= 2);
 
     QStringList names;
-    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
-        names << m_model->index(row, 0, connectionIndex).data().toString();
+    for (int row = 0; row < m_model->rowCount(database); ++row) {
+        names << m_model->index(row, 0, database).data().toString();
     }
     QVERIFY2(names.contains(QStringLiteral("app")), qPrintable(names.join(QLatin1Char(','))));
     QVERIFY(names.contains(QStringLiteral("reporting")));
@@ -204,16 +252,16 @@ void TestSchemaTree::schemasLoadOnExpandingAConnection() {
     QVERIFY(!names.contains(QStringLiteral("pg_catalog")));
 
     // Expanding again must not re-query.
-    QVERIFY(!m_model->canFetchMore(connectionIndex));
+    QVERIFY(!m_model->canFetchMore(database));
     QCOMPARE(m_model->catalogQueryCount(), 1);
 }
 
 void TestSchemaTree::allFiveRelationKindsAreListedWithTheirKind() {
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    const QModelIndex database = expandAndWait(connectionIndex());
 
     QHash<QChar, int> kinds;
-    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
-        const QModelIndex schema = expandAndWait(m_model->index(row, 0, connectionIndex));
+    for (int row = 0; row < m_model->rowCount(database); ++row) {
+        const QModelIndex schema = expandAndWait(m_model->index(row, 0, database));
         for (int child = 0; child < m_model->rowCount(schema); ++child) {
             const QModelIndex relation = m_model->index(child, 0, schema);
             kinds[relation.data(SchemaTreeModel::kRelationKindRole).toChar()]++;
@@ -231,11 +279,11 @@ void TestSchemaTree::allFiveRelationKindsAreListedWithTheirKind() {
 void TestSchemaTree::partitionsAreNotListedBesideTheirParent() {
     // app.event is partitioned into event_2024 and event_2025. Listing those
     // beside their parent would make a table partitioned by month unreadable.
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    const QModelIndex database = expandAndWait(connectionIndex());
 
     QModelIndex appSchema;
-    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
-        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+    for (int row = 0; row < m_model->rowCount(database); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, database);
         if (candidate.data().toString() == QLatin1String("app")) {
             appSchema = candidate;
         }
@@ -255,11 +303,11 @@ void TestSchemaTree::partitionsAreNotListedBesideTheirParent() {
 }
 
 void TestSchemaTree::columnsLoadOnExpandingARelation() {
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    const QModelIndex database = expandAndWait(connectionIndex());
 
     QModelIndex appSchema;
-    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
-        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+    for (int row = 0; row < m_model->rowCount(database); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, database);
         if (candidate.data().toString() == QLatin1String("app")) {
             appSchema = candidate;
         }
@@ -300,8 +348,8 @@ void TestSchemaTree::columnsLoadOnExpandingARelation() {
 }
 
 void TestSchemaTree::columnsAreNotThemselvesExpandable() {
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
-    const QModelIndex schema = expandAndWait(m_model->index(0, 0, connectionIndex));
+    const QModelIndex database = expandAndWait(connectionIndex());
+    const QModelIndex schema = expandAndWait(m_model->index(0, 0, database));
     const QModelIndex relation = expandAndWait(m_model->index(0, 0, schema));
     QVERIFY(m_model->rowCount(relation) > 0);
 
@@ -311,11 +359,11 @@ void TestSchemaTree::columnsAreNotThemselvesExpandable() {
 }
 
 void TestSchemaTree::previewStatementQuotesAwkwardNames() {
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
+    const QModelIndex database = expandAndWait(connectionIndex());
 
     QModelIndex appSchema;
-    for (int row = 0; row < m_model->rowCount(connectionIndex); ++row) {
-        const QModelIndex candidate = m_model->index(row, 0, connectionIndex);
+    for (int row = 0; row < m_model->rowCount(database); ++row) {
+        const QModelIndex candidate = m_model->index(row, 0, database);
         if (candidate.data().toString() == QLatin1String("app")) {
             appSchema = candidate;
         }
@@ -340,9 +388,9 @@ void TestSchemaTree::previewStatementQuotesAwkwardNames() {
 void TestSchemaTree::modelSatisfiesTheItemModelContract() {
     QAbstractItemModelTester tester(m_model.get(),
                                     QAbstractItemModelTester::FailureReportingMode::Fatal);
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
-    expandAndWait(m_model->index(0, 0, connectionIndex));
-    QVERIFY(m_model->rowCount(connectionIndex) > 0);
+    const QModelIndex database = expandAndWait(connectionIndex());
+    expandAndWait(m_model->index(0, 0, database));
+    QVERIFY(m_model->rowCount(database) > 0);
 }
 
 void TestSchemaTree::refreshingForgetsWhatWasLoadedSoItIsFetchedAgain() {
@@ -350,18 +398,18 @@ void TestSchemaTree::refreshingForgetsWhatWasLoadedSoItIsFetchedAgain() {
     // schema was expanded is invisible until a restart. Refresh is how the
     // user says "look again", and this checks it actually re-queries rather
     // than redrawing what it already had.
-    const QModelIndex connectionIndex = expandAndWait(m_model->index(0, 0));
-    QVERIFY(m_model->rowCount(connectionIndex) > 0);
+    const QModelIndex database = expandAndWait(connectionIndex());
+    QVERIFY(m_model->rowCount(database) > 0);
     const int queriesAfterFirstLoad = m_model->catalogQueryCount();
 
     m_model->refreshConnection(m_connection.get());
-    QCOMPARE(m_model->rowCount(connectionIndex), 0);
+    QCOMPARE(m_model->rowCount(database), 0);
 
     // Expanding it again asks the server again.
-    static_cast<void>(expandAndWait(m_model->index(0, 0)));
+    static_cast<void>(expandAndWait(connectionIndex()));
     QVERIFY2(m_model->catalogQueryCount() > queriesAfterFirstLoad,
              "refreshing did not cause a new catalog query");
-    QVERIFY(m_model->rowCount(connectionIndex) > 0);
+    QVERIFY(m_model->rowCount(database) > 0);
 }
 
 int main(int argc, char** argv) {

@@ -26,7 +26,11 @@ class SchemaTreeModel : public QAbstractItemModel {
     Q_OBJECT
 
 public:
-    enum class NodeKind : std::uint8_t { Root, Connection, Schema, Relation, Column };
+    /// Server sits above Connection because PostgreSQL cannot switch database
+    /// on an open connection: every database the user opens is a connection of
+    /// its own, and without this level they all sat side by side at the top of
+    /// the tree as "name · database" rows with no sign they were one server.
+    enum class NodeKind : std::uint8_t { Root, Server, Connection, Schema, Relation, Column };
 
     static constexpr int kNodeKindRole = Qt::UserRole + 1;
     static constexpr int kSchemaNameRole = Qt::UserRole + 2;
@@ -122,6 +126,14 @@ private:
     [[nodiscard]] QModelIndex indexFor(Node* node) const;
     void wireConnection(app::Connection* connection);
     void startLoad(Node* node);
+    /// The node holding `connection`, wherever it sits. Every caller used to
+    /// scan the root's children, which stopped being true the moment servers
+    /// gained a level of their own.
+    [[nodiscard]] Node* nodeForConnection(const app::Connection* connection) const;
+    /// Which server a connection belongs to: same host, port and user is the
+    /// same server, and a different database on it is a sibling rather than a
+    /// stranger.
+    [[nodiscard]] static QString serverKeyFor(const app::Connection* connection);
     /// The names from the connection node down to `node`, which is how a
     /// branch is identified across a refresh: the Node pointers are destroyed
     /// and rebuilt, so nothing else survives.

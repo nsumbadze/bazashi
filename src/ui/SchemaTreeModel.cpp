@@ -46,22 +46,75 @@ QModelIndex SchemaTreeModel::indexFor(Node* node) const {
     return {};
 }
 
+QString SchemaTreeModel::serverKeyFor(const app::Connection* connection) {
+    const db::ConnectionConfig& config = connection->config();
+    return QStringLiteral("%1\x1f%2\x1f%3").arg(config.host).arg(config.port).arg(config.user);
+}
+
+SchemaTreeModel::Node* SchemaTreeModel::nodeForConnection(const app::Connection* connection) const {
+    for (const std::unique_ptr<Node>& server : m_root->children) {
+        for (const std::unique_ptr<Node>& child : server->children) {
+            if (child->connection == connection) {
+                return child.get();
+            }
+        }
+    }
+    return nullptr;
+}
+
 void SchemaTreeModel::addConnection(app::Connection* connection) {
     if (connection == nullptr) {
         return;
     }
 
-    beginInsertRows(QModelIndex(),
-                    static_cast<int>(m_root->children.size()),
-                    static_cast<int>(m_root->children.size()));
+    // One row per server, with its databases underneath. Opening a second
+    // database on the same server used to add another top-level row called
+    // "name \u00b7 database", which said nothing about the two being the same
+    // machine and pushed the tree wider for no reason.
+    const QString key = serverKeyFor(connection);
+    Node* server = nullptr;
+    for (const std::unique_ptr<Node>& candidate : m_root->children) {
+        if (candidate->schemaName == key) {
+            server = candidate.get();
+            break;
+        }
+    }
+
+    if (server == nullptr) {
+        beginInsertRows(QModelIndex(),
+                        static_cast<int>(m_root->children.size()),
+                        static_cast<int>(m_root->children.size()));
+        auto node = std::make_unique<Node>();
+        node->kind = NodeKind::Server;
+        node->name = connection->config().name;
+        node->detail = connection->config().displayTarget();
+        // Borrowed as the key: a server node has no connection of its own, and
+        // a second field would be one more thing to keep in step.
+        node->schemaName = key;
+        node->parent = m_root.get();
+        // Its children are the databases, which are already here. Nothing to
+        // fetch, so it must not claim otherwise or it would sit with an
+        // expander that loads nothing.
+        node->loaded = true;
+        server = node.get();
+        m_root->children.push_back(std::move(node));
+        endInsertRows();
+    }
+
+    const QModelIndex serverIndex = indexFor(server);
+    beginInsertRows(serverIndex,
+                    static_cast<int>(server->children.size()),
+                    static_cast<int>(server->children.size()));
 
     auto node = std::make_unique<Node>();
     node->kind = NodeKind::Connection;
-    node->name = connection->config().name;
+    // The database, not the connection name: the name is on the server row
+    // above, and repeating it on every child is noise.
+    node->name = connection->config().database;
     node->detail = connection->config().displayTarget();
     node->connection = connection;
-    node->parent = m_root.get();
-    m_root->children.push_back(std::move(node));
+    node->parent = server;
+    server->children.push_back(std::move(node));
 
     endInsertRows();
 
@@ -69,14 +122,30 @@ void SchemaTreeModel::addConnection(app::Connection* connection) {
 }
 
 void SchemaTreeModel::removeConnection(app::Connection* connection) {
-    for (std::size_t row = 0; row < m_root->children.size(); ++row) {
-        if (m_root->children[row]->connection != connection) {
-            continue;
+    for (std::size_t serverRow = 0; serverRow < m_root->children.size(); ++serverRow) {
+        Node* server = m_root->children[serverRow].get();
+        for (std::size_t row = 0; row < server->children.size(); ++row) {
+            if (server->children[row]->connection != connection) {
+                continue;
+            }
+            const QModelIndex serverIndex = indexFor(server);
+            forgetPendingUnder(server->children[row].get());
+            beginRemoveRows(serverIndex, static_cast<int>(row), static_cast<int>(row));
+            server->children.erase(server->children.begin() + static_cast<qsizetype>(row));
+            endRemoveRows();
+
+            // The last database on a server takes the server with it. A row
+            // for a machine with nothing open under it is a row that does
+            // nothing.
+            if (server->children.empty()) {
+                beginRemoveRows(
+                    QModelIndex(), static_cast<int>(serverRow), static_cast<int>(serverRow));
+                m_root->children.erase(m_root->children.begin() +
+                                       static_cast<qsizetype>(serverRow));
+                endRemoveRows();
+            }
+            return;
         }
-        beginRemoveRows(QModelIndex(), static_cast<int>(row), static_cast<int>(row));
-        m_root->children.erase(m_root->children.begin() + static_cast<qsizetype>(row));
-        endRemoveRows();
-        return;
     }
 }
 
@@ -99,19 +168,15 @@ void SchemaTreeModel::collectLoadedPaths(const Node* node, QList<QStringList>& p
 }
 
 void SchemaTreeModel::refreshConnection(app::Connection* connection) {
-    for (std::size_t row = 0; row < m_root->children.size(); ++row) {
-        Node* node = m_root->children[row].get();
-        if (node->connection != connection) {
-            continue;
-        }
-
+    Node* node = nodeForConnection(connection);
+    if (node != nullptr) {
         // Remembered before the nodes are destroyed: after the clear there is
         // nothing left to ask which branches the user had open, and a refresh
         // that collapses the tree is a refresh that loses their place.
         m_reopening.clear();
         collectLoadedPaths(node, m_reopening);
 
-        const QModelIndex index = createIndex(static_cast<int>(row), 0, node);
+        const QModelIndex index = indexFor(node);
         if (!node->children.empty()) {
             // Pending loads under these nodes hold raw pointers that are about
             // to dangle. Dropping them first is what keeps a reply arriving
@@ -137,17 +202,21 @@ void SchemaTreeModel::wireConnection(app::Connection* connection) {
     // Renaming a connection or changing its icon has to show up here without
     // rebuilding the tree, which would collapse everything the user expanded.
     connect(connection, &app::Connection::configChanged, this, [this, connection] {
-        for (std::size_t row = 0; row < m_root->children.size(); ++row) {
-            Node* node = m_root->children[row].get();
-            if (node->connection != connection) {
-                continue;
-            }
-            node->name = connection->config().name;
-            node->detail = connection->config().displayTarget();
-            const QModelIndex changed = index(static_cast<int>(row), 0);
-            emit dataChanged(
-                changed, changed, {Qt::DisplayRole, Qt::ToolTipRole, Qt::DecorationRole});
+        Node* node = nodeForConnection(connection);
+        if (node == nullptr) {
             return;
+        }
+        node->name = connection->config().database;
+        node->detail = connection->config().displayTarget();
+        const QModelIndex changed = indexFor(node);
+        emit dataChanged(changed, changed, {Qt::DisplayRole, Qt::ToolTipRole, Qt::DecorationRole});
+
+        // The server row carries the connection's name, so renaming a
+        // connection has to move it up a level too.
+        if (Node* server = node->parent; server != nullptr && server->kind == NodeKind::Server) {
+            server->name = connection->config().name;
+            const QModelIndex serverIndex = indexFor(server);
+            emit dataChanged(serverIndex, serverIndex, {Qt::DisplayRole, Qt::ToolTipRole});
         }
     });
 
@@ -155,13 +224,9 @@ void SchemaTreeModel::wireConnection(app::Connection* connection) {
     // a reconnect is invisible: the tree keeps showing exactly what it showed
     // before, which reads as nothing having happened.
     const auto repaintRow = [this, connection] {
-        for (std::size_t row = 0; row < m_root->children.size(); ++row) {
-            if (m_root->children[row].get()->connection != connection) {
-                continue;
-            }
-            const QModelIndex changed = index(static_cast<int>(row), 0);
+        if (Node* node = nodeForConnection(connection); node != nullptr) {
+            const QModelIndex changed = indexFor(node);
             emit dataChanged(changed, changed, {kDetailRole, Qt::ToolTipRole});
-            return;
         }
     };
     connect(connection, &app::Connection::opened, this, repaintRow);
@@ -211,20 +276,19 @@ void SchemaTreeModel::wireConnection(app::Connection* connection) {
             });
 
     connect(connection, &app::Connection::closed, this, [this, connection] {
-        for (const std::unique_ptr<Node>& node : m_root->children) {
-            if (node->connection != connection) {
-                continue;
-            }
-            const QModelIndex index = indexFor(node.get());
-            if (!node->children.empty()) {
-                forgetPendingUnder(node.get());
-                beginRemoveRows(index, 0, static_cast<int>(node->children.size()) - 1);
-                node->children.clear();
-                endRemoveRows();
-            }
-            node->loaded = false;
-            node->loading = false;
+        Node* node = nodeForConnection(connection);
+        if (node == nullptr) {
+            return;
         }
+        const QModelIndex index = indexFor(node);
+        if (!node->children.empty()) {
+            forgetPendingUnder(node);
+            beginRemoveRows(index, 0, static_cast<int>(node->children.size()) - 1);
+            node->children.clear();
+            endRemoveRows();
+        }
+        node->loaded = false;
+        node->loading = false;
     });
 }
 
@@ -244,6 +308,9 @@ void SchemaTreeModel::startLoad(Node* node) {
     // work around.
     quint64 executionId = 0;
     switch (node->kind) {
+    case NodeKind::Server:
+        // Its children are the databases, and they are already here.
+        return;
     case NodeKind::Connection:
         executionId = connection->requestSchemas();
         break;
@@ -315,6 +382,9 @@ void SchemaTreeModel::applyLoad(Node* node, const QList<db::ResultChunkPtr>& chu
     };
 
     switch (node->kind) {
+    case NodeKind::Server:
+        // Nothing is ever loaded onto a server row.
+        break;
     case NodeKind::Connection: {
         const QList<app::SchemaInfo> schemas = app::parseSchemas(chunks);
         // An empty choice means "all of them", which is what a new connection
@@ -541,6 +611,8 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         // nothing rather than a row of boxes.
         const Typography& type = Typography::shared();
         switch (node->kind) {
+        case NodeKind::Server:
+            return type.glyphOr(U'\uf233', {}); // server
         case NodeKind::Schema:
             return type.glyphOr(U'\uf07b', {}); // folder
         case NodeKind::Relation:
@@ -592,7 +664,16 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
 
 app::Connection* SchemaTreeModel::connectionForIndex(const QModelIndex& index) const {
     Node* node = nodeFor(index);
-    return node != nullptr ? node->connection : nullptr;
+    if (node == nullptr) {
+        return nullptr;
+    }
+    // A server row has no connection of its own, but every command the user
+    // can reach from it -- properties, reconnect, dump -- needs one. The first
+    // database under it is the one the server was opened as.
+    if (node->kind == NodeKind::Server) {
+        return node->children.empty() ? nullptr : node->children.front()->connection;
+    }
+    return node->connection;
 }
 
 SchemaTreeModel::RelationRef SchemaTreeModel::relationForIndex(const QModelIndex& index) const {
