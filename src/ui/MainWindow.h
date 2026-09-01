@@ -147,6 +147,9 @@ private:
     /// Re-asks the registry which commands are usable and greys the rest.
     void refreshCommandStates();
     void addTabForCurrentConnection();
+    /// Puts a real close button on a tab. See the comment where tabs are
+    /// created: the stylesheet subcontrol could only ever be an image.
+    void installCloseButton(int index);
     void updateWindowTitle();
     void updateHeader();
     /// The connection of whichever tab is in front, of either kind.

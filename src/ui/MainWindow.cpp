@@ -116,7 +116,11 @@ MainWindow::MainWindow(QWidget* parent)
 
     m_tabs = new QTabWidget(this);
     m_tabs->setDocumentMode(true);
-    m_tabs->setTabsClosable(true);
+    // Not setTabsClosable: that draws QTabBar::close-button, which can only be
+    // filled with an image, and a generated PNG scaled into a 14px subcontrol
+    // never looked like anything but a smudge. A real button per tab is styled
+    // by the same stylesheet as everything else and is a proper click target.
+    m_tabs->setTabsClosable(false);
     m_tabs->setMovable(true);
     // Left-aligned and never stretched: Qt spreads tabs across the full width
     // by default, which puts two consoles in the middle of the window with a
@@ -231,7 +235,10 @@ void MainWindow::registerCommands() {
     using app::CommandCategory;
 
     const auto hasConnection = [this] { return !m_connections.empty(); };
-    const auto hasTab = [this] { return currentTab() != nullptr; };
+    // Any tab, not only a query console. Ctrl+W did nothing at all on a browse
+    // tab, because this asked for the current *console* and a browse tab is
+    // not one -- while closeCurrentTab() itself closes whatever is in front.
+    const auto hasTab = [this] { return m_tabs->count() > 0; };
 
     m_commands.add(Command{.id = QStringLiteral("connection.new"),
                            .title = tr("New connection…"),
@@ -590,6 +597,7 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
 
     const db::ConnectionConfig& config = connection->config();
     const int index = m_tabs->addTab(tab, QStringLiteral("%1.%2").arg(schema, relation));
+    installCloseButton(index);
     m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
     m_tabs->setTabIcon(
         index, icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment)));
@@ -919,6 +927,38 @@ void MainWindow::importIntoSelectedRelation() {
     m_commands.contextChanged();
 }
 
+void MainWindow::installCloseButton(int index) {
+    if (index < 0 || index >= m_tabs->count()) {
+        return;
+    }
+    auto* close = new QToolButton(m_tabs->tabBar());
+    close->setObjectName(QStringLiteral("tabClose"));
+    close->setText(QStringLiteral("\u00d7"));
+    close->setToolTip(tr("Close tab  (Ctrl+W)"));
+    close->setCursor(Qt::PointingHandCursor);
+    close->setAutoRaise(true);
+    close->setFocusPolicy(Qt::NoFocus);
+    close->setFixedSize(16, 16);
+
+    connect(close, &QToolButton::clicked, this, [this, close] {
+        // Found by identity rather than by remembering the index: tabs move,
+        // and a remembered index closes whichever tab drifted into it.
+        for (int position = 0; position < m_tabs->count(); ++position) {
+            if (m_tabs->tabBar()->tabButton(position, QTabBar::RightSide) == close) {
+                QWidget* widget = m_tabs->widget(position);
+                m_tabs->removeTab(position);
+                widget->deleteLater();
+                updateEmptyState();
+                updateWindowTitle();
+                m_commands.contextChanged();
+                return;
+            }
+        }
+    });
+
+    m_tabs->tabBar()->setTabButton(index, QTabBar::RightSide, close);
+}
+
 void MainWindow::closeCurrentTab() {
     const int index = m_tabs->currentIndex();
     if (index < 0) {
@@ -1155,6 +1195,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     if (!preview.isEmpty()) {
         addCommand(QStringLiteral("data.browse"));
         addCommand(QStringLiteral("data.import"));
+        addCommand(QStringLiteral("data.export"));
         QAction* action = menu.addAction(tr("Open in a query console"));
         app::Connection* connection = m_schemaModel->connectionForIndex(index);
         action->setEnabled(connection != nullptr);
@@ -1526,6 +1567,7 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     }
 
     const int index = m_tabs->addTab(tab, tabLabelFor(connection));
+    installCloseButton(index);
 
     if (connection != nullptr) {
         // The environment colour and the chosen icon are on the tab itself, so

@@ -45,6 +45,7 @@ private slots:
     void aNewConsoleOpensOnTheConnectionInFrontNotTheFirstOne();
     void theSidebarFilterHidesWhatDoesNotMatch();
     void aTableWithAKeyLetsTheGridStartAnEdit();
+    void closeTabWorksOnABrowseTabToo();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -147,6 +148,25 @@ void TestBrowse::aTableWithAKeyLetsTheGridStartAnEdit() {
     auto* consoleGrid = console->findChild<QTableView*>();
     QVERIFY(consoleGrid != nullptr);
     QCOMPARE(consoleGrid->editTriggers(), QAbstractItemView::NoEditTriggers);
+}
+
+void TestBrowse::closeTabWorksOnABrowseTabToo() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    QVERIFY(window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer")) !=
+            nullptr);
+    const int before = window.tabCount();
+    QVERIFY(before > 0);
+
+    // Ctrl+W did nothing at all on a browse tab: the command asked whether
+    // there was a current *console*, and a browse tab is not one -- while the
+    // handler behind it closes whatever is in front.
+    QVERIFY2(window.commands().isEnabled(QStringLiteral("query.closeTab")),
+             "closing a tab must not depend on the tab being a query console");
+    QVERIFY(window.commands().invoke(QStringLiteral("query.closeTab")));
+    QCOMPARE(window.tabCount(), before - 1);
 }
 
 app::Connection* TestBrowse::open(ui::MainWindow& window) {
