@@ -121,6 +121,25 @@ void SchemaTreeModel::wireConnection(app::Connection* connection) {
         }
     });
 
+    // Opening and closing change what the row says about itself. Without this
+    // a reconnect is invisible: the tree keeps showing exactly what it showed
+    // before, which reads as nothing having happened.
+    const auto repaintRow = [this, connection] {
+        for (std::size_t row = 0; row < m_root->children.size(); ++row) {
+            if (m_root->children[row].get()->connection != connection) {
+                continue;
+            }
+            const QModelIndex changed = index(static_cast<int>(row), 0);
+            emit dataChanged(changed, changed, {kDetailRole, Qt::ToolTipRole});
+            return;
+        }
+    };
+    connect(connection, &app::Connection::opened, this, repaintRow);
+    connect(connection, &app::Connection::closed, this, repaintRow);
+    connect(connection, &app::Connection::openFailed, this, [repaintRow](const core::Error&) {
+        repaintRow();
+    });
+
     connect(connection,
             &app::Connection::rowsChunk,
             this,
@@ -430,6 +449,14 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         // would only repeat here.
         if (node->kind == NodeKind::Column || node->kind == NodeKind::Relation) {
             return node->detail;
+        }
+        // Except when it is not connected. That is the one fact about a
+        // connection that has to be readable from the tree, because every
+        // command on it is disabled until it is fixed -- and a row that looks
+        // identical whether or not it is live explains none of that.
+        if (node->kind == NodeKind::Connection && node->connection != nullptr &&
+            !node->connection->isOpen()) {
+            return QObject::tr("offline");
         }
         return {};
 

@@ -16,6 +16,7 @@ private slots:
     void constructsWithBrandedTitle();
     void hasACentralWidget();
     void exportIsOfferedOnlyOnceThereIsAResult();
+    void reconnectIsRegisteredAndNeedsAConnection();
 };
 
 void TestMainWindow::constructsWithBrandedTitle() {
@@ -48,6 +49,20 @@ void TestMainWindow::exportIsOfferedOnlyOnceThereIsAResult() {
     // still a result, and a header-only file is the honest record of it.
     tab->resultModel()->beginResult({bazashi::db::ColumnMeta{.name = QStringLiteral("id")}});
     QVERIFY(window.commands().isEnabled(id));
+}
+
+void TestMainWindow::reconnectIsRegisteredAndNeedsAConnection() {
+    bazashi::ui::MainWindow window;
+    const QString id = QStringLiteral("connection.reconnect");
+
+    // Refresh reloads the schema of a connection that is up; this is for one
+    // that is not. Without it, a connection that dropped could only be
+    // recovered by quitting, because every other command on it is disabled
+    // while it is closed.
+    const bazashi::app::Command* command = window.commands().find(id);
+    QVERIFY2(command != nullptr, "reconnect is missing from the command registry");
+    QVERIFY2(!command->defaultShortcut.isEmpty(), "reconnect needs a key of its own");
+    QVERIFY(!window.commands().isEnabled(id));
 }
 
 int main(int argc, char** argv) {

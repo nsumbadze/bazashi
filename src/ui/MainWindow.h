@@ -102,6 +102,8 @@ public slots:
     void editSelectedConnection();
     /// Closes a connection and forgets it: workspace row, keyring entry, tabs.
     void removeSelectedConnection();
+    /// Drops the selected connection's sessions and opens them again.
+    void reconnectSelected();
     /// Opens further databases from the selected connection's server.
     void openMoreDatabases();
     void showCommandPalette();
@@ -140,6 +142,10 @@ private:
     [[nodiscard]] app::Connection* selectedConnection() const;
     void showSidebarMenu(const QPoint& position);
     void wireConnection(app::Connection* connection);
+    /// Finds the password by policy -- memory, keyring or a prompt -- and
+    /// opens the connection with it. Shared by startup restore and Reconnect,
+    /// so the two cannot disagree about where a password comes from.
+    void openWithStoredPassword(app::Connection* connection);
     void refreshConnectionPresentation(const app::Connection* connection);
     void testConnection(const db::ConnectionConfig& config, const QString& password);
     /// Stores the password wherever the connection's policy says it belongs.

@@ -260,6 +260,18 @@ void MainWindow::registerCommands() {
                                    }
                                }});
 
+    // Refresh reloads the schema of a connection that is up; this is for one
+    // that is not. Without it a connection that dropped -- a laptop that slept,
+    // a server that restarted -- could only be recovered by quitting, because
+    // every other command on it is disabled while it is closed.
+    m_commands.add(Command{.id = QStringLiteral("connection.reconnect"),
+                           .title = tr("Reconnect"),
+                           .category = CommandCategory::Connection,
+                           .defaultShortcut = QStringLiteral("Shift+F5"),
+                           .alternateShortcuts = {},
+                           .isEnabled = [this] { return selectedConnection() != nullptr; },
+                           .invoke = [this] { reconnectSelected(); }});
+
     m_commands.add(Command{.id = QStringLiteral("connection.databases"),
                            .title = tr("Open another database\u2026"),
                            .category = CommandCategory::Connection,
@@ -838,6 +850,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     addCommand(QStringLiteral("query.newConsole"));
     menu.addSeparator();
     addCommand(QStringLiteral("connection.refresh"));
+    addCommand(QStringLiteral("connection.reconnect"));
     addCommand(QStringLiteral("connection.databases"));
     addCommand(QStringLiteral("connection.properties"));
     addCommand(QStringLiteral("connection.remove"));
@@ -1106,14 +1119,21 @@ app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& conf
         statusBar()->showMessage(tr("%1 — %2").arg(error.message(), error.nextAction()), 12000);
     });
 
+    openWithStoredPassword(connection);
+    updateEmptyState();
+    m_commands.contextChanged();
+    return connection;
+}
+
+void MainWindow::openWithStoredPassword(app::Connection* connection) {
+    const db::ConnectionConfig& config = connection->config();
+
     if (config.passwordPolicy != db::PasswordPolicy::Forever) {
         // Nothing to fetch: it is either in memory for this run, or the user
         // asked to be prompted. Either way the keyring is not involved.
         const QString remembered = app::SessionPasswords::shared().recall(config.id);
         connection->open(remembered.isEmpty() ? askForPassword(config) : remembered);
-        updateEmptyState();
-        m_commands.contextChanged();
-        return connection;
+        return;
     }
 
     // The password is fetched asynchronously; the connection opens when it
@@ -1138,9 +1158,27 @@ app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& conf
         Qt::SingleShotConnection);
 
     secrets.lookup(connectionId);
-    updateEmptyState();
+}
+
+void MainWindow::reconnectSelected() {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr) {
+        return;
+    }
+
+    // The tree is emptied before the sessions go, not after: its nodes are
+    // filled by replies from the very sessions being torn down, and a reply
+    // arriving into a half-cleared tree is how a refresh crashes.
+    m_schemaModel->refreshConnection(connection);
+
+    if (connection->isOpen()) {
+        connection->close();
+    }
+    statusBar()->showMessage(tr("Reconnecting to %1\u2026").arg(connection->config().name), 6000);
+
+    openWithStoredPassword(connection);
+    refreshConnectionPresentation(connection);
     m_commands.contextChanged();
-    return connection;
 }
 
 QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sql) {

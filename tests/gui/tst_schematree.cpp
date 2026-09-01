@@ -37,6 +37,7 @@ private slots:
     void columnsAreNotThemselvesExpandable();
     void previewStatementQuotesAwkwardNames();
     void modelSatisfiesTheItemModelContract();
+    void aConnectionThatIsNotOpenSaysSoOnItsRow();
 
 private:
     /// Expands a node and waits for its children. Not [[nodiscard]]: half the
@@ -62,6 +63,29 @@ void TestSchemaTree::init() {
 void TestSchemaTree::cleanup() {
     m_model.reset();
     m_connection.reset();
+}
+
+void TestSchemaTree::aConnectionThatIsNotOpenSaysSoOnItsRow() {
+    const QModelIndex root = m_model->index(0, 0);
+    QVERIFY(root.isValid());
+    QVERIFY2(m_model->data(root, SchemaTreeModel::kDetailRole).toString().isEmpty(),
+             "a working connection needs no label saying so");
+
+    // Reconnecting closes and reopens. Without the repaint the row looks
+    // exactly as it did before, which is indistinguishable from the command
+    // having done nothing at all -- and every command on a closed connection
+    // is disabled, so there is nothing else to notice either.
+    QSignalSpy changed(m_model.get(), &QAbstractItemModel::dataChanged);
+    m_connection->close();
+    QVERIFY2(!changed.isEmpty(), "closing a connection must repaint its row");
+    QCOMPARE(m_model->data(root, SchemaTreeModel::kDetailRole).toString(),
+             QStringLiteral("offline"));
+
+    QSignalSpy opened(m_connection.get(), &app::Connection::opened);
+    m_connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+    QVERIFY2(m_model->data(root, SchemaTreeModel::kDetailRole).toString().isEmpty(),
+             "and reopening must take the label away again");
 }
 
 QModelIndex TestSchemaTree::expandAndWait(const QModelIndex& index, int timeoutMs) {

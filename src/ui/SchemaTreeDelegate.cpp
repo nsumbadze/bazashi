@@ -23,14 +23,16 @@ void SchemaTreeDelegate::paint(QPainter* painter,
                                const QModelIndex& index) const {
     const QString glyph = index.data(SchemaTreeModel::kGlyphRole).toString();
     const QString detail = index.data(SchemaTreeModel::kDetailRole).toString();
-    if (glyph.isEmpty() && detail.isEmpty()) {
-        QStyledItemDelegate::paint(painter, option, index);
-        return;
-    }
 
+    // Every row, not only the ones with a glyph. Connection rows carry a real
+    // QIcon instead, and while they fell through to the base delegate they got
+    // no selection at all: the stylesheet blanks the item background so that
+    // the accent below is the only thing painting it, and a row that skipped
+    // this function skipped the accent too.
     QStyleOptionViewItem opt(option);
     initStyleOption(&opt, index);
     const QString name = opt.text;
+    const QIcon icon = opt.icon;
     opt.text.clear();
     opt.icon = QIcon();
     opt.features &= ~QStyleOptionViewItem::HasDecoration;
@@ -47,16 +49,23 @@ void SchemaTreeDelegate::paint(QPainter* painter,
     painter->save();
     painter->setPen(Qt::NoPen);
     if (selected) {
-        // The accent at low alpha rather than surfaceAlt: on some themes the
-        // alternating-row colour is nearly the background, and a selected row
-        // that cannot be told from an unselected one is not a selection.
+        // The accent at partial alpha rather than surfaceAlt: on some themes
+        // the alternating-row colour is nearly the background, and a selected
+        // row that cannot be told from an unselected one is not a selection.
+        //
+        // Selection has to beat hover clearly, not slightly. They appear
+        // together constantly -- the row under the pointer is usually the row
+        // just clicked -- so a wash only a little stronger than the hover
+        // reads as no selection at all.
         QColor wash = palette.accent;
-        wash.setAlpha(56);
+        wash.setAlpha(64);
         painter->fillRect(opt.rect, wash);
-        painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 2, opt.rect.height()),
+        painter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 3, opt.rect.height()),
                           palette.accent);
     } else if (hovered) {
-        painter->fillRect(opt.rect, palette.surface);
+        QColor wash = palette.accent;
+        wash.setAlpha(20);
+        painter->fillRect(opt.rect, wash);
     }
     painter->restore();
 
@@ -73,8 +82,18 @@ void SchemaTreeDelegate::paint(QPainter* painter,
         resolved = foreground.value<QBrush>().color();
     }
 
-    QRect content = opt.rect.adjusted(4, 0, -6, 0);
+    QRect content = opt.rect.adjusted(selected ? 7 : 4, 0, -6, 0);
     const QFontMetrics metrics(opt.font);
+
+    // A connection's icon says which engine it is and which environment it is
+    // in, so it is the one decoration that must survive selection.
+    if (!icon.isNull()) {
+        const int side = qMin(opt.decorationSize.height(), content.height() - 2);
+        const QRect iconRect(
+            content.left(), content.top() + ((content.height() - side) / 2), side, side);
+        icon.paint(painter, iconRect, Qt::AlignCenter, QIcon::Normal, QIcon::On);
+        content.setLeft(iconRect.right() + 6);
+    }
 
     if (!glyph.isEmpty()) {
         QFont glyphFont = opt.font;
