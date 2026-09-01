@@ -33,6 +33,7 @@ private slots:
     void anAliasResolvesToItsTablesColumns();
     void insideAStringNothingIsOffered();
     void aConsoleGetsACompleterOfItsOwn();
+    void aBareNameBelongsToOneSchemaNotToTheUnion();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -159,6 +160,45 @@ void TestCompletionUi::aConsoleGetsACompleterOfItsOwn() {
     ui::QueryTab* tab = window.addQueryTab(connection);
     QVERIFY(tab != nullptr);
     QVERIFY2(tab->completer() != nullptr, "a query console must come with a completer attached");
+}
+
+void TestCompletionUi::aBareNameBelongsToOneSchemaNotToTheUnion() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    // The same relation name in two schemas. Appending both into the bare
+    // entry would offer `dup.` the union of their columns -- a set of columns
+    // that exists in no single table, so every suggestion from it is wrong for
+    // one of them.
+    const auto run = [&](const QString& sql) {
+        QSignalSpy finished(connection, &app::Connection::resultFinished);
+        core::QuerySourceSpan span;
+        span.submittedText = sql;
+        span.editorLengthUtf16 = static_cast<int>(sql.size());
+        const quint64 id = connection->execute(sql, span);
+        QVERIFY(test::waitForResult(finished, id) >= 0);
+    };
+    run(QStringLiteral("CREATE SCHEMA IF NOT EXISTS dupe_a"));
+    run(QStringLiteral("CREATE SCHEMA IF NOT EXISTS dupe_b"));
+    run(QStringLiteral("CREATE TABLE IF NOT EXISTS dupe_a.dup (only_in_a int)"));
+    run(QStringLiteral("CREATE TABLE IF NOT EXISTS dupe_b.dup (only_in_b int)"));
+
+    app::CompletionCatalog catalog(*connection);
+    QSignalSpy ready(&catalog, &app::CompletionCatalog::ready);
+    catalog.refresh();
+    QVERIFY(test::waitForCount(ready, 1, 20000));
+
+    const QStringList bare = catalog.columnsOf(QStringLiteral("dup"), {});
+    QCOMPARE(bare.size(), 1);
+    QCOMPARE(bare.first(), QStringLiteral("only_in_a"));
+
+    // And the qualified names still say exactly what they hold.
+    QCOMPARE(catalog.columnsOf(QStringLiteral("dupe_b.dup"), {}),
+             QStringList{QStringLiteral("only_in_b")});
+
+    run(QStringLiteral("DROP SCHEMA IF EXISTS dupe_a CASCADE"));
+    run(QStringLiteral("DROP SCHEMA IF EXISTS dupe_b CASCADE"));
 }
 
 int main(int argc, char** argv) {

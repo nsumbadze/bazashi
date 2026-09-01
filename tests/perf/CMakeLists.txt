@@ -8,3 +8,9 @@ bazashi_add_test(NAME tst_resultbudgets LABEL perf
             ../integration/PgTestFixture.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)
 target_include_directories(tst_resultbudgets PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../integration")
+
+bazashi_add_test(NAME tst_idlefootprint LABEL perf
+    SOURCES tst_idlefootprint.cpp ../integration/PgTestFixture.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_include_directories(tst_idlefootprint PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../integration")
+set_property(TEST tst_idlefootprint APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

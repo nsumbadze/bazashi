@@ -233,3 +233,8 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 - Raw string literals holding SQL or JSON need a delimiter: `R"JSON(...)JSON"`.
   A plain `R"(...)"` is closed early by the `)"` in something as ordinary as
   `"Filter": "(status = 'open'::text)"`.
+
+- Measure before optimising, and record the number. `ctest -L perf` covers both
+  the streaming path and the idle footprint; the reference numbers are in
+  docs/07-performance-budgets.md. Writing the idle test is what found a
+  `QStringList::contains` inside a loop over every relation in the database.

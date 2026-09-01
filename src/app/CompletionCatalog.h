@@ -47,9 +47,7 @@ public:
                                         const QHash<QString, QString>& aliases) const;
 
     /// How many relations were read. Zero until the first read finishes.
-    [[nodiscard]] int relationCount() const noexcept {
-        return static_cast<int>(m_columnsByRelation.size());
-    }
+    [[nodiscard]] int relationCount() const noexcept { return m_relationCount; }
 
     /// The ceiling above which the catalog stops collecting. Public so the
     /// interface can say why suggestions are incomplete rather than leaving
@@ -69,6 +67,7 @@ private:
 
     bool m_ready = false;
     bool m_truncated = false;
+    int m_relationCount = 0;
     QStringList m_relations;
     QStringList m_columns;
     /// Keyed by both `schema.relation` and the bare `relation`, so a lookup

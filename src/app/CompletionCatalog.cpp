@@ -46,8 +46,15 @@ void CompletionCatalog::onResultFinished(quint64 executionId, const db::CommandS
     m_columns.clear();
     m_columnsByRelation.clear();
     m_truncated = false;
+    m_relationCount = 0;
 
     QSet<QString> seenColumns;
+    /// Bare relation name to the qualified one that owns it. Two schemas can
+    /// hold a `users`, and the bare name has to mean one of them -- appending
+    /// from both would offer `users.` the union of their columns, which is a
+    /// set that exists in no single table. First in nspname order wins, which
+    /// is at least deterministic.
+    QHash<QString, QString> bareOwner;
     QString currentRelation;
 
     for (const db::ResultChunkPtr& chunk : m_chunks) {
@@ -58,7 +65,7 @@ void CompletionCatalog::onResultFinished(quint64 executionId, const db::CommandS
 
             const QString qualified = QStringLiteral("%1.%2").arg(schema, relation);
             if (qualified != currentRelation) {
-                if (m_columnsByRelation.size() >= kMaxRelations) {
+                if (m_relationCount >= kMaxRelations) {
                     // A database this size would cost more memory than the
                     // feature is worth. Stopping is visible in relationCount();
                     // silently holding it all is not.
@@ -66,13 +73,20 @@ void CompletionCatalog::onResultFinished(quint64 executionId, const db::CommandS
                     break;
                 }
                 currentRelation = qualified;
+                ++m_relationCount;
                 m_relations.append(qualified);
-                // Also bare: people type `customer`, not `public.customer`.
-                if (!m_relations.contains(relation)) {
-                    m_relations.append(relation);
-                }
                 m_columnsByRelation.insert(qualified, {});
-                m_columnsByRelation.insert(relation, {});
+
+                // Also bare: people type `customer`, not `public.customer`.
+                // Through a hash rather than QStringList::contains, which was
+                // a linear scan inside a loop over every relation -- fine for
+                // the twenty tables it was written against, and hundreds of
+                // millions of comparisons on a database at the ceiling.
+                if (!bareOwner.contains(relation)) {
+                    bareOwner.insert(relation, qualified);
+                    m_relations.append(relation);
+                    m_columnsByRelation.insert(relation, {});
+                }
             }
 
             // A relation with no columns still exists -- an empty view, a
@@ -82,7 +96,9 @@ void CompletionCatalog::onResultFinished(quint64 executionId, const db::CommandS
                 continue;
             }
             m_columnsByRelation[qualified].append(column.text);
-            m_columnsByRelation[relation].append(column.text);
+            if (bareOwner.value(relation) == qualified) {
+                m_columnsByRelation[relation].append(column.text);
+            }
             if (!seenColumns.contains(column.text)) {
                 seenColumns.insert(column.text);
                 m_columns.append(column.text);

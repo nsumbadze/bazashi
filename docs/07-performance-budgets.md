@@ -21,6 +21,35 @@ fails randomly gets disabled by the third person who sees it, and then it protec
 Reference numbers from `ctest -L perf` on a 16-thread developer machine against the
 Docker PostgreSQL 18 fixture, 200 000 rows x 10 columns (~100 MB of payload):
 
+### Idle, which is where a client spends its life
+
+Measured with `tests/perf/tst_idlefootprint.cpp` and by sampling `/proc/<pid>/status`
+of the real binary, offscreen, under an isolated `XDG_*`.
+
+| | Budget | Measured |
+|---|---|---|
+| Empty window, resident | < 150 MB added | **+2 MB** over the process baseline |
+| Empty window, time to build | < 3 s | **17 ms** |
+| One open connection, idle | < 120 MB added | **+5 MB** |
+| Ten consoles opened and closed | < 40 MB left behind | **+1 MB** |
+| Whole process, idle, no connection | — | **68 MB** resident, 2 threads |
+| Release binary | — | **2.0 MB**, 1.6 MB stripped |
+
+The 68 MB is almost entirely Qt Widgets, Qt Gui and the platform plugin: it is
+the floor for a Qt Widgets application on this machine, not something the code
+is spending. What the application itself adds to have a database open is the
++5 MB, which is two libpq connections, a schema tree and the completion
+catalog. For comparison, a JVM-based client typically sits between 700 MB and
+1.5 GB in the same state — that difference is the whole reason for the
+technology choice in ADR-0001, and it is worth continuing to measure rather
+than assuming.
+
+The ten-consoles number is a leak check rather than a budget. Allocator
+behaviour makes an exact return impossible to assert, so what is checked is the
+shape: opening and closing ten tabs must not cost ten tabs' worth for ever.
+
+### Streaming a large result
+
 | | Budget | Measured |
 |---|---|---|
 | First rows painted | ≤ 300 ms | **34 ms** |
