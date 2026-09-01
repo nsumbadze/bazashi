@@ -10,6 +10,7 @@
 #include "db/pg/PgIdentifier.h"
 #include "db/pg/PgIntrospect.h"
 #include "db/pg/PgRowEdit.h"
+#include "db/pg/PgRowImport.h"
 #include "db/pg/PgSession.h"
 #include "db/pg/PgTableQuery.h"
 
@@ -169,6 +170,14 @@ void Connection::close() {
     m_metadataRunning = 0;
     m_open = false;
     m_openedSessions = 0;
+
+    // A half-finished write dies with the connection. Left set, these stages
+    // would refuse every later edit and import on this connection for the rest
+    // of the run, waiting for a result from a session that has gone.
+    m_editStage = EditStage::Idle;
+    m_importStage = ImportStage::Idle;
+    m_importSource.reset();
+
     // Dropping the connection rolls an open transaction back on the server, so
     // the indicator has to go with it rather than outlive what it describes.
     setTransactionState(db::TransactionState::Idle);
@@ -402,6 +411,173 @@ void Connection::advanceEdit(quint64 executionId, const db::CommandSummary& summ
     }
 }
 
+// --- importing -------------------------------------------------------------
+
+db::ImportPlan Connection::previewImport(const db::ImportTarget& target,
+                                         const QList<db::ImportRow>& rows) {
+    return db::pg::planImport(target, rows);
+}
+
+bool Connection::importRows(const db::ImportTarget& target,
+                            std::shared_ptr<db::ImportSource> source,
+                            int rowsPerStatement) {
+    if (m_importStage != ImportStage::Idle || m_editStage != EditStage::Idle) {
+        return false;
+    }
+    if (source == nullptr) {
+        return false;
+    }
+
+    // The mapping is checked before a single row is read. A file of a million
+    // rows that fails on the target after twenty minutes of parsing is a
+    // failure that could have been reported immediately.
+    const db::ImportPlan probe = db::pg::planImport(target, {});
+    if (!probe.isUsable()) {
+        emit importFailed(core::Error(core::ErrorKind::Config,
+                                      QObject::tr("This import cannot run: %1.")
+                                          .arg(QString::fromUtf8(db::toString(probe.refusal)))));
+        return false;
+    }
+
+    // An open transaction of the user's own would make this import part of it,
+    // and our COMMIT would commit their work too.
+    if (db::isInTransaction(m_transactionState)) {
+        emit importFailed(
+            core::Error(core::ErrorKind::Config,
+                        QObject::tr("This connection already has an open transaction."))
+                .withNextAction(QObject::tr("Commit or roll it back first.")));
+        return false;
+    }
+
+    m_importTarget = target;
+    m_importSource = std::move(source);
+    m_importBatchRows = db::rowsPerBatch(static_cast<int>(target.columns.size()), rowsPerStatement);
+    m_importRows = 0;
+    m_importExpected = 0;
+    m_importError = {};
+    m_importStage = ImportStage::Beginning;
+    m_importExecution = executeBound(QStringLiteral("BEGIN"), {});
+    return true;
+}
+
+bool Connection::sendNextImportBatch(bool& finished) {
+    finished = false;
+
+    QList<db::ImportRow> rows;
+    if (!m_importSource->nextBatch(m_importBatchRows, rows)) {
+        failImport(core::Error(core::ErrorKind::Config, m_importSource->error())
+                       .withNextAction(QObject::tr("Fix the file and import it again. Nothing "
+                                                   "has been written.")));
+        return false;
+    }
+    if (rows.isEmpty()) {
+        finished = true;
+        return false;
+    }
+
+    const db::ImportPlan plan = db::pg::planImport(m_importTarget, rows);
+    if (!plan.isUsable()) {
+        failImport(core::Error(core::ErrorKind::Config,
+                               QObject::tr("Row %1 cannot be imported: %2.")
+                                   .arg(m_importRows + 1)
+                                   .arg(QString::fromUtf8(db::toString(plan.refusal)))));
+        return false;
+    }
+
+    m_importExpected = plan.expectedRows;
+    m_importExecution = executeBound(plan.statement.sql, plan.statement.parameters);
+    return true;
+}
+
+void Connection::failImport(core::Error error) {
+    m_importError = std::move(error);
+    m_importStage = ImportStage::RollingBack;
+    m_importExecution = executeBound(QStringLiteral("ROLLBACK"), {});
+}
+
+void Connection::advanceImport(quint64 executionId, const db::CommandSummary& summary) {
+    if (executionId != m_importExecution || m_importStage == ImportStage::Idle) {
+        return;
+    }
+
+    const auto finish = [this](ImportStage stage) {
+        m_importStage = stage;
+        if (stage == ImportStage::Idle) {
+            m_importSource.reset();
+        }
+    };
+
+    switch (m_importStage) {
+    case ImportStage::Beginning: {
+        if (summary.error.isError()) {
+            finish(ImportStage::Idle);
+            emit importFailed(summary.error);
+            return;
+        }
+        m_importStage = ImportStage::Inserting;
+        bool finished = false;
+        if (!sendNextImportBatch(finished) && finished) {
+            // An empty file. Committing an empty transaction is the honest
+            // outcome: nothing was wrong, and nothing was written.
+            m_importStage = ImportStage::Committing;
+            m_importExecution = executeBound(QStringLiteral("COMMIT"), {});
+        }
+        return;
+    }
+
+    case ImportStage::Inserting: {
+        if (summary.error.isError()) {
+            failImport(summary.error);
+            return;
+        }
+
+        // The check that makes the import trustworthy. Fewer rows than the
+        // batch carried means a rule or a trigger dropped some, which is a
+        // different table than the file describes.
+        if (summary.affectedRows != m_importExpected) {
+            failImport(
+                core::Error(core::ErrorKind::Server,
+                            QObject::tr("A batch of %1 rows reported %2 inserted, so nothing was "
+                                        "imported.")
+                                .arg(m_importExpected)
+                                .arg(summary.affectedRows))
+                    .withNextAction(QObject::tr("A rule or trigger on the table may be "
+                                                "redirecting rows.")));
+            return;
+        }
+
+        m_importRows += summary.affectedRows;
+        emit importProgress(m_importRows);
+
+        bool finished = false;
+        if (!sendNextImportBatch(finished) && finished) {
+            m_importStage = ImportStage::Committing;
+            m_importExecution = executeBound(QStringLiteral("COMMIT"), {});
+        }
+        return;
+    }
+
+    case ImportStage::Committing:
+        finish(ImportStage::Idle);
+        if (summary.error.isError()) {
+            emit importFailed(summary.error);
+            return;
+        }
+        emit importFinished(m_importRows);
+        return;
+
+    case ImportStage::RollingBack:
+        finish(ImportStage::Idle);
+        // The rollback's own failure does not replace the reason we rolled
+        // back, which is what the user needs to read.
+        emit importFailed(m_importError);
+        return;
+
+    case ImportStage::Idle:
+        return;
+    }
+}
+
 quint64 Connection::requestForeignKeys(const QString& schema, const QString& relation) {
     return executeMetadata(db::pg::introspect::foreignKeysQuery(schema, relation));
 }
@@ -496,6 +672,7 @@ void Connection::cancel(quint64 executionId) {
 
 void Connection::finishExecution(quint64 executionId, const db::CommandSummary& summary) {
     advanceEdit(executionId, summary);
+    advanceImport(executionId, summary);
 
     if (m_running == executionId) {
         m_running = 0;

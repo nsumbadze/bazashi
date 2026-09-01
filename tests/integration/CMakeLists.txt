@@ -30,3 +30,7 @@ bazashi_add_test(NAME tst_transaction LABEL integration
 bazashi_add_test(NAME tst_rowapply LABEL integration
     SOURCES tst_rowapply.cpp PgTestFixture.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_import LABEL integration
+    SOURCES tst_import.cpp PgTestFixture.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)

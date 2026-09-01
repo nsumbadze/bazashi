@@ -5,6 +5,7 @@
 add_library(bazashi_app STATIC
     CommandRegistry.cpp
     Connection.cpp
+    CsvImportSource.cpp
     DbIoPool.cpp
     LibsecretStore.cpp
     SafetyPolicy.cpp

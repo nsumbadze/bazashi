@@ -5,6 +5,7 @@
 # that way.
 
 add_library(bazashi_core STATIC
+    csv/CsvReader.cpp
     Fuzzy.cpp
     QuerySourceSpan.cpp
     sql/Classifier.cpp

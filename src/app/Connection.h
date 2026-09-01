@@ -15,6 +15,7 @@
 #include "db/api/QueryEvents.h"
 #include "db/api/ResultChunk.h"
 #include "db/api/RowEdit.h"
+#include "db/api/RowImport.h"
 #include "db/api/TableQuery.h"
 
 class QThread;
@@ -134,6 +135,38 @@ public:
     /// that would run it is what keeps the two from drifting apart.
     [[nodiscard]] static db::EditPlan previewChanges(const db::ChangeSet& changes);
 
+    // --- importing ---------------------------------------------------------
+
+    /// Inserts rows from `source` into `target`, inside one transaction.
+    ///
+    /// All rows or none. A file that stops importing halfway leaves a table
+    /// nobody can reason about -- neither the old contents nor the new ones --
+    /// and the row that failed is usually the one worth reading about.
+    ///
+    /// Each batch must report inserting exactly the number of rows it carried.
+    /// Fewer means a rule or trigger silently dropped rows, which is a
+    /// different table than the file describes, so the whole import is rolled
+    /// back rather than committed as a partial success.
+    ///
+    /// The connection holds `source` until the import ends. Reports
+    /// `importProgress`, then `importFinished` or `importFailed`. Returns
+    /// false when nothing was sent.
+    bool importRows(const db::ImportTarget& target,
+                    std::shared_ptr<db::ImportSource> source,
+                    int rowsPerStatement = kDefaultImportBatch);
+
+    /// The statement `importRows` would send for one batch, without sending
+    /// it. For the preview: the interface shows what will run, and asking the
+    /// same layer that would run it is what keeps the two from drifting apart.
+    [[nodiscard]] static db::ImportPlan previewImport(const db::ImportTarget& target,
+                                                      const QList<db::ImportRow>& rows);
+
+    [[nodiscard]] bool isImporting() const noexcept { return m_importStage != ImportStage::Idle; }
+
+    /// Rows per INSERT. Large enough that a big file is not a round trip per
+    /// row, small enough that one failing batch names a narrow range of lines.
+    static constexpr int kDefaultImportBatch = 500;
+
     /// A table name quoted for this engine, for an export's INSERT statements.
     /// Here rather than in the interface because quoting is engine-specific.
     [[nodiscard]] static QString quotedTableName(const QString& schema, const QString& relation);
@@ -178,6 +211,12 @@ signals:
     /// never opened.
     void editsFailed(bazashi::core::Error error);
 
+    /// Rows committed so far by an import. Emitted per batch, so a long import
+    /// is visibly moving rather than apparently hung.
+    void importProgress(qint64 rows);
+    void importFinished(qint64 rows);
+    void importFailed(bazashi::core::Error error);
+
     /// The query session entered or left a transaction. Everything showing the
     /// connection re-reads it: the state belongs to the session, so every tab
     /// on this connection is inside the same transaction.
@@ -219,6 +258,17 @@ private:
     /// can fail, at which point the answer is always ROLLBACK.
     enum class EditStage : std::uint8_t { Idle, Beginning, Applying, Committing, RollingBack };
 
+    /// Where an import transaction has got to. Same shape as an edit -- BEGIN,
+    /// statements, COMMIT -- but it *pulls* its statements from a source as it
+    /// goes, because the file is too big to plan up front.
+    enum class ImportStage : std::uint8_t { Idle, Beginning, Inserting, Committing, RollingBack };
+
+    void advanceImport(quint64 executionId, const db::CommandSummary& summary);
+    void failImport(core::Error error);
+    /// Pulls the next batch and sends it. False when the source is exhausted
+    /// or failed; `finished` says which.
+    bool sendNextImportBatch(bool& finished);
+
     void advanceEdit(quint64 executionId, const db::CommandSummary& summary);
     void failEdit(core::Error error);
     void sendNextEdit();
@@ -247,6 +297,15 @@ private:
     int m_editRowsAffected = 0;
     quint64 m_editExecution = 0;
     core::Error m_editError;
+
+    ImportStage m_importStage = ImportStage::Idle;
+    db::ImportTarget m_importTarget;
+    std::shared_ptr<db::ImportSource> m_importSource;
+    int m_importBatchRows = kDefaultImportBatch;
+    int m_importExpected = 0;
+    qint64 m_importRows = 0;
+    quint64 m_importExecution = 0;
+    core::Error m_importError;
     quint64 m_nextExecutionId = 1;
     quint64 m_running = 0;
     std::deque<Pending> m_queue;

@@ -64,3 +64,11 @@ bazashi_add_test(NAME tst_rowedit LABEL unit
 bazashi_add_test(NAME tst_resultexport LABEL unit
     SOURCES tst_resultexport.cpp
     LIBS bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_csvreader LABEL unit
+    SOURCES tst_csvreader.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_rowimport LABEL unit
+    SOURCES tst_rowimport.cpp
+    LIBS bazashi_db bazashi_core)

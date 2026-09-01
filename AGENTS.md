@@ -176,3 +176,15 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   set is usually the most confidential thing on the machine — the default umask
   on most Linux systems would make it world-readable. Both are covered by
   `tst_exportui`, and both were proven by removing them and watching it fail.
+
+- The sidebar's item background is blanked by the stylesheet, so
+  `SchemaTreeDelegate` is the *only* thing that paints selection. It must paint
+  every row: a row it returns early on gets no selection at all, which is what
+  happened to connection rows for several commits. Covered by
+  `tst_schematreedelegate`, which counts accent pixels rather than comparing
+  screenshots.
+- An import is all rows or none. `Connection::importRows` pulls batches from a
+  `db::ImportSource` inside one transaction and rolls back on the first bad
+  line, so a two-gigabyte file costs one batch of memory and a failure leaves
+  the table exactly as it was. Proven by mutating the ROLLBACK to a COMMIT and
+  watching `tst_import` fail.
