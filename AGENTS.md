@@ -261,3 +261,12 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   reporting NOT NULL in `pg_constraint`, so a table with three visible
   constraints has three on PG 13 and four on PG 18. Assert which kinds are
   present instead; the suite runs against both.
+
+- History is redacted **on the way in**, never on the way out. A secret that
+  reaches `workspace.db` has also reached the WAL and any backup taken since,
+  and deleting the row afterwards does not undo that. `tst_workspacestore`
+  opens the file with raw SQLite and checks the password is not in it.
+- `core::sql::redactSecrets` is deliberately incomplete and `tst_redact` pins a
+  case it misses, so the other tests cannot be read as a completeness claim.
+  The real answer is that history can be turned off and cleared, and the
+  preferences and the dialog both say so.

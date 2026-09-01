@@ -36,6 +36,7 @@ private:
     QSpinBox* m_browsePageSize = nullptr;
     QCheckBox* m_confirmEveryWrite = nullptr;
     QCheckBox* m_restoreTabs = nullptr;
+    QCheckBox* m_keepHistory = nullptr;
     QLabel* m_themeHint = nullptr;
     bool m_loading = false;
 };

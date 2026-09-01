@@ -15,8 +15,9 @@ fails when it is removed — not when the code exists.
 * **done** — EXPLAIN and EXPLAIN ANALYZE, with per-node self time and estimate error
 * **done** — Filtering, sorting and pagination in the grid, including multi-value filters
 * **done** — Foreign-key navigation
-* not yet — SQL formatting
-* not yet — Query history browser
+* **done** — Approximate row counts beside each relation in the tree
+* **done** — SQL formatting (`Ctrl+Alt+L`), whitespace and keyword case only
+* **done** — Query history browser (`Ctrl+H`), redacted on write, off-switchable, clearable
 * not yet — Server-side cursors for genuinely unbounded results
 * not yet — Configurable additional query sessions per connection
 

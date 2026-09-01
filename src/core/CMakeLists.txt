@@ -11,6 +11,8 @@ add_library(bazashi_core STATIC
     sql/Classifier.cpp
     sql/Completion.cpp
     sql/ExplainPlan.cpp
+    sql/Formatter.cpp
+    sql/Redact.cpp
     sql/Splitter.cpp
     Error.cpp
 )

@@ -38,7 +38,11 @@ QString relationsQuery(QStringView schema, bool includeToast) {
 SELECT c.relname AS name,
        c.relkind::text AS kind,
        obj_description(c.oid, 'pg_class') AS comment,
-       pg_catalog.pg_get_userbyid(c.relowner) AS owner
+       pg_catalog.pg_get_userbyid(c.relowner) AS owner,
+       -- The planner's own estimate, not COUNT(*). Listing a schema must not
+       -- cost a full scan of every table in it, and -1 means never analyzed,
+       -- which is a different thing from empty and is shown as such.
+       c.reltuples AS approximate_rows
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = %1

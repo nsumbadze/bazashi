@@ -66,6 +66,8 @@ public:
 
 public slots:
     void run();
+    /// Lays out the statement under the cursor, or the selection.
+    void formatStatement();
     /// Runs EXPLAIN over the statement under the cursor and shows the plan in
     /// place of the grid. `analyze` actually executes it, which is why the
     /// safety policy treats it as a write.
@@ -74,6 +76,10 @@ public slots:
 
 signals:
     void runningChanged(bool running);
+
+    /// A statement finished. The window records it in the history, which the
+    /// tab has no business knowing about -- and which the user can turn off.
+    void statementFinished(QString statement, qint64 durationMs, bool succeeded);
 
     /// The user asked to write this result to a file. See
     /// TableTab::exportRequested(): the window owns the command.

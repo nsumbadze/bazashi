@@ -48,6 +48,7 @@ private slots:
     void theConnectionIconRoundTrips();
     void thePasswordPolicyRoundTripsAndDefaultsSafely();
     void theVisibleSchemaChoiceRoundTrips();
+    void historyIsRedactedOnTheWayInAndCanBeCleared();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
 
 private:
@@ -700,6 +701,65 @@ void TestWorkspaceStore::theVisibleSchemaChoiceRoundTrips() {
     // schema at all and leave the sidebar empty.
     QVERIFY(loaded.at(1).visibleSchemas.isEmpty());
     QVERIFY(!loaded.at(1).showSystemSchemas);
+}
+
+void TestWorkspaceStore::historyIsRedactedOnTheWayInAndCanBeCleared() {
+    WorkspaceStore store;
+    QVERIFY(store.open(path()).isUsable());
+
+    app::HistoryEntry ordinary;
+    ordinary.connectionName = QStringLiteral("local");
+    ordinary.statement = QStringLiteral("SELECT id FROM app.customer");
+    ordinary.durationMs = 12;
+    QVERIFY(store.recordHistory(ordinary));
+
+    app::HistoryEntry secret;
+    secret.connectionName = QStringLiteral("local");
+    secret.statement = QStringLiteral("CREATE ROLE app LOGIN PASSWORD 'hunter2'");
+    secret.succeeded = false;
+    QVERIFY(store.recordHistory(secret));
+
+    // Blank statements are not history.
+    app::HistoryEntry empty;
+    empty.statement = QStringLiteral("   ");
+    QVERIFY(!store.recordHistory(empty));
+
+    const QList<app::HistoryEntry> entries = store.history();
+    QCOMPARE(entries.size(), 2);
+    // Newest first, which is the only order anyone reads a history in.
+    QVERIFY2(entries.at(0).statement.contains(QStringLiteral("CREATE ROLE")),
+             qPrintable(entries.at(0).statement));
+    QVERIFY(!entries.at(0).succeeded);
+
+    // Redacted before it was written, not on the way out: the file itself must
+    // never have held it, because the WAL and any backup would have it too.
+    QVERIFY2(!entries.at(0).statement.contains(QStringLiteral("hunter2")),
+             qPrintable(entries.at(0).statement));
+
+    QString raw;
+    {
+        sqlite3* handle = nullptr;
+        QCOMPARE(sqlite3_open(path().toUtf8().constData(), &handle), SQLITE_OK);
+        sqlite3_stmt* statement = nullptr;
+        QCOMPARE(
+            sqlite3_prepare_v2(handle, "SELECT statement FROM history", -1, &statement, nullptr),
+            SQLITE_OK);
+        while (sqlite3_step(statement) == SQLITE_ROW) {
+            raw +=
+                QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(statement, 0)));
+        }
+        sqlite3_finalize(statement);
+        sqlite3_close(handle);
+    }
+    QVERIFY2(!raw.contains(QStringLiteral("hunter2")),
+             "the secret reached the file itself, which redaction on read would not fix");
+
+    QCOMPARE(entries.at(1).durationMs, qint64{12});
+
+    // Clearing is a promise the product makes, because redaction is admitted
+    // to be incomplete. It has to actually delete.
+    QVERIFY(store.clearHistory());
+    QVERIFY(store.history().isEmpty());
 }
 
 void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections() {

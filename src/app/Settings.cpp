@@ -12,6 +12,7 @@ constexpr auto kFontPointSize = "appearance.fontPointSize";
 constexpr auto kBrowsePageSize = "data.browsePageSize";
 constexpr auto kConfirmEveryWrite = "safety.confirmEveryWrite";
 constexpr auto kRestoreTabs = "workspace.restoreTabs";
+constexpr auto kKeepHistory = "workspace.keepHistory";
 
 int clamp(int value, int low, int high) {
     return qBound(low, value, high);
@@ -74,6 +75,8 @@ Settings::Settings(WorkspaceStore& store, QObject* parent)
 
     m_confirmEveryWrite =
         m_store.setting(QString::fromUtf8(kConfirmEveryWrite)) == QStringLiteral("1");
+    m_keepHistory = m_store.setting(QString::fromUtf8(kKeepHistory), QStringLiteral("1")) ==
+                    QStringLiteral("1");
     m_restoreTabs = m_store.setting(QString::fromUtf8(kRestoreTabs), QStringLiteral("1")) ==
                     QStringLiteral("1");
 }
@@ -141,6 +144,15 @@ void Settings::setRestoreTabs(bool restore) {
     }
     m_restoreTabs = restore;
     store(QString::fromUtf8(kRestoreTabs), restore ? QStringLiteral("1") : QStringLiteral("0"));
+    emit changed();
+}
+
+void Settings::setKeepHistory(bool keep) {
+    if (keep == m_keepHistory) {
+        return;
+    }
+    m_keepHistory = keep;
+    store(QString::fromUtf8(kKeepHistory), keep ? QStringLiteral("1") : QStringLiteral("0"));
     emit changed();
 }
 

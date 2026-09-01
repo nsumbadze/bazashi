@@ -43,6 +43,7 @@ private slots:
     void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
     void explainShowsAPlanInsteadOfTheGrid();
     void explainAnalyzeOnAWriteAsksFirst();
+    void aStatementThatRanIsRememberedAndFormattable();
 
 private:
     [[nodiscard]] app::Connection* openConnection(ui::MainWindow& window,
@@ -349,6 +350,40 @@ void TestVerticalPath::explainAnalyzeOnAWriteAsksFirst() {
         QStringLiteral("EXPLAIN (FORMAT JSON, VERBOSE false)\nDELETE FROM app.customer"),
         false);
     QVERIFY(!planOnly.requiresConfirmation);
+}
+
+void TestVerticalPath::aStatementThatRanIsRememberedAndFormattable() {
+    ui::MainWindow window;
+    // As the application does before showing the window: without it there is
+    // no workspace to record into, and nothing is recorded -- which is the
+    // right behaviour and not what this test is about.
+    window.restoreWorkspace();
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    tab->setText(QStringLiteral("select id from app.customer where id = 1"));
+    tab->setCursorPosition(0);
+
+    // Formatting first: the same statement, laid out, and the command must be
+    // reachable rather than only the function.
+    QVERIFY(window.commands().invoke(QStringLiteral("query.format")));
+    QCOMPARE(tab->text(), QStringLiteral("SELECT id\nFROM app.customer\nWHERE id = 1"));
+
+    QSignalSpy remembered(tab, &ui::QueryTab::statementFinished);
+    QVERIFY(window.commands().invoke(QStringLiteral("query.run")));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+
+    QVERIFY2(!remembered.isEmpty(), "a statement that ran must be offered to the history");
+    QVERIFY(remembered.at(0).at(0).toString().contains(QStringLiteral("SELECT id")));
+    QVERIFY2(remembered.at(0).at(2).toBool(), "it succeeded, and the history should say so");
+
+    // And it is in the workspace, where the browser reads it from.
+    const QList<app::HistoryEntry> history = window.workspace().history();
+    QVERIFY2(!history.isEmpty(), "the window records what the tab reports");
+    QVERIFY(history.first().statement.contains(QStringLiteral("app.customer")));
 }
 
 int main(int argc, char** argv) {

@@ -38,6 +38,7 @@
 #include "ui/ExportDialog.h"
 #include "ui/ExportRunner.h"
 #include "ui/HeaderBar.h"
+#include "ui/HistoryDialog.h"
 #include "ui/ImportDialog.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
@@ -372,6 +373,14 @@ void MainWindow::registerCommands() {
     // impossible to type in the SQL editor. It is bound to the sidebar alone,
     // where there is nothing to type -- which is also where LazyVim's "?"
     // lives.
+    m_commands.add(Command{.id = QStringLiteral("view.history"),
+                           .title = tr("History\u2026"),
+                           .category = CommandCategory::View,
+                           .defaultShortcut = QStringLiteral("Ctrl+H"),
+                           .alternateShortcuts = {},
+                           .isEnabled = [this] { return m_workspaceUsable; },
+                           .invoke = [this] { showHistory(); }});
+
     m_commands.add(Command{.id = QStringLiteral("view.shortcuts"),
                            .title = tr("Keys"),
                            .category = CommandCategory::View,
@@ -479,6 +488,19 @@ void MainWindow::registerCommands() {
         const QueryTab* tab = currentTab();
         return tab != nullptr && tab->connection() != nullptr && !tab->isRunning();
     };
+
+    m_commands.add(Command{.id = QStringLiteral("query.format"),
+                           .title = tr("Format statement"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Alt+L"),
+                           .alternateShortcuts = {},
+                           .isEnabled = [this] { return currentTab() != nullptr; },
+                           .invoke =
+                               [this] {
+                                   if (QueryTab* tab = currentTab()) {
+                                       tab->formatStatement();
+                                   }
+                               }});
 
     m_commands.add(Command{.id = QStringLiteral("query.explain"),
                            .title = tr("Explain statement"),
@@ -1100,6 +1122,19 @@ void MainWindow::restoreIntoSelectedDatabase() {
     static_cast<void>(dialog.exec());
 }
 
+void MainWindow::showHistory() {
+    if (!m_workspaceUsable || m_settings == nullptr) {
+        return;
+    }
+    HistoryDialog dialog(m_workspace, *m_settings, this);
+    if (dialog.exec() != QDialog::Accepted || dialog.chosenStatement().isEmpty()) {
+        return;
+    }
+    // Into a console rather than run: a statement out of history is one the
+    // user is about to look at again, not one they asked to repeat.
+    addQueryTab(currentTabConnection(), dialog.chosenStatement());
+}
+
 void MainWindow::showShortcuts() {
     ShortcutHelp help(m_commands, this);
     static_cast<void>(help.exec());
@@ -1659,6 +1694,26 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     // While a statement runs, Run must be unavailable and Cancel available.
     // Deriving both from one signal is what stops them from disagreeing.
     connect(tab, &QueryTab::runningChanged, this, [this](bool) { m_commands.contextChanged(); });
+
+    // Recorded by the window, not the tab: whether a statement is kept is a
+    // preference about the workspace, and a tab has no business knowing that
+    // a workspace exists.
+    connect(tab,
+            &QueryTab::statementFinished,
+            this,
+            [this, connection](const QString& statement, qint64 durationMs, bool succeeded) {
+                if (!m_workspaceUsable || m_settings == nullptr || !m_settings->keepHistory()) {
+                    return;
+                }
+                app::HistoryEntry entry;
+                entry.connectionId = connection == nullptr ? QString() : connection->config().id;
+                entry.connectionName =
+                    connection == nullptr ? QString() : connection->config().name;
+                entry.statement = statement;
+                entry.durationMs = durationMs;
+                entry.succeeded = succeeded;
+                static_cast<void>(m_workspace.recordHistory(entry));
+            });
 
     connect(tab, &QueryTab::exportRequested, this, [this, tab] {
         m_tabs->setCurrentWidget(tab);

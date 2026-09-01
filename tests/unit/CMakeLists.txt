@@ -84,3 +84,11 @@ bazashi_add_test(NAME tst_completion LABEL unit
 bazashi_add_test(NAME tst_explainplan LABEL unit
     SOURCES tst_explainplan.cpp
     LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_formatter LABEL unit
+    SOURCES tst_formatter.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_redact LABEL unit
+    SOURCES tst_redact.cpp
+    LIBS bazashi_core)

@@ -72,6 +72,11 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
 
     m_restoreTabs = new QCheckBox(tr("Reopen the previous session's tabs on launch"), this);
 
+    m_keepHistory = new QCheckBox(tr("Keep a history of statements"), this);
+    m_keepHistory->setToolTip(
+        tr("Passwords in known forms are removed before anything is written, but no such "
+           "filter is complete. Off is a supported answer, and the history can be cleared."));
+
     auto* form = new QFormLayout;
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     form->setHorizontalSpacing(12);
@@ -82,6 +87,7 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
     form->addRow(tr("Rows per page"), m_browsePageSize);
     form->addRow(QString(), m_confirmEveryWrite);
     form->addRow(QString(), m_restoreTabs);
+    form->addRow(QString(), m_keepHistory);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
@@ -135,6 +141,13 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
         }
     });
 
+    connect(m_keepHistory, &QCheckBox::toggled, this, [this](bool on) {
+        if (m_loading) {
+            return;
+        }
+        m_settings.setKeepHistory(on);
+    });
+
     load();
     applyTheme();
     resize(480, sizeHint().height());
@@ -164,6 +177,7 @@ void SettingsDialog::load() {
     m_browsePageSize->setValue(m_settings.browsePageSize());
     m_confirmEveryWrite->setChecked(m_settings.confirmEveryWrite());
     m_restoreTabs->setChecked(m_settings.restoreTabs());
+    m_keepHistory->setChecked(m_settings.keepHistory());
     m_loading = false;
 }
 

@@ -28,6 +28,11 @@ struct RelationInfo {
     QString schema;
     QChar kind;        ///< PostgreSQL relkind; opaque to the interface.
     QString kindLabel; ///< "table", "view", "materialized view", …
+    /// The planner's row estimate, or -1 when the relation has never been
+    /// analyzed. Not a count: listing a schema must not scan every table in
+    /// it, and an estimate that says so is more useful than a number that
+    /// takes a minute to arrive.
+    double approximateRows = -1;
     [[nodiscard]] bool isView() const;
 };
 

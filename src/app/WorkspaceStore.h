@@ -65,10 +65,21 @@ struct WorkspaceOpenResult {
 ///
 /// **No password is stored here, in any column.** Credentials live in the
 /// Secret Service; this file holds only a connection id to look them up by.
+/// One statement that was run, as history keeps it.
+struct HistoryEntry {
+    QString connectionId;
+    QString connectionName;
+    /// Already redacted when it comes back: see WorkspaceStore::recordHistory.
+    QString statement;
+    QString ranAt;
+    qint64 durationMs = 0;
+    bool succeeded = true;
+};
+
 class WorkspaceStore {
 public:
     /// The schema this build writes. Bumping it means adding a migration.
-    static constexpr int kSchemaVersion = 4;
+    static constexpr int kSchemaVersion = 5;
 
     /// Format version for the opaque blobs the schema cannot describe --
     /// layout state and settings values. The schema version governs tables;
@@ -100,6 +111,15 @@ public:
 
     [[nodiscard]] bool saveConnection(const db::ConnectionConfig& config, int sortOrder);
     [[nodiscard]] QList<db::ConnectionConfig> connections() const;
+
+    // --- history -----------------------------------------------------------
+    //
+    // Redaction happens on the way in and is deliberately incomplete, so the
+    // history is also clearable. See core::sql::redactSecrets.
+
+    bool recordHistory(const HistoryEntry& entry);
+    [[nodiscard]] QList<HistoryEntry> history(int limit = 500) const;
+    bool clearHistory();
     [[nodiscard]] bool removeConnection(const QString& id);
 
     // --- tabs --------------------------------------------------------------

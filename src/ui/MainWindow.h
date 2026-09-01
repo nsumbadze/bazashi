@@ -43,6 +43,7 @@ class StructureDialog;
 class ShortcutHelp;
 class TableTab;
 class HeaderBar;
+class HistoryDialog;
 class ResultTableModel;
 class QueryTab;
 class SchemaTreeModel;
@@ -131,6 +132,8 @@ public slots:
     void showSettings();
     /// Every key the application answers to, on one page.
     void showShortcuts();
+    /// What was run, and when.
+    void showHistory();
     /// Writes the current tab's loaded rows to a file.
     void exportCurrentResult();
     /// Reads a CSV file into the relation the user is pointing at.

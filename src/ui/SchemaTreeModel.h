@@ -108,6 +108,7 @@ private:
         bool isViewLike = false;
         bool notNull = false;
         bool isPrimaryKey = false;
+        double approximateRows = -1;
 
         app::Connection* connection = nullptr;
         Node* parent = nullptr;

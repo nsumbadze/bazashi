@@ -70,7 +70,15 @@ public:
 
     /// Restore the previous session's tabs on launch.
     [[nodiscard]] bool restoreTabs() const noexcept { return m_restoreTabs; }
+
+    /// Whether statements are kept in the history at all.
+    ///
+    /// Off is a supported answer, not a degraded one. Redaction is
+    /// deliberately incomplete, so anyone who cannot accept "these known forms
+    /// are removed" has to be able to say no rather than trust it.
+    [[nodiscard]] bool keepHistory() const noexcept { return m_keepHistory; }
     void setRestoreTabs(bool restore);
+    void setKeepHistory(bool keep);
 
     /// Lowest and highest values the interface should offer.
     static constexpr int kMinFontPointSize = 7;
@@ -95,6 +103,7 @@ private:
     int m_browsePageSize = 200;
     bool m_confirmEveryWrite = false;
     bool m_restoreTabs = true;
+    bool m_keepHistory = true;
 };
 
 } // namespace bazashi::app

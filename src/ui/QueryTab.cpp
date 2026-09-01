@@ -13,6 +13,7 @@
 #include "app/Connection.h"
 #include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
+#include "core/sql/Formatter.h"
 #include "ui/ExportRunner.h"
 #include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
@@ -206,6 +207,37 @@ void QueryTab::explain(bool analyze) {
     emit runningChanged(true);
 }
 
+void QueryTab::formatStatement() {
+    QTextCursor cursor = m_editor->textCursor();
+
+    // The selection when there is one, the statement under the cursor
+    // otherwise -- the same rule as Run, so the two never disagree about what
+    // "this statement" means.
+    if (cursor.hasSelection()) {
+        const QString formatted = core::sql::format(
+            cursor.selectedText().replace(QChar(QChar::ParagraphSeparator), QLatin1Char('\n')));
+        if (!formatted.isEmpty()) {
+            cursor.insertText(formatted);
+            m_editor->setTextCursor(cursor);
+        }
+        return;
+    }
+
+    const auto span = m_editor->statementToRun();
+    if (!span.has_value()) {
+        return;
+    }
+    const QString formatted = core::sql::format(span->submittedText);
+    if (formatted.isEmpty() || formatted == span->submittedText) {
+        return;
+    }
+
+    cursor.setPosition(span->editorOffsetUtf16);
+    cursor.setPosition(span->editorOffsetUtf16 + span->editorLengthUtf16, QTextCursor::KeepAnchor);
+    cursor.insertText(formatted);
+    m_editor->setTextCursor(cursor);
+}
+
 void QueryTab::run() {
     if (m_connection == nullptr || !m_connection->isOpen()) {
         db::CommandSummary summary;
@@ -368,6 +400,9 @@ void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& s
         m_editor->showErrorAt(*summary.error.location());
     }
 
+    emit statementFinished(m_span.submittedText,
+                           static_cast<qint64>(summary.execution.count() / 1000),
+                           !summary.error.isError());
     emit runningChanged(false);
 }
 

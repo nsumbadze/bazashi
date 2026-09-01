@@ -412,6 +412,7 @@ void SchemaTreeModel::applyLoad(Node* node, const QList<db::ResultChunkPtr>& chu
         for (const app::RelationInfo& relation : relations) {
             auto child = makeChild();
             child->kind = NodeKind::Relation;
+            child->approximateRows = relation.approximateRows;
             child->name = relation.name;
             child->schemaName = relation.schema;
             child->relationKind = relation.kind;
@@ -569,7 +570,18 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         // A column's type and a relation's kind are both already in `detail`;
         // a connection's is its target, which the header shows instead and
         // would only repeat here.
-        if (node->kind == NodeKind::Column || node->kind == NodeKind::Relation) {
+        if (node->kind == NodeKind::Relation) {
+            // The row estimate beside the kind. Adminer shows one and it is
+            // the first thing anyone wants from a list of two hundred tables:
+            // which of these has anything in it.
+            if (node->approximateRows >= 0) {
+                return QStringLiteral("%1  ~%L2")
+                    .arg(node->detail)
+                    .arg(static_cast<qlonglong>(node->approximateRows));
+            }
+            return node->detail;
+        }
+        if (node->kind == NodeKind::Column) {
             return node->detail;
         }
         // Except when it is not connected. That is the one fact about a

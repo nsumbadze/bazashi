@@ -56,10 +56,16 @@ QList<RelationInfo> parseRelations(const QList<db::ResultChunkPtr>& chunks, cons
     for (int row = 0; row < rows; ++row) {
         const QString kindText = cellAt(chunks, row, 1);
         const QChar kind = kindText.isEmpty() ? QChar(u'r') : kindText.at(0);
+        bool parsed = false;
+        const double estimate = cellAt(chunks, row, 4).toDouble(&parsed);
         relations.append(RelationInfo{.name = cellAt(chunks, row, 0),
                                       .schema = schema,
                                       .kind = kind,
-                                      .kindLabel = db::pg::introspect::relationKindLabel(kind)});
+                                      .kindLabel = db::pg::introspect::relationKindLabel(kind),
+                                      // Anything unparseable is "unknown", not
+                                      // zero: an empty table and one nobody has
+                                      // analyzed are different facts.
+                                      .approximateRows = parsed ? estimate : -1});
     }
     return relations;
 }

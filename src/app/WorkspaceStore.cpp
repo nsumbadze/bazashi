@@ -13,6 +13,8 @@
 
 #include <sqlite3.h>
 
+#include "core/sql/Redact.h"
+
 namespace bazashi::app {
 namespace {
 
@@ -85,6 +87,25 @@ QString nowIso() {
 /// omission to be filled in later -- credentials live in the Secret Service,
 /// and this file is meant to be safe to copy, back up and paste into a bug
 /// report.
+/// The statement history.
+///
+/// Redacted before it is written, never after: a secret that reaches the file
+/// has reached the file, and deleting it later leaves it in the WAL and in
+/// whatever backup ran in between.
+constexpr const char* kMigration5 = R"SQL(
+CREATE TABLE history (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id TEXT,
+    connection    TEXT NOT NULL DEFAULT '',
+    statement     TEXT NOT NULL,
+    ran_at        TEXT NOT NULL,
+    duration_ms   INTEGER NOT NULL DEFAULT 0,
+    succeeded     INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX history_ran_at_idx ON history (ran_at DESC);
+)SQL";
+
 /// Which schemas a connection shows, and whether the system ones are listed.
 ///
 /// The list is JSON rather than a delimited string: a schema name is a
@@ -306,6 +327,9 @@ bool WorkspaceStore::applyMigrations(QString* error) {
         case 4:
             ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration4), error);
             break;
+        case 5:
+            ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration5), error);
+            break;
         default:
             ok = false;
             if (error != nullptr) {
@@ -518,6 +542,68 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
         .bind(16, config.showSystemSchemas);
 
     return statement.execute();
+}
+
+bool WorkspaceStore::recordHistory(const HistoryEntry& entry) {
+    if (!m_database || entry.statement.trimmed().isEmpty()) {
+        return false;
+    }
+
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("INSERT INTO history (connection_id, connection, statement, ran_at, "
+                       "duration_ms, succeeded) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"));
+    if (!statement.isValid()) {
+        return false;
+    }
+
+    // Redacted here, on the way in. Writing the statement and cleaning it up
+    // afterwards would leave the secret in the file, in the WAL, and in
+    // whatever backup ran in between.
+    statement.bind(1, entry.connectionId)
+        .bind(2, entry.connectionName)
+        .bind(3, core::sql::redactSecrets(entry.statement))
+        .bind(4, nowIso())
+        .bind(5, static_cast<qint64>(entry.durationMs))
+        .bind(6, entry.succeeded);
+    return statement.execute();
+}
+
+QList<HistoryEntry> WorkspaceStore::history(int limit) const {
+    QList<HistoryEntry> result;
+    if (!m_database) {
+        return result;
+    }
+
+    sqlite::Statement statement(
+        m_database.get(),
+        QStringLiteral("SELECT connection_id, connection, statement, ran_at, duration_ms, "
+                       "succeeded FROM history ORDER BY id DESC LIMIT ?1"));
+    if (!statement.isValid()) {
+        return result;
+    }
+    statement.bind(1, limit);
+
+    while (statement.step()) {
+        result.append(HistoryEntry{.connectionId = statement.columnText(0),
+                                   .connectionName = statement.columnText(1),
+                                   .statement = statement.columnText(2),
+                                   .ranAt = statement.columnText(3),
+                                   .durationMs = statement.columnInt64(4),
+                                   .succeeded = statement.columnBool(5)});
+    }
+    return result;
+}
+
+bool WorkspaceStore::clearHistory() {
+    if (!m_database) {
+        return false;
+    }
+    // Named plainly because it is a promise: the product says history can be
+    // cleared, and redaction is admitted to be incomplete, so this has to
+    // actually remove it rather than mark it hidden.
+    QString error;
+    return sqlite::exec(m_database.get(), QStringLiteral("DELETE FROM history;"), &error);
 }
 
 QList<db::ConnectionConfig> WorkspaceStore::connections() const {
