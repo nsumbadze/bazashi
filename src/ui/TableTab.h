@@ -83,6 +83,9 @@ public:
     /// The columns that address a row, empty when the relation has no primary
     /// key -- which is also what makes the grid read-only.
     [[nodiscard]] QStringList identityColumns() const { return m_identityColumns; }
+    /// Whether a user can actually start an edit in the grid. Not the same
+    /// question as whether the model would accept one.
+    [[nodiscard]] bool isEditable() const noexcept { return m_editable; }
 
 signals:
     void titleHintChanged(const QString& hint);
@@ -117,6 +120,12 @@ private:
     void refreshEditBar();
     void announceIfSettled();
     void updatePagingLabel();
+    /// Rebuilds the page-size steps around the relation's actual size.
+    void refreshPageSizeChoices();
+
+    /// The largest table this offers to load in one page. Above it, "All" is
+    /// an offer to hang the application -- see docs/07-performance-budgets.md.
+    static constexpr qint64 kAllRowsCeiling = 200000;
     void refreshColumnChoices();
 
     app::Connection* m_connection = nullptr;
@@ -131,12 +140,16 @@ private:
     quint64 m_columnExecution = 0;
     QList<db::ResultChunkPtr> m_columnChunks;
     QStringList m_identityColumns;
+    /// Whether the grid accepts edits. Kept beside the model's own flag
+    /// because the bar explains the reason when it does not.
+    bool m_editable = false;
     QList<app::ForeignKeyInfo> m_foreignKeys;
     QList<db::ResultChunkPtr> m_foreignKeyChunks;
     QString m_countText;
 
     QLabel* m_title = nullptr;
     QLabel* m_paging = nullptr;
+    QComboBox* m_pageSize = nullptr;
     QToolButton* m_previous = nullptr;
     QToolButton* m_next = nullptr;
     QComboBox* m_filterColumn = nullptr;

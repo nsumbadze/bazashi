@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/TableTab.h"
 
+#include <QAbstractItemView>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
@@ -14,6 +15,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -31,11 +33,13 @@ namespace {
 /// The operators offered, in the order they are offered. Equality first
 /// because it is what people reach for; the two null tests last because they
 /// are the ones that take no value.
-constexpr std::array<db::FilterOperator, 10> kOperators = {
+constexpr std::array<db::FilterOperator, 12> kOperators = {
     db::FilterOperator::Equals,
     db::FilterOperator::NotEquals,
     db::FilterOperator::Contains,
     db::FilterOperator::StartsWith,
+    db::FilterOperator::OneOf,
+    db::FilterOperator::NotOneOf,
     db::FilterOperator::LessThan,
     db::FilterOperator::LessOrEqual,
     db::FilterOperator::GreaterThan,
@@ -69,6 +73,16 @@ TableTab::TableTab(app::Connection* connection,
     m_paging = new QLabel(this);
     m_paging->setObjectName(QStringLiteral("browsePaging"));
 
+    // Per tab, not per application: how many rows are worth loading depends on
+    // the table in front of you, and a preference buried in a dialog is not
+    // where anyone changes their mind about it.
+    m_pageSize = new QComboBox(this);
+    m_pageSize->setToolTip(tr("Rows per page"));
+    connect(m_pageSize, &QComboBox::currentIndexChanged, this, [this](int) {
+        setPageSize(m_pageSize->currentData().toInt());
+    });
+    refreshPageSizeChoices();
+
     m_previous = new QToolButton(this);
     m_previous->setText(QStringLiteral("‹"));
     m_previous->setAutoRaise(true);
@@ -89,6 +103,7 @@ TableTab::TableTab(app::Connection* connection,
     header->addWidget(m_title);
     header->addStretch(1);
     header->addWidget(m_paging);
+    header->addWidget(m_pageSize);
     header->addWidget(m_previous);
     header->addWidget(m_next);
 
@@ -192,6 +207,11 @@ void TableTab::buildFilterBar(QVBoxLayout* layout) {
         if (!db::takesValue(op)) {
             m_filterValue->clear();
         }
+        // The box holds a list for these, so it says so. Every element is
+        // bound separately, which is why a comma in the box cannot become a
+        // comma in the statement.
+        const bool list = op == db::FilterOperator::OneOf || op == db::FilterOperator::NotOneOf;
+        m_filterValue->setPlaceholderText(list ? tr("value, value, \"with, comma\"") : tr("value"));
     });
 
     connect(m_filterApply, &QPushButton::clicked, this, &TableTab::applyPendingFilter);
@@ -279,12 +299,48 @@ void TableTab::previousPage() {
     refresh();
 }
 
+void TableTab::refreshPageSizeChoices() {
+    // The steps are rebuilt once the total is known, because a fixed ladder is
+    // wrong at both ends: 5000 is a small page of a fourteen-thousand-row
+    // table, and every step above the total is an option that does nothing.
+    const int current = m_query.limit;
+    QSignalBlocker blocker(m_pageSize);
+    m_pageSize->clear();
+
+    for (const int size : {50, 100, 200, 500, 1000, 5000, 20000, 50000}) {
+        if (m_totalRows >= 0 && size > m_totalRows && size != current) {
+            break;
+        }
+        m_pageSize->addItem(tr("%L1 rows").arg(size), size);
+    }
+
+    // "All" only while the whole table still fits the memory budget in
+    // docs/07-performance-budgets.md. Offering it on a ten-million-row table
+    // would be offering to hang the application.
+    if (m_totalRows >= 0 && m_totalRows <= kAllRowsCeiling) {
+        const int all = static_cast<int>(qMax(m_totalRows, qint64{1}));
+        if (m_pageSize->findData(all) < 0) {
+            m_pageSize->addItem(tr("All %L1 rows").arg(all), all);
+        }
+    }
+
+    if (m_pageSize->findData(current) < 0) {
+        m_pageSize->addItem(tr("%L1 rows").arg(current), current);
+    }
+    m_pageSize->setCurrentIndex(m_pageSize->findData(current));
+}
+
 void TableTab::setPageSize(int rows) {
     if (rows <= 0 || rows == m_query.limit) {
         return;
     }
     m_query.limit = rows;
     m_query.offset = 0;
+
+    // The control follows the query rather than the other way round, so a page
+    // size set from preferences or restored with the workspace shows up here
+    // instead of leaving the combo claiming something else.
+    refreshPageSizeChoices();
     refresh();
 }
 
@@ -401,6 +457,7 @@ void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
         bool ok = false;
         const long long total = chunk->value(0, 0).text.toLongLong(&ok);
         m_totalRows = ok ? total : -1;
+        refreshPageSizeChoices();
         updatePagingLabel();
         return;
     }
@@ -426,6 +483,18 @@ void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
             // be saved is a promise the connection has already declined.
             const bool editable = !m_identityColumns.isEmpty() && !m_connection->config().readOnly;
             m_model->setEditable(editable, m_identityColumns);
+
+            // The model being editable is not the same as the grid letting
+            // anyone edit it. The view starts with no edit triggers at all --
+            // which is right for a console result and, until now, silently
+            // meant that a browse tab with a perfectly good primary key could
+            // not be edited by double-click, by F2, or by typing.
+            m_grid->setEditTriggers(editable ? QAbstractItemView::DoubleClicked |
+                                                   QAbstractItemView::EditKeyPressed |
+                                                   QAbstractItemView::AnyKeyPressed
+                                             : QAbstractItemView::NoEditTriggers);
+            m_editable = editable;
+            refreshEditBar();
         }
         m_columnChunks.clear();
         return;
@@ -523,6 +592,26 @@ int TableTab::pendingEditCount() const {
 
 void TableTab::refreshEditBar() {
     const int count = m_model->pendingCount();
+
+    // Why a table cannot be edited is worth a sentence. Cells that simply do
+    // nothing when double-clicked look like a broken grid, and the two reasons
+    // -- no primary key, and a read-only connection -- have different answers.
+    if (count == 0 && !m_editable && m_columnExecution == 0) {
+        m_editBar->setVisible(true);
+        m_editApply->setVisible(false);
+        m_editPreview->setVisible(false);
+        m_editDiscard->setVisible(false);
+        m_editSummary->setText(
+            m_connection != nullptr && m_connection->config().readOnly
+                ? tr("This connection is read-only, so the grid is too.")
+                : tr("No primary key, so no row can be addressed on its own — edit through a "
+                     "query console, where you write the WHERE clause yourself."));
+        return;
+    }
+
+    m_editApply->setVisible(true);
+    m_editPreview->setVisible(true);
+    m_editDiscard->setVisible(true);
     m_editBar->setVisible(count > 0);
     m_editSummary->setText(tr("%n unsaved change(s)", nullptr, count));
 

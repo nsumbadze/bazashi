@@ -71,6 +71,25 @@ QString filterClause(const ColumnFilter& filter, QList<std::optional<QByteArray>
     case FilterOperator::StartsWith:
         parameters.append(likePattern(filter.value, false).toUtf8());
         return QStringLiteral("%1::text ILIKE $%2 ESCAPE '\\'").arg(column).arg(parameters.size());
+    case FilterOperator::OneOf:
+    case FilterOperator::NotOneOf: {
+        const QStringList elements = splitValueList(filter.value);
+        if (elements.isEmpty()) {
+            // `IN ()` is a syntax error, and `IN (NULL)` would silently match
+            // nothing. An empty list is no filter at all.
+            return {};
+        }
+        QStringList placeholders;
+        placeholders.reserve(elements.size());
+        for (const QString& element : elements) {
+            placeholders.append(bind(element));
+        }
+        return QStringLiteral("%1::text %2 (%3)")
+            .arg(column,
+                 filter.op == FilterOperator::OneOf ? QStringLiteral("IN")
+                                                    : QStringLiteral("NOT IN"),
+                 placeholders.join(QStringLiteral(", ")));
+    }
     case FilterOperator::IsNull:
     case FilterOperator::IsNotNull:
         break;

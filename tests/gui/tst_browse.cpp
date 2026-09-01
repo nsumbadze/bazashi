@@ -44,6 +44,7 @@ private slots:
     void aReadOnlyConnectionIsNotEditable();
     void aNewConsoleOpensOnTheConnectionInFrontNotTheFirstOne();
     void theSidebarFilterHidesWhatDoesNotMatch();
+    void aTableWithAKeyLetsTheGridStartAnEdit();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -112,6 +113,40 @@ void TestBrowse::theSidebarFilterHidesWhatDoesNotMatch() {
 
     window.sidebarFilter()->setText(connection->config().name);
     QVERIFY(!sidebar->isRowHidden(0, QModelIndex()));
+}
+
+void TestBrowse::aTableWithAKeyLetsTheGridStartAnEdit() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QVERIFY(tab != nullptr);
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+    // The identity arrives with the column catalog query, separately from the
+    // page, so it is waited for rather than assumed.
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->identityColumns().isEmpty(), 20000);
+    QVERIFY(tab->isEditable());
+
+    // The model being editable is not the same as the grid letting anyone edit
+    // it. The view starts with no edit triggers at all, so for several commits
+    // a browse tab with a perfectly good primary key could not be edited by
+    // double-click, by F2, or by typing -- while every test passed, because
+    // they all called setData on the model directly.
+    auto* grid = tab->findChild<QTableView*>();
+    QVERIFY(grid != nullptr);
+    QVERIFY2(grid->editTriggers() != QAbstractItemView::NoEditTriggers,
+             "a keyed table must be editable by a user gesture, not only by setData");
+    QVERIFY(grid->editTriggers().testFlag(QAbstractItemView::DoubleClicked));
+
+    // A console result has no identity, so its grid stays read-only.
+    ui::QueryTab* console = window.addQueryTab(connection);
+    QVERIFY(console != nullptr);
+    auto* consoleGrid = console->findChild<QTableView*>();
+    QVERIFY(consoleGrid != nullptr);
+    QCOMPARE(consoleGrid->editTriggers(), QAbstractItemView::NoEditTriggers);
 }
 
 app::Connection* TestBrowse::open(ui::MainWindow& window) {

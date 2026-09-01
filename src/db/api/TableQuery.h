@@ -3,6 +3,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 #include <optional>
@@ -26,7 +27,19 @@ enum class FilterOperator : std::uint8_t {
     StartsWith, ///< ILIKE 'value%'
     IsNull,     ///< takes no value
     IsNotNull,  ///< takes no value
+    /// One of several values, written comma-separated. The list is split on
+    /// this side and every element bound on its own, so a comma in the box
+    /// cannot become a comma in the statement.
+    OneOf,
+    NotOneOf,
 };
+
+/// Splits an OneOf/NotOneOf value into its elements.
+///
+/// Empty elements are dropped and surrounding spaces trimmed, because "1, 2,"
+/// is what people actually type. An element that must keep its spaces or its
+/// commas can be double-quoted, the way a CSV field is.
+[[nodiscard]] QStringList splitValueList(const QString& value);
 
 [[nodiscard]] const char* toString(FilterOperator op) noexcept;
 

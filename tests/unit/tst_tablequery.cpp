@@ -48,6 +48,9 @@ private slots:
     void limitAndOffsetAreClamped();
     void theCountIgnoresSortingAndPagingButKeepsFilters();
     void filtersWithNoColumnAreSkipped();
+    void aValueListIsSplitOnCommasAndRespectsQuotes();
+    void oneOfBindsEveryElementSeparately();
+    void anEmptyValueListIsNoFilterRatherThanASyntaxError();
 };
 
 void TestTableQuery::init() {
@@ -222,6 +225,57 @@ void TestTableQuery::filtersWithNoColumnAreSkipped() {
     const BoundStatement statement = selectPage(query);
     QVERIFY(!statement.sql.contains(QStringLiteral("WHERE")));
     QVERIFY(statement.parameters.isEmpty());
+}
+
+void TestTableQuery::aValueListIsSplitOnCommasAndRespectsQuotes() {
+    QCOMPARE(splitValueList(QStringLiteral("1,2,3")),
+             QStringList({QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3")}));
+    // "1, 2," is what people actually type.
+    QCOMPARE(splitValueList(QStringLiteral(" 1 , 2 , ")),
+             QStringList({QStringLiteral("1"), QStringLiteral("2")}));
+    // A value that has to keep its comma is quoted, the way a CSV field is.
+    QCOMPARE(splitValueList(QStringLiteral("plain,\"with, comma\"")),
+             QStringList({QStringLiteral("plain"), QStringLiteral("with, comma")}));
+    QCOMPARE(splitValueList(QStringLiteral("\"say \"\"hi\"\"\"")),
+             QStringList({QStringLiteral("say \"hi\"")}));
+    QCOMPARE(splitValueList(QString()), QStringList());
+}
+
+void TestTableQuery::oneOfBindsEveryElementSeparately() {
+    TableQuery query = customers();
+    query.filters = {ColumnFilter{.column = QStringLiteral("id"),
+                                  .op = FilterOperator::OneOf,
+                                  .value = QStringLiteral("1, 2, 3")}};
+
+    const BoundStatement statement = selectPage(query);
+    QVERIFY2(statement.sql.contains(QStringLiteral("IN ($1, $2, $3)")), qPrintable(statement.sql));
+    // Three parameters, plus whatever paging binds. What matters is that the
+    // list did not become one parameter containing commas -- which would
+    // compare the column against the literal text "1, 2, 3".
+    QVERIFY(statement.parameters.size() >= 3);
+    QCOMPARE(statement.parameters.at(0), std::optional<QByteArray>(QByteArray("1")));
+    QCOMPARE(statement.parameters.at(2), std::optional<QByteArray>(QByteArray("3")));
+
+    // And a comma inside a quoted element stays inside one parameter.
+    query.filters = {ColumnFilter{.column = QStringLiteral("name"),
+                                  .op = FilterOperator::NotOneOf,
+                                  .value = QStringLiteral("\"a, b\", c")}};
+    const BoundStatement quoted = selectPage(query);
+    QVERIFY2(quoted.sql.contains(QStringLiteral("NOT IN ($1, $2)")), qPrintable(quoted.sql));
+    QCOMPARE(quoted.parameters.at(0), std::optional<QByteArray>(QByteArray("a, b")));
+}
+
+void TestTableQuery::anEmptyValueListIsNoFilterRatherThanASyntaxError() {
+    // `IN ()` does not parse, and `IN (NULL)` matches nothing at all -- which
+    // would look like a table that had emptied itself.
+    TableQuery query = customers();
+    query.filters = {ColumnFilter{.column = QStringLiteral("id"),
+                                  .op = FilterOperator::OneOf,
+                                  .value = QStringLiteral("  ,  ")}};
+
+    const BoundStatement statement = selectPage(query);
+    QVERIFY2(!statement.sql.contains(QStringLiteral("IN (")), qPrintable(statement.sql));
+    QVERIFY2(!statement.sql.contains(QStringLiteral("WHERE")), qPrintable(statement.sql));
 }
 
 QTEST_GUILESS_MAIN(TestTableQuery)
