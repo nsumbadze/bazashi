@@ -134,6 +134,11 @@ void AppStyle::drawPrimitive(PrimitiveElement element,
         return;
     }
 
+    // Both, deliberately. An item view does not draw PE_IndicatorCheckBox --
+    // it draws PE_IndicatorItemViewItemCheck -- so a ticked row in the
+    // database picker got whatever the platform drew while every real
+    // QCheckBox got ours. The two marks did not even mean the same thing.
+    case PE_IndicatorItemViewItemCheck:
     case PE_IndicatorCheckBox: {
         const QRect box = option->rect.adjusted(1, 1, -1, -1);
         const bool on = (option->state & State_On) != 0;

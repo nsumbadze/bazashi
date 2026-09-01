@@ -2,7 +2,9 @@
 #include "ui/MainWindow.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QGuiApplication>
 #include <QHash>
 #include <QInputDialog>
 #include <QItemSelectionModel>
@@ -1197,27 +1199,41 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
         });
     };
 
-    // A relation node gets its own first entry; everything else is about the
-    // connection the node belongs to.
-    const QString preview = m_schemaModel->previewStatementFor(index);
-    if (!preview.isEmpty()) {
-        addCommand(QStringLiteral("data.browse"));
-        addCommand(QStringLiteral("data.import"));
-        addCommand(QStringLiteral("data.export"));
-        QAction* action = menu.addAction(tr("Open in a query console"));
-        app::Connection* connection = m_schemaModel->connectionForIndex(index);
-        action->setEnabled(connection != nullptr);
-        connect(action, &QAction::triggered, this, [this, connection, preview] {
-            addQueryTab(connection, preview);
+    // What is offered depends on what was clicked. One flat list of every
+    // command was the same fifteen items on a column as on a server, most of
+    // them about something else -- and a menu that is always the same is a
+    // menu nobody reads.
+    const auto kind =
+        static_cast<SchemaTreeModel::NodeKind>(index.data(SchemaTreeModel::kNodeKindRole).toInt());
+    const QString name = index.data(Qt::DisplayRole).toString();
+
+    if (index.isValid() && !name.isEmpty()) {
+        QAction* copy = menu.addAction(tr("Copy name"));
+        connect(copy, &QAction::triggered, this, [name] {
+            QGuiApplication::clipboard()->setText(name);
         });
         menu.addSeparator();
     }
 
-    addCommand(QStringLiteral("query.newConsole"));
+    const QString preview = m_schemaModel->previewStatementFor(index);
+    if (kind == SchemaTreeModel::NodeKind::Relation) {
+        addCommand(QStringLiteral("data.browse"));
+        addCommand(QStringLiteral("data.import"));
+        addCommand(QStringLiteral("data.export"));
+        if (!preview.isEmpty()) {
+            QAction* action = menu.addAction(tr("Open in a query console"));
+            app::Connection* connection = m_schemaModel->connectionForIndex(index);
+            action->setEnabled(connection != nullptr);
+            connect(action, &QAction::triggered, this, [this, connection, preview] {
+                addQueryTab(connection, preview);
+            });
+        }
+        menu.addSeparator();
+    }
 
-    // On a table, the connection's own actions go behind one entry. Fifteen
-    // items in a flat list, most of them about the server rather than the
-    // table that was clicked, is a menu people stop reading.
+    addCommand(QStringLiteral("query.newConsole"));
+    menu.addSeparator();
+
     const auto connectionCommands = [&addCommand](QMenu& target) {
         addCommand(QStringLiteral("connection.refresh"), &target);
         addCommand(QStringLiteral("connection.reconnect"), &target);
@@ -1232,8 +1248,11 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
         addCommand(QStringLiteral("connection.remove"), &target);
     };
 
-    menu.addSeparator();
-    if (preview.isEmpty()) {
+    // On a server or a database row the connection *is* what was clicked, so
+    // its actions are the menu. Deeper down they are about something the user
+    // did not click, and go behind one entry.
+    if (kind == SchemaTreeModel::NodeKind::Server ||
+        kind == SchemaTreeModel::NodeKind::Connection || !index.isValid()) {
         connectionCommands(menu);
     } else {
         QMenu* submenu = menu.addMenu(tr("Connection"));

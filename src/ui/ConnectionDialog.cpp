@@ -15,7 +15,6 @@
 
 #include "app/SecretStore.h"
 #include "ui/ConnectionIcons.h"
-#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -205,8 +204,6 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     // 200px of nothing under them reads as unfinished.
     setSizeGripEnabled(false);
     resize(560, sizeHint().height() + 40);
-
-    dismissOnOutsideClick(this);
 }
 
 void ConnectionDialog::refreshIconChoices() {

@@ -13,7 +13,6 @@
 #include <map>
 
 #include "app/CommandRegistry.h"
-#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -61,7 +60,6 @@ ShortcutHelp::ShortcutHelp(const app::CommandRegistry& registry, QWidget* parent
 
     rebuild();
     resize(560, 560);
-    dismissOnOutsideClick(this);
 }
 
 void ShortcutHelp::setFilter(const QString& text) {

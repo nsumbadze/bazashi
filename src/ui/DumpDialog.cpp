@@ -17,7 +17,6 @@
 
 #include <utility>
 
-#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -156,7 +155,6 @@ DumpDialog::DumpDialog(const db::ConnectionConfig& config,
     }
     refreshPreview();
     resize(660, 520);
-    dismissOnOutsideClick(this);
 }
 
 app::DumpRequest DumpDialog::request() const {

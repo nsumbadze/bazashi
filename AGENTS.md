@@ -244,3 +244,15 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   owns its model, view, toolbar and filter and reports what the user did rather
   than deciding what it means. Add the next panel the same way — MainWindow
   reached two thousand lines by absorbing them.
+
+- An item view draws `PE_IndicatorItemViewItemCheck`, not `PE_IndicatorCheckBox`,
+  and `QCheckBox::indicator` does not reach it. Do not add a `::indicator` rule
+  for `QTreeView`, `QTableView` or `QListView`: one is enough to hand the whole
+  indicator to `QStyleSheetStyle`, which then draws its own mark for any state
+  the rules miss — that is where the crossed box came from. `tst_theme` fails
+  if such a rule reappears.
+- Click-outside-to-close does not work for a modal dialog and the code that
+  claimed to do it is gone. Qt discards mouse events for a window blocked by a
+  modal before any application event filter sees them, and a test using
+  `QTest::mouseClick` passes anyway because it posts straight to the widget.
+  Escape closes every dialog; that is the tested route.

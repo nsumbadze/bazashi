@@ -647,12 +647,8 @@ QSpinBox::up-arrow { image: url("${arrowUp}"); width: 16px; height: 16px; }
 QSpinBox::down-arrow { image: url("${arrowDown}"); width: 16px; height: 16px; }
 QSpinBox::up-arrow:hover { image: url("${arrowUpHover}"); }
 QSpinBox::down-arrow:hover { image: url("${arrowDownHover}"); }
-QCheckBox::indicator:unchecked,
-QTreeView::indicator:unchecked, QTableView::indicator:unchecked,
-QListView::indicator:unchecked { image: url("${checkOff}"); }
-QCheckBox::indicator:checked,
-QTreeView::indicator:checked, QTableView::indicator:checked,
-QListView::indicator:checked { image: url("${checkOn}"); }
+QCheckBox::indicator:unchecked { image: url("${checkOff}"); }
+QCheckBox::indicator:checked { image: url("${checkOn}"); }
 QTreeView::branch:has-children:!has-siblings:closed,
 QTreeView::branch:closed:has-children:has-siblings { image: url("${arrowRight}"); }
 QTreeView::branch:open:has-children:!has-siblings,
@@ -766,13 +762,11 @@ QTreeView::item:selected, QListView::item:selected { background: ${selectionWash
 QTreeView::item:hover, QListView::item:hover { background: ${hoverWash}; }
 QTreeView::branch:selected { background: ${selectionWash}; }
 
-/* Check marks inside item views. QCheckBox::indicator does not reach these --
-   an item view draws its own -- so without these rules the ticks came from
-   whatever the platform style felt like, which is why a checked row showed a
-   cross. */
-QTreeView::indicator, QTableView::indicator, QListView::indicator {
-    width: 15px; height: 15px;
-}
+/* No ::indicator rule for item views, on purpose. Adding one hands the whole
+   indicator to QStyleSheetStyle, which then draws its own mark for any state
+   the rules do not cover -- which is how a checked row came out as a tick and
+   an unchecked one as a crossed box. AppStyle draws
+   PE_IndicatorItemViewItemCheck instead, so both states come from one place. */
 QTableView::item:selected { background: ${selectionWash}; color: ${foreground}; }
 QTableView::item:hover { background: ${hoverWash}; }
 QTableView { font-family: "${monoFamily}"; gridline-color: ${border}; }

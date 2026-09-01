@@ -13,7 +13,6 @@ add_library(bazashi_ui STATIC
     ExportDialog.cpp
     ExportRunner.cpp
     ImportDialog.cpp
-    ModalDismiss.cpp
     PlanView.cpp
     QueryTab.cpp
     ResultGrid.cpp

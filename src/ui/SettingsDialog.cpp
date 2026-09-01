@@ -11,7 +11,6 @@
 
 #include "app/Settings.h"
 #include "bazashi/branding.h"
-#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -139,8 +138,6 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
     load();
     applyTheme();
     resize(480, sizeHint().height());
-
-    dismissOnOutsideClick(this);
 }
 
 void SettingsDialog::load() {

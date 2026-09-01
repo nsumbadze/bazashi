@@ -62,6 +62,7 @@ private slots:
     void requireIsDistinguishedFromVerifyFull();
     void verifiedModesDrawNoWarningAtAll();
     void theWarningNamesTheModeItIsAbout();
+    void escapeClosesTheDialog();
 };
 
 void TestConnectionDialog::init() {
@@ -125,6 +126,33 @@ void TestConnectionDialog::theWarningNamesTheModeItIsAbout() {
     // mode's own libpq name is what they will look for in the dropdown.
     const QString hint = hintFor(db::Environment::Production, db::SslMode::Prefer);
     QVERIFY2(hint.contains(QStringLiteral("prefer")), qPrintable(hint));
+}
+
+void TestConnectionDialog::escapeClosesTheDialog() {
+    // Clicking outside was asked for and is not here. Qt discards mouse events
+    // for a window blocked by a modal dialog before any application event
+    // filter sees them, so a filter-based dismissal cannot work -- and the
+    // test that "proved" it did only because QTest::mouseClick posts the event
+    // straight to the widget, which a real click never does.
+    //
+    // The ways to force it are worse than the gap: a mouse grab routes every
+    // press to the dialog and breaks the combo boxes inside it, and making the
+    // dialogs non-modal lets two of them race on the same connection. Escape
+    // is what closes a dialog here, and it works on all of them.
+    QWidget behind;
+    behind.resize(400, 300);
+    behind.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&behind));
+
+    auto* dialog = new ui::ConnectionDialog(&behind);
+    dialog->setModal(true);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog));
+
+    QTest::keyClick(dialog, Qt::Key_Escape);
+    QTest::qWait(50);
+    QVERIFY2(dialog->isHidden(), "Escape must close every dialog");
+    delete dialog;
 }
 
 int main(int argc, char** argv) {

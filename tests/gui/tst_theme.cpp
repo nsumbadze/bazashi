@@ -10,17 +10,22 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QStyle>
+#include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTreeWidget>
+#include <QTreeWidgetItem>
 
 #include <cstdio>
 
 #include "support/TestSupport.h"
+#include "ui/AppStyle.h"
 #include "ui/SqlEditor.h"
 #include "ui/StyleAssets.h"
 #include "ui/Theme.h"
@@ -57,6 +62,7 @@ private slots:
     void everyStyleSheetPlaceholderIsFilledIn();
     void theStyleSheetParses();
     void theEditorIsNotWhiteOnADarkTheme();
+    void aTickedRowInAListShowsATickNotACross();
 };
 
 void TestTheme::parsesAVendoredOmarchyTheme() {
@@ -489,6 +495,89 @@ void TestTheme::aShippedPaletteMatchesTheThemeItIsNamedAfter() {
     QCOMPARE(shipped->background.name(), reference.background.name());
     QCOMPARE(shipped->foreground.name(), reference.foreground.name());
     QCOMPARE(shipped->accent.name(), reference.accent.name());
+}
+
+void TestTheme::aTickedRowInAListShowsATickNotACross() {
+    // Reported as "this checkbox and x and tick is confusing": in the database
+    // picker a ticked row drew a tick and an unticked one drew a crossed box.
+    //
+    // Two things caused it, and both are pinned here.
+    //
+    // First, an item view does not draw PE_IndicatorCheckBox; it draws
+    // PE_IndicatorItemViewItemCheck. AppStyle handled only the former, so
+    // every real QCheckBox got our mark and every list row got the platform's.
+    //
+    // Second -- and this is what made the mark wrong rather than merely
+    // different -- the stylesheet carried a `QTreeView::indicator` rule.  Any
+    // ::indicator rule hands the whole indicator to QStyleSheetStyle, which
+    // then draws its own for any state the rules do not cover.
+    //
+    // There is no screenshot here: an offscreen QTreeWidget lays out its rows
+    // but never paints an item-view indicator at all, so a rendered comparison
+    // shows two identical images and passes whatever the style does. That was
+    // the first version of this test, and it passed with the bug present.
+    AppStyle style;
+
+    const auto draw = [&style](QStyle::State state) {
+        QImage image(20, 20, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        QStyleOptionViewItem option;
+        option.rect = QRect(0, 0, 20, 20);
+        option.state = state;
+        QPainter painter(&image);
+        style.drawPrimitive(QStyle::PE_IndicatorItemViewItemCheck, &option, &painter, nullptr);
+        painter.end();
+        return image;
+    };
+
+    const auto inkPixels = [](const QImage& image) {
+        int count = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                count += qAlpha(image.pixel(x, y)) > 60 ? 1 : 0;
+            }
+        }
+        return count;
+    };
+
+    const QImage off = draw(QStyle::State_Enabled);
+    const QImage on = draw(QStyle::State_Enabled | QStyle::State_On);
+
+    QVERIFY2(inkPixels(off) > 0, "an unticked box must still be visible");
+    QVERIFY2(inkPixels(on) > inkPixels(off) * 3,
+             qPrintable(QStringLiteral("ticked drew %1 pixels, unticked %2 — the two states are "
+                                       "not distinguishable")
+                            .arg(inkPixels(on))
+                            .arg(inkPixels(off))));
+
+    // Filled with the theme's accent, not with whatever the platform reaches
+    // for. This is the assertion that fails if the primitive goes back to
+    // being delegated.
+    const QRgb accent = ThemeManager::shared().palette().accent.rgb() | 0xFF000000U;
+    int accentPixels = 0;
+    for (int y = 0; y < on.height(); ++y) {
+        for (int x = 0; x < on.width(); ++x) {
+            accentPixels +=
+                (qAlpha(on.pixel(x, y)) > 60 && (on.pixel(x, y) | 0xFF000000U) == accent) ? 1 : 0;
+        }
+    }
+    QVERIFY2(accentPixels > 40, "a ticked row should be a box filled with the accent");
+
+    // An unticked box is empty. A cross has ink through the middle; a tick
+    // does not.
+    QVERIFY2(qAlpha(off.pixel(off.width() / 2, off.height() / 2)) < 60,
+             "an unticked box must be empty, not crossed through");
+
+    // And the stylesheet must not claim the indicator back. One ::indicator
+    // rule for an item view is enough to hand the drawing to QStyleSheetStyle
+    // again, which is where the wrong mark came from.
+    const QString sheet = ThemeManager::shared().styleSheet();
+    for (const QString& selector : {QStringLiteral("QTreeView::indicator"),
+                                    QStringLiteral("QTableView::indicator"),
+                                    QStringLiteral("QListView::indicator")}) {
+        QVERIFY2(!sheet.contains(selector),
+                 qPrintable(QStringLiteral("%1 takes the mark away from AppStyle").arg(selector)));
+    }
 }
 
 int main(int argc, char** argv) {

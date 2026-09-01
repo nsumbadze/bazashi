@@ -11,7 +11,6 @@
 #include <QVBoxLayout>
 
 #include "app/Connection.h"
-#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -88,8 +87,6 @@ SchemaPicker::SchemaPicker(app::Connection& connection, QWidget* parent)
 
     m_execution = m_connection.requestAllSchemas();
     resize(460, 440);
-
-    dismissOnOutsideClick(this);
 }
 
 void SchemaPicker::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {

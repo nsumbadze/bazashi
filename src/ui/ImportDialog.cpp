@@ -18,7 +18,6 @@
 #include <utility>
 
 #include "app/Connection.h"
-#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -125,8 +124,6 @@ ImportDialog::ImportDialog(app::Connection& connection,
     m_execution = m_connection.requestColumns(m_schema, m_relation);
 
     resize(640, 620);
-
-    dismissOnOutsideClick(this);
 }
 
 void ImportDialog::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
