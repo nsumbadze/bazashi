@@ -17,6 +17,7 @@
 #include <QVBoxLayout>
 
 #include "ui/ExportRunner.h"
+#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -119,6 +120,8 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     formatChanged();
     applyTheme();
     resize(520, sizeHint().height());
+
+    dismissOnOutsideClick(this);
 }
 
 db::ExportFormat ExportDialog::currentFormat() const {

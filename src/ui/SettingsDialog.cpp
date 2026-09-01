@@ -10,6 +10,8 @@
 #include <QVBoxLayout>
 
 #include "app/Settings.h"
+#include "bazashi/branding.h"
+#include "ui/ModalDismiss.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -26,6 +28,14 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
     m_themeSource->addItem(tr("Follow the system theme"), QString());
     m_themeSource->addItem(tr("Always dark"), QStringLiteral(":dark"));
     m_themeSource->addItem(tr("Always light"), QStringLiteral(":light"));
+
+    // Shipped palettes come first and are always there. Most Linux desktops
+    // are not Omarchy, and a preferences dialog whose theme list is empty
+    // everywhere else is a preference the user cannot exercise.
+    m_themeSource->insertSeparator(m_themeSource->count());
+    for (const ThemeManager::ThemeChoice& choice : ThemeManager::builtInThemes()) {
+        m_themeSource->addItem(choice.label, choice.name);
+    }
 
     const QList<ThemeManager::ThemeChoice> installed = ThemeManager::availableThemes();
     if (!installed.isEmpty()) {
@@ -129,6 +139,8 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
     load();
     applyTheme();
     resize(480, sizeHint().height());
+
+    dismissOnOutsideClick(this);
 }
 
 void SettingsDialog::load() {
@@ -170,11 +182,18 @@ void SettingsDialog::applyTheme() {
                                  ? tr("Using %1").arg(manager.sourcePath())
                                  : tr("No system theme found — using the built-in dark palette."));
         break;
-    case app::ThemeSource::Named:
-        m_themeHint->setText(tr("Pinned to “%1”. Switching your desktop's theme will not "
-                                "change it.")
-                                 .arg(m_settings.themeName()));
+    case app::ThemeSource::Named: {
+        // A shipped palette needs no files, so "switching your desktop's
+        // theme" is not the right sentence for one.
+        const QString name = m_settings.themeName();
+        const bool shipped = name.startsWith(QLatin1Char(':'));
+        m_themeHint->setText(
+            shipped ? tr("A palette that ships with %1, so it looks the same on any desktop.")
+                          .arg(QString::fromUtf8(branding::kDisplayName))
+                    : tr("Pinned to “%1”. Switching your desktop's theme will not change it.")
+                          .arg(name));
         break;
+    }
     case app::ThemeSource::Dark:
     case app::ThemeSource::Light:
         m_themeHint->setText(tr("The system theme is ignored while this is set."));
