@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QDialog>
+#include <QString>
+
+#include "db/api/ResultExport.h"
+
+class QCheckBox;
+class QComboBox;
+class QDialogButtonBox;
+class QFormLayout;
+class QLabel;
+class QLineEdit;
+
+namespace bazashi::ui {
+
+/// What is about to be exported, as far as the dialog needs to know it.
+///
+/// A struct rather than five constructor arguments, and deliberately not the
+/// model itself: the dialog decides a format and a path, and giving it the
+/// rows would invite it to touch them.
+struct ExportSubject {
+    /// Rows the model actually holds. This is what gets written -- not the
+    /// relation's row count, which for a browse tab is a whole table.
+    int rowsLoaded = 0;
+    /// False while the result is still streaming, or after it was cancelled or
+    /// failed part-way.
+    bool complete = true;
+    /// Queued cell edits, which are not in the rows and so not in the file.
+    int pendingEdits = 0;
+    /// Prefills the SQL table box, already quoted, when the rows came from one
+    /// relation. Empty for a query console, where they came from anywhere.
+    QString qualifiedTable;
+    /// Suggested file name, without an extension.
+    QString baseName;
+};
+
+/// Choosing a format and a destination for a result.
+///
+/// Everything it needs to say about what will be written is said before the
+/// user picks a file, not in an error afterwards: how many rows there are,
+/// whether the result finished, and whether unsaved edits are being left out.
+class ExportDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit ExportDialog(ExportSubject subject, QWidget* parent = nullptr);
+
+    [[nodiscard]] db::ExportOptions options() const;
+    [[nodiscard]] QString filePath() const;
+
+    /// For tests, which have no file chooser to click through.
+    void setFilePath(const QString& path);
+    void setFormat(db::ExportFormat format);
+
+    /// What the dialog is telling the user about the rows it is about to
+    /// write. Read by tests, because a warning that is only a pixel is a
+    /// warning nothing can check.
+    [[nodiscard]] QString summaryText() const;
+
+    void applyTheme();
+
+private:
+    void formatChanged();
+    void validate();
+    void browse();
+    [[nodiscard]] db::ExportFormat currentFormat() const;
+
+    ExportSubject m_subject;
+    QComboBox* m_format = nullptr;
+    QComboBox* m_delimiter = nullptr;
+    QCheckBox* m_header = nullptr;
+    QLineEdit* m_table = nullptr;
+    QFormLayout* m_form = nullptr;
+    QLineEdit* m_path = nullptr;
+    QLabel* m_summary = nullptr;
+    QDialogButtonBox* m_buttons = nullptr;
+};
+
+} // namespace bazashi::ui

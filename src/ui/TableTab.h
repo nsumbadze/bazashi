@@ -45,6 +45,8 @@ public:
 
     [[nodiscard]] app::Connection* connection() const noexcept { return m_connection; }
     [[nodiscard]] const db::TableQuery& query() const noexcept { return m_query; }
+    /// The page on show. See QueryTab::resultModel().
+    [[nodiscard]] ResultTableModel* resultModel() const noexcept { return m_model; }
 
     /// Re-runs with the current query. Safe to call while one is in flight;
     /// the older result is ignored by id.
@@ -84,6 +86,11 @@ public:
 
 signals:
     void titleHintChanged(const QString& hint);
+
+    /// The user asked to write these rows to a file. The window owns the
+    /// export command, so the tab asks rather than opening a dialog itself --
+    /// the same route the palette and the shortcut take.
+    void exportRequested();
 
     /// Both halves of a refresh have landed: the page and the row count.
     ///

@@ -34,6 +34,7 @@ class EmptyState;
 class SettingsDialog;
 class TableTab;
 class HeaderBar;
+class ResultTableModel;
 class QueryTab;
 class SchemaTreeModel;
 
@@ -105,6 +106,8 @@ public slots:
     void openMoreDatabases();
     void showCommandPalette();
     void showSettings();
+    /// Writes the current tab's loaded rows to a file.
+    void exportCurrentResult();
     /// Browses the relation selected in the sidebar.
     void browseSelectedRelation();
     void closeCurrentTab();
@@ -127,6 +130,8 @@ private:
     void updateHeader();
     /// The connection of whichever tab is in front, of either kind.
     [[nodiscard]] app::Connection* currentTabConnection() const;
+    /// The result model of whichever tab is in front, of either kind.
+    [[nodiscard]] ResultTableModel* currentResultModel() const;
     /// Pushes the preferences that change how things look into the theme.
     void applySettings();
     [[nodiscard]] QString tabLabelFor(const app::Connection* connection) const;

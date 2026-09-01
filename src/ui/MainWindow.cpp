@@ -27,8 +27,11 @@
 #include "ui/ConnectionIcons.h"
 #include "ui/DatabasePicker.h"
 #include "ui/EmptyState.h"
+#include "ui/ExportDialog.h"
+#include "ui/ExportRunner.h"
 #include "ui/HeaderBar.h"
 #include "ui/QueryTab.h"
+#include "ui/ResultTableModel.h"
 #include "ui/SchemaTreeDelegate.h"
 #include "ui/SchemaTreeModel.h"
 #include "ui/SettingsDialog.h"
@@ -311,6 +314,23 @@ void MainWindow::registerCommands() {
                                },
                            .invoke = [this] { browseSelectedRelation(); }});
 
+    m_commands.add(Command{.id = QStringLiteral("data.export"),
+                           .title = tr("Export result\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+E"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   // Columns rather than rows: a statement
+                                   // that legitimately returned nothing is
+                                   // still a result worth writing out, and an
+                                   // empty CSV with a header is the honest
+                                   // record of it.
+                                   const ResultTableModel* model = currentResultModel();
+                                   return model != nullptr && model->columnCount() > 0;
+                               },
+                           .invoke = [this] { exportCurrentResult(); }});
+
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
                            .category = CommandCategory::Query,
@@ -489,6 +509,13 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
     // Following a key opens another browse tab, which can follow a key of its
     // own. The window opens tabs and a tab does not, so there is one place
     // that decides what a new tab looks like.
+    connect(tab, &TableTab::exportRequested, this, [this, tab] {
+        // The command reads the tab in front, so bring this one there first
+        // rather than exporting whatever happened to be current.
+        m_tabs->setCurrentWidget(tab);
+        exportCurrentResult();
+    });
+
     connect(tab,
             &TableTab::followRequested,
             this,
@@ -685,6 +712,58 @@ void MainWindow::previousTab() {
     }
     const int count = m_tabs->count();
     m_tabs->setCurrentIndex(((m_tabs->currentIndex() - 1) + count) % count);
+}
+
+ResultTableModel* MainWindow::currentResultModel() const {
+    QWidget* widget = m_tabs->currentWidget();
+    if (auto* query = qobject_cast<QueryTab*>(widget)) {
+        return query->resultModel();
+    }
+    if (auto* table = qobject_cast<TableTab*>(widget)) {
+        return table->resultModel();
+    }
+    return nullptr;
+}
+
+void MainWindow::exportCurrentResult() {
+    ResultTableModel* model = currentResultModel();
+    if (model == nullptr || model->columnCount() == 0) {
+        return;
+    }
+
+    ExportSubject subject;
+    subject.rowsLoaded = model->rowCount();
+    subject.complete = model->isFinished();
+    subject.pendingEdits = model->pendingCount();
+    subject.baseName = QStringLiteral("query-result");
+
+    // A browse tab knows which relation the rows came from, so it can offer
+    // SQL INSERTs that name it. A console cannot: its rows may come from a
+    // join, and guessing a table there would produce a file that inserts into
+    // the wrong place.
+    if (auto* table = qobject_cast<TableTab*>(m_tabs->currentWidget())) {
+        subject.qualifiedTable =
+            app::Connection::quotedTableName(table->query().schema, table->query().relation);
+        subject.baseName = table->query().relation;
+    }
+
+    ExportDialog dialog(subject, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const QString path = dialog.filePath();
+    const ExportOutcome outcome = exportResult(*model, path, dialog.options());
+    if (!outcome.ok) {
+        QMessageBox::warning(
+            this, tr("Export failed"), tr("%1 was not written.\n\n%2").arg(path, outcome.error));
+        return;
+    }
+    if (!outcome.warning.isEmpty()) {
+        QMessageBox::warning(this, tr("Exported"), outcome.warning);
+    }
+    statusBar()->showMessage(
+        tr("Wrote %n row(s) to %1", nullptr, static_cast<int>(outcome.rows)).arg(path), 6000);
 }
 
 void MainWindow::closeCurrentTab() {
@@ -1090,6 +1169,11 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     // While a statement runs, Run must be unavailable and Cancel available.
     // Deriving both from one signal is what stops them from disagreeing.
     connect(tab, &QueryTab::runningChanged, this, [this](bool) { m_commands.contextChanged(); });
+
+    connect(tab, &QueryTab::exportRequested, this, [this, tab] {
+        m_tabs->setCurrentWidget(tab);
+        exportCurrentResult();
+    });
 
     m_tabs->setCurrentIndex(index);
     tab->editor()->setFocus();

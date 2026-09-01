@@ -72,3 +72,7 @@ bazashi_add_test(NAME tst_connectiondialog LABEL gui
 bazashi_add_test(NAME tst_editoverlay LABEL gui
     SOURCES tst_editoverlay.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_exportui LABEL gui
+    SOURCES tst_exportui.cpp
+    LIBS bazashi_ui bazashi_db bazashi_core)

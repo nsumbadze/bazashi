@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/QueryTab.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSplitter>
@@ -24,6 +27,11 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     m_model = new ResultTableModel(this);
     m_status = new StatusStrip(this);
     m_grid->setModel(m_model);
+
+    // Without this, right-clicking a result does nothing at all -- and export
+    // would live only in the palette, which is not where anyone looks for it.
+    m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_grid, &QWidget::customContextMenuRequested, this, &QueryTab::showResultMenu);
 
     m_splitter = new QSplitter(Qt::Vertical, this);
     m_splitter->addWidget(m_editor);
@@ -188,6 +196,29 @@ void QueryTab::cancel() {
     }
     m_status->showCancelling();
     m_connection->cancel(m_executionId);
+}
+
+void QueryTab::showResultMenu(const QPoint& position) {
+    const QModelIndex index = m_grid->indexAt(position);
+    QMenu menu(this);
+
+    QAction* copy = menu.addAction(tr("Copy value"));
+    copy->setEnabled(index.isValid());
+    if (index.isValid()) {
+        const QString value = index.data(Qt::DisplayRole).toString();
+        const bool isNull = index.data(ResultTableModel::kIsNullRole).toBool();
+        connect(copy, &QAction::triggered, this, [value, isNull] {
+            // A NULL copies as nothing rather than as the word NULL, which
+            // would paste into a query as an identifier.
+            QGuiApplication::clipboard()->setText(isNull ? QString() : value);
+        });
+    }
+
+    QAction* exportResult = menu.addAction(tr("Export result\u2026"));
+    exportResult->setEnabled(m_model->columnCount() > 0);
+    connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
+
+    menu.exec(m_grid->viewport()->mapToGlobal(position));
 }
 
 void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns) {

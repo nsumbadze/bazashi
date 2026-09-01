@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Exporting a result from the interface.
+//
+// The exporter itself is covered by tst_resultexport; what is checked here is
+// everything between the grid and the file: that the rows written are the rows
+// on show, that a failure does not replace a good file with a broken one, that
+// the file is not left readable by the rest of the machine, and that the two
+// things a user cannot see -- a result that stopped early, and edits that are
+// not in the database yet -- are said out loud before a file name is chosen.
+
+#include <QApplication>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QFileInfo>
+#include <QPushButton>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+
+#include "support/TestSupport.h"
+#include "ui/ExportDialog.h"
+#include "ui/ExportRunner.h"
+#include "ui/ResultTableModel.h"
+
+#include <unistd.h>
+
+using namespace bazashi;
+
+namespace {
+
+db::ResultChunkPtr chunkOf(const QList<QPair<QString, QString>>& rows) {
+    auto chunk = std::make_shared<db::ResultChunk>(2);
+    for (const auto& row : rows) {
+        const QByteArray id = row.first.toUtf8();
+        chunk->appendValue(id.constData(), static_cast<int>(id.size()), false);
+        if (row.second.isNull()) {
+            chunk->appendNull();
+        } else {
+            const QByteArray name = row.second.toUtf8();
+            chunk->appendValue(name.constData(), static_cast<int>(name.size()), false);
+        }
+    }
+    return chunk;
+}
+
+QList<db::ColumnMeta> columns() {
+    return {db::ColumnMeta{.name = QStringLiteral("id")},
+            db::ColumnMeta{.name = QStringLiteral("name")}};
+}
+
+QString contentsOf(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("<<unreadable: %1>>").arg(file.errorString());
+    }
+    return QString::fromUtf8(file.readAll());
+}
+
+} // namespace
+
+class TestExportUi : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init();
+
+    void quoteTableIdentifierHandlesWhatBreaksSql();
+    void quoteTableIdentifierHandlesWhatBreaksSql_data();
+
+    void everyLoadedChunkReachesTheFile();
+    void theFileIsReadableByItsOwnerOnly();
+    void aFailedExportLeavesTheGoodFileAlone();
+    void aFailureIsReportedRatherThanReturningSuccess();
+
+    void switchingFormatChangesOnlyTheExtension();
+    void sqlInsertCannotBeStartedWithoutATable();
+    void aPartialResultIsSaidBeforeAFileIsChosen();
+    void unsavedEditsAreLeftOutAndSaidSo();
+
+private:
+    /// A three-row, two-chunk result. Chunks are separate on purpose: the
+    /// export walks a list of them, and a writer that only handled the first
+    /// would pass every single-chunk test.
+    static void fill(ui::ResultTableModel& model, bool finished = true);
+};
+
+void TestExportUi::init() {
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
+}
+
+void TestExportUi::fill(ui::ResultTableModel& model, bool finished) {
+    model.beginResult(columns());
+    model.appendChunk(chunkOf({{QStringLiteral("1"), QStringLiteral("one")}}));
+    model.appendChunk(
+        chunkOf({{QStringLiteral("2"), QStringLiteral("two")}, {QStringLiteral("3"), QString()}}));
+    if (finished) {
+        model.endResult(db::CommandSummary{});
+    }
+}
+
+void TestExportUi::quoteTableIdentifierHandlesWhatBreaksSql_data() {
+    QTest::addColumn<QString>("typed");
+    QTest::addColumn<QString>("expected");
+
+    QTest::newRow("bare") << QStringLiteral("customer") << QStringLiteral("\"customer\"");
+    QTest::newRow("qualified") << QStringLiteral("public.customer")
+                               << QStringLiteral("\"public\".\"customer\"");
+    QTest::newRow("spaces around")
+        << QStringLiteral("  public.customer  ") << QStringLiteral("\"public\".\"customer\"");
+    QTest::newRow("mixed case keeps its case")
+        << QStringLiteral("Public.Customer") << QStringLiteral("\"Public\".\"Customer\"");
+    // Somebody who typed a quote is spelling the identifier out; "my.table" is
+    // one name with a dot in it, and splitting it would name a table that does
+    // not exist.
+    QTest::newRow("already quoted is left alone")
+        << QStringLiteral("\"my.table\"") << QStringLiteral("\"my.table\"");
+    QTest::newRow("empty") << QString() << QString();
+}
+
+void TestExportUi::quoteTableIdentifierHandlesWhatBreaksSql() {
+    QFETCH(QString, typed);
+    QFETCH(QString, expected);
+    QCOMPARE(ui::quoteTableIdentifier(typed), expected);
+}
+
+void TestExportUi::everyLoadedChunkReachesTheFile() {
+    ui::ResultTableModel model;
+    fill(model);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("out.csv"));
+
+    const ui::ExportOutcome outcome = ui::exportResult(model, path, db::ExportOptions{});
+    QVERIFY2(outcome.ok, qPrintable(outcome.error));
+    QCOMPARE(outcome.rows, quint64{3});
+
+    // Row 3's name is NULL, and comes out as an empty unquoted field -- the
+    // one thing that distinguishes it from the empty string on the way back.
+    QCOMPARE(contentsOf(path), QStringLiteral("id,name\n1,one\n2,two\n3,\n"));
+}
+
+void TestExportUi::theFileIsReadableByItsOwnerOnly() {
+    if (::geteuid() == 0) {
+        QSKIP("running as root, where file permissions do not restrain anything");
+    }
+
+    ui::ResultTableModel model;
+    fill(model);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("secret.csv"));
+    QVERIFY(ui::exportResult(model, path, db::ExportOptions{}).ok);
+
+    // A result set is usually the most confidential thing on the machine, and
+    // the default umask on most Linux systems would have made this file
+    // readable by every account on it.
+    const QFileDevice::Permissions permissions = QFile::permissions(path);
+    QVERIFY2(!permissions.testFlag(QFileDevice::ReadGroup) &&
+                 !permissions.testFlag(QFileDevice::ReadOther),
+             qPrintable(QStringLiteral("permissions were %1")
+                            .arg(static_cast<int>(permissions.toInt()), 4, 16, QLatin1Char('0'))));
+    QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
+}
+
+void TestExportUi::aFailedExportLeavesTheGoodFileAlone() {
+    if (::geteuid() == 0) {
+        QSKIP("running as root, where a read-only directory is still writable");
+    }
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("previous.csv"));
+
+    QFile existing(path);
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    QCOMPARE(existing.write("the export before this one\n"), qint64{27});
+    existing.close();
+
+    // Nothing can be created in the directory, so the export cannot get as far
+    // as replacing what is there.
+    QVERIFY(
+        QFile::setPermissions(directory.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+
+    ui::ResultTableModel model;
+    fill(model);
+    const ui::ExportOutcome outcome = ui::exportResult(model, path, db::ExportOptions{});
+
+    QVERIFY(QFile::setPermissions(directory.path(),
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                      QFileDevice::ExeOwner));
+
+    QVERIFY2(!outcome.ok, "writing into a directory with no write permission should have failed");
+    // The point of the whole QSaveFile arrangement: a failed export must not
+    // leave a truncated file that reads like a complete one.
+    QCOMPARE(contentsOf(path), QStringLiteral("the export before this one\n"));
+}
+
+void TestExportUi::aFailureIsReportedRatherThanReturningSuccess() {
+    ui::ResultTableModel model;
+    fill(model);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    // A directory is not a file that can be opened for writing.
+    const ui::ExportOutcome outcome =
+        ui::exportResult(model, directory.path(), db::ExportOptions{});
+
+    QVERIFY(!outcome.ok);
+    QVERIFY2(!outcome.error.isEmpty(), "a failed export must say why");
+    QCOMPARE(outcome.rows, quint64{0});
+}
+
+void TestExportUi::switchingFormatChangesOnlyTheExtension() {
+    ui::ExportDialog dialog(ui::ExportSubject{.rowsLoaded = 3,
+                                              .complete = true,
+                                              .pendingEdits = 0,
+                                              .qualifiedTable = {},
+                                              .baseName = QStringLiteral("customer")});
+    dialog.setFilePath(QStringLiteral("/home/somebody/exports/my report.csv"));
+
+    dialog.setFormat(db::ExportFormat::Json);
+    QCOMPARE(dialog.filePath(), QStringLiteral("/home/somebody/exports/my report.json"));
+
+    // Directory and chosen name survive; only the suffix moves.
+    dialog.setFormat(db::ExportFormat::SqlInsert);
+    QCOMPARE(dialog.filePath(), QStringLiteral("/home/somebody/exports/my report.sql"));
+}
+
+void TestExportUi::sqlInsertCannotBeStartedWithoutATable() {
+    ui::ExportDialog dialog(ui::ExportSubject{.rowsLoaded = 3,
+                                              .complete = true,
+                                              .pendingEdits = 0,
+                                              .qualifiedTable = {},
+                                              .baseName = QStringLiteral("query-result")});
+    auto* buttons = dialog.findChild<QDialogButtonBox*>();
+    QVERIFY(buttons != nullptr);
+    QPushButton* save = buttons->button(QDialogButtonBox::Save);
+    QVERIFY(save != nullptr);
+
+    QVERIFY2(save->isEnabled(), "CSV needs no table name");
+
+    // INSERT INTO <nothing> is not a statement. Refused here rather than
+    // written into a file that fails when it is replayed.
+    dialog.setFormat(db::ExportFormat::SqlInsert);
+    QVERIFY(!save->isEnabled());
+
+    dialog.setFormat(db::ExportFormat::Csv);
+    QVERIFY(save->isEnabled());
+}
+
+void TestExportUi::aPartialResultIsSaidBeforeAFileIsChosen() {
+    ui::ExportDialog complete(ui::ExportSubject{.rowsLoaded = 3,
+                                                .complete = true,
+                                                .pendingEdits = 0,
+                                                .qualifiedTable = {},
+                                                .baseName = QStringLiteral("t")});
+    QVERIFY2(!complete.summaryText().contains(QStringLiteral("did not finish")),
+             qPrintable(complete.summaryText()));
+
+    // Cancelled and failed results keep the rows that did arrive. Exporting
+    // them is legitimate; believing the file is the whole table is not.
+    ui::ExportDialog partial(ui::ExportSubject{.rowsLoaded = 3,
+                                               .complete = false,
+                                               .pendingEdits = 0,
+                                               .qualifiedTable = {},
+                                               .baseName = QStringLiteral("t")});
+    QVERIFY2(partial.summaryText().contains(QStringLiteral("did not finish")),
+             qPrintable(partial.summaryText()));
+}
+
+void TestExportUi::unsavedEditsAreLeftOutAndSaidSo() {
+    ui::ResultTableModel model;
+    fill(model);
+    model.setEditable(true, {QStringLiteral("id")});
+    QVERIFY(model.setData(model.index(0, 1), QStringLiteral("EDITED"), Qt::EditRole));
+    QCOMPARE(model.pendingCount(), 1);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("out.csv"));
+    QVERIFY(ui::exportResult(model, path, db::ExportOptions{}).ok);
+
+    // The export is of the database, and the edit is not in the database yet.
+    // Writing it would produce a file that disagrees with the server.
+    QCOMPARE(contentsOf(path), QStringLiteral("id,name\n1,one\n2,two\n3,\n"));
+
+    // Which is defensible only because the user is told. Silently dropping the
+    // value they just typed would not be.
+    ui::ExportDialog dialog(ui::ExportSubject{.rowsLoaded = 3,
+                                              .complete = true,
+                                              .pendingEdits = model.pendingCount(),
+                                              .qualifiedTable = {},
+                                              .baseName = QStringLiteral("t")});
+    QVERIFY2(dialog.summaryText().contains(QStringLiteral("unsaved edit")),
+             qPrintable(dialog.summaryText()));
+}
+
+QTEST_MAIN(TestExportUi)
+#include "tst_exportui.moc"

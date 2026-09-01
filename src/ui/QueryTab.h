@@ -7,6 +7,7 @@
 #include "core/QuerySourceSpan.h"
 #include "db/api/ResultChunk.h"
 
+class QPoint;
 class QSplitter;
 
 namespace bazashi::app {
@@ -34,6 +35,10 @@ public:
     [[nodiscard]] SqlEditor* editor() const noexcept { return m_editor; }
     [[nodiscard]] app::Connection* connection() const noexcept { return m_connection; }
     [[nodiscard]] bool isRunning() const noexcept { return m_executionId != 0; }
+    /// The rows on show. Exposed so that exporting reads the same chunks the
+    /// grid is painting, rather than re-running the statement and writing a
+    /// different result than the one the user is looking at.
+    [[nodiscard]] ResultTableModel* resultModel() const noexcept { return m_model; }
 
     void setText(const QString& sql);
     [[nodiscard]] QString text() const;
@@ -57,12 +62,18 @@ public slots:
 
 signals:
     void runningChanged(bool running);
+
+    /// The user asked to write this result to a file. See
+    /// TableTab::exportRequested(): the window owns the command.
+    void exportRequested();
     void titleHintChanged(const QString& hint);
 
 private:
     /// Shows the confirmation and returns whether to go ahead.
     [[nodiscard]] bool confirmDangerousStatement(const app::SafetyDecision& decision,
                                                  const QString& sql);
+
+    void showResultMenu(const QPoint& position);
 
     void onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns);
     void onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk);

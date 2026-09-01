@@ -170,3 +170,9 @@ If you need to reach across a boundary, the design is wrong — fix the design.
 * Tests must never touch the developer's real state: integration and GUI tests set
   isolated `XDG_CONFIG_HOME` / `XDG_DATA_HOME` and generate unique credentials at runtime.
 * Performance budgets are recorded every run; only egregious breaches fail the build.
+
+- Files written for the user (exports) go through `QSaveFile` and are created
+  owner-only. A failed write must leave the previous file intact, and a result
+  set is usually the most confidential thing on the machine — the default umask
+  on most Linux systems would make it world-readable. Both are covered by
+  `tst_exportui`, and both were proven by removing them and watching it fail.

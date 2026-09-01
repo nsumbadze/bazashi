@@ -365,6 +365,10 @@ void TableTab::showCellMenu(const QPoint& position) {
         QGuiApplication::clipboard()->setText(isNull ? QString() : value);
     });
 
+    menu.addSeparator();
+    QAction* exportRows = menu.addAction(tr("Export these rows\u2026"));
+    connect(exportRows, &QAction::triggered, this, [this] { emit exportRequested(); });
+
     menu.exec(m_grid->viewport()->mapToGlobal(position));
 }
 
