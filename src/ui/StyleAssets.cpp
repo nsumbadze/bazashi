@@ -21,7 +21,7 @@ constexpr int kSize = 16;
 /// changing how an asset is *drawn* leaves the colours identical, so every
 /// existing installation would keep rendering yesterday's arrows forever. The
 /// version is part of the key for exactly that reason.
-constexpr int kAssetVersion = 3;
+constexpr int kAssetVersion = 5;
 
 QImage chevron(const QColor& color, int direction) {
     QImage image(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
@@ -56,9 +56,11 @@ QImage chevron(const QColor& color, int direction) {
 
 /// The X on a tab.
 ///
-/// Drawn rather than left to Qt: the default is a hairline cross in the text
-/// colour, which on a dark theme is a smudge the eye slides off. On hover it
-/// gets a filled disc behind it, so the target is obvious before the click.
+/// Drawn rather than left to Qt, whose default is a hairline cross in the text
+/// colour that the eye slides off. No disc behind it on hover: a filled circle
+/// at this size stops reading as a cross and starts reading as a status dot,
+/// which is a different thing entirely. Hover just changes the colour to the
+/// one that means "this removes something".
 QImage tabClose(const Palette& palette, bool hovered) {
     QImage image(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
@@ -66,18 +68,12 @@ QImage tabClose(const Palette& palette, bool hovered) {
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing, true);
 
-    const qreal centre = kSize / 2.0;
-    if (hovered) {
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(palette.error);
-        painter.drawEllipse(QPointF(centre, centre), centre - 1.0, centre - 1.0);
-    }
-
-    QPen pen(hovered ? palette.background : palette.muted, 1.6);
+    QPen pen(hovered ? palette.error : palette.muted, hovered ? 1.9 : 1.5);
     pen.setCapStyle(Qt::RoundCap);
     painter.setPen(pen);
 
-    const qreal reach = 3.2;
+    const qreal centre = kSize / 2.0;
+    const qreal reach = 3.0;
     painter.drawLine(QPointF(centre - reach, centre - reach),
                      QPointF(centre + reach, centre + reach));
     painter.drawLine(QPointF(centre + reach, centre - reach),

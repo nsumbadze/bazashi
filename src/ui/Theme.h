@@ -122,6 +122,17 @@ public:
         QString directory; ///< Where its colors.toml lives.
     };
 
+    /// The themes that ship with the application.
+    ///
+    /// Omarchy is where this started, and most Linux desktops are not it. A
+    /// user on plain Arch, Fedora or Ubuntu should still get a considered
+    /// palette to choose from rather than one built-in dark and nothing else.
+    /// Their names begin with a colon so that they cannot collide with an
+    /// Omarchy theme directory.
+    [[nodiscard]] static QList<ThemeChoice> builtInThemes();
+    /// The palette behind a built-in name, or nothing when the name is not one.
+    [[nodiscard]] static std::optional<Palette> builtInPalette(const QString& name);
+
     /// Every Omarchy theme installed on this machine, by name.
     ///
     /// Both the shipped set and anything the user dropped in their own themes
@@ -156,6 +167,11 @@ public:
     void startWatching();
 
     [[nodiscard]] QString styleSheet() const;
+    /// The same sheet for a palette that is not the current one. Exposed so a
+    /// test can render a widget under each shipped theme without switching the
+    /// application over to it.
+    [[nodiscard]] static QString styleSheetFor(const Palette& palette,
+                                               int fontPointSizeOverride = 0);
 
     // --- exposed for tests ------------------------------------------------
 
@@ -164,6 +180,8 @@ public:
     [[nodiscard]] static bool parseOmarchyColors(const QString& path, Palette& palette);
 
     [[nodiscard]] static Palette builtInDark();
+    [[nodiscard]] static Palette builtInOsakaJade();
+    [[nodiscard]] static Palette builtInHackerman();
     [[nodiscard]] static Palette builtInLight();
 
     /// Where the Omarchy theme lives, honouring XDG_CONFIG_HOME.

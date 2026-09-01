@@ -31,11 +31,14 @@ ResultGrid::ResultGrid(QWidget* parent)
 }
 
 void ResultGrid::applyTheme() {
+    // Only the background and the gridlines. The stripe and the selection wash
+    // come from the application stylesheet, and setting them again here -- with
+    // surfaceAlt, which on most themes is a hair off the background -- was what
+    // made a selected cell a flat grey block and the alternating rows
+    // invisible.
     const Palette& palette = ThemeManager::shared().palette();
-    setStyleSheet(
-        QStringLiteral("QTableView { background: %1; alternate-background-color: %2; "
-                       "gridline-color: %3; }")
-            .arg(palette.background.name(), palette.surfaceAlt.name(), palette.border.name()));
+    setStyleSheet(QStringLiteral("QTableView { background: %1; gridline-color: %2; }")
+                      .arg(palette.background.name(), palette.border.name()));
 }
 
 void ResultGrid::resetFitState() {

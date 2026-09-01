@@ -5,14 +5,18 @@
 // every time somebody switched theme.
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTreeWidget>
 
 #include <cstdio>
 
@@ -46,6 +50,10 @@ private slots:
     void theUncheckedCheckboxIsActuallyVisible();
     void anInPlaceEditReThemesARunningApplication();
     void switchingTheOmarchyThemeReThemesARunningApplication();
+    void shippedThemesWorkWithNoOmarchyInstalled();
+    void everyStyleSheetPlaceholderIsFilledIn();
+    void theStyleSheetParses();
+    void theEditorIsNotWhiteOnADarkTheme();
 };
 
 void TestTheme::parsesAVendoredOmarchyTheme() {
@@ -308,6 +316,135 @@ void TestTheme::switchingTheOmarchyThemeReThemesARunningApplication() {
 
     QVERIFY2(spy.wait(5000), "switching the Omarchy theme did not re-theme the application");
     QCOMPARE(manager.palette().background.name(), QStringLiteral("#020202"));
+}
+
+void TestTheme::shippedThemesWorkWithNoOmarchyInstalled() {
+    // Most Linux desktops are not Omarchy. On one of them availableThemes() is
+    // empty, and before these existed the whole theme preference amounted to
+    // "dark or light" -- so the palettes that ship with the application must
+    // resolve with nothing whatsoever on disk.
+    const QList<ThemeManager::ThemeChoice> shipped = ThemeManager::builtInThemes();
+    QVERIFY2(shipped.size() >= 2, "at least Osaka Jade and Hackerman ship with the application");
+
+    for (const ThemeManager::ThemeChoice& choice : shipped) {
+        QVERIFY2(choice.name.startsWith(QLatin1Char(':')),
+                 "a shipped name must not be able to collide with a theme directory");
+        QVERIFY(!choice.label.isEmpty());
+        QVERIFY2(choice.directory.isEmpty(), "a shipped palette reads no files");
+
+        const std::optional<Palette> palette = ThemeManager::builtInPalette(choice.name);
+        QVERIFY2(palette.has_value(), qPrintable(choice.name));
+
+        // Every colour set, and the surfaces derived. A palette with a default
+        // QColor in it renders as black on black rather than as an obvious
+        // mistake.
+        QVERIFY(palette->background.isValid());
+        QVERIFY(palette->foreground.isValid());
+        QVERIFY(palette->accent.isValid());
+        QVERIFY(palette->surface.isValid());
+        QVERIFY(palette->muted.isValid());
+        QVERIFY(palette->border.isValid());
+
+        // Readable: the thing that makes a theme usable rather than pretty.
+        const int contrast =
+            qAbs(palette->foreground.lightness() - palette->background.lightness());
+        QVERIFY2(contrast > 80,
+                 qPrintable(QStringLiteral("%1 has only %2 lightness between text and background")
+                                .arg(choice.name)
+                                .arg(contrast)));
+    }
+
+    // And an unknown name is not one of them, so a typo falls through to the
+    // desktop's theme rather than silently picking a palette.
+    QVERIFY(!ThemeManager::builtInPalette(QStringLiteral("nord")).has_value());
+    QVERIFY(!ThemeManager::builtInPalette(QString()).has_value());
+}
+
+void TestTheme::everyStyleSheetPlaceholderIsFilledIn() {
+    // A stylesheet is not compiled, and Qt does not complain about a rule it
+    // cannot parse: it silently drops the property and paints the widget from
+    // the default palette. One leftover %N in a background colour is how a SQL
+    // editor ends up white on a dark theme, with nothing in the build or the
+    // test output to say so.
+    const QString sheet = ThemeManager::shared().styleSheet();
+    QVERIFY(!sheet.isEmpty());
+
+    static const QRegularExpression marker(QStringLiteral("%\\d"));
+    const QRegularExpressionMatch found = marker.match(sheet);
+    QVERIFY2(!found.hasMatch(),
+             qPrintable(
+                 QStringLiteral("%1 was never substituted, near: %2")
+                     .arg(found.captured(0), sheet.mid(qMax(0, found.capturedStart() - 80), 160))));
+}
+
+void TestTheme::theStyleSheetParses() {
+    // Qt does not reject a bad stylesheet loudly: it writes one line to stderr
+    // and then applies *nothing*, so every widget falls back to the platform
+    // palette. On a dark theme that shows up as a white SQL editor in the
+    // middle of a green window, with a green build and a green test run.
+    //
+    // So the warning is the assertion. Nothing else in the API reports it.
+    static QStringList complaints;
+    complaints.clear();
+    QtMessageHandler previous =
+        qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& text) {
+            if (type == QtWarningMsg &&
+                text.contains(QStringLiteral("stylesheet"), Qt::CaseInsensitive)) {
+                complaints.append(text);
+            }
+        });
+
+    for (const ThemeManager::ThemeChoice& choice : ThemeManager::builtInThemes()) {
+        QWidget host;
+        host.setStyleSheet(ThemeManager::shared().styleSheet());
+        // Realised, because Qt parses lazily: an unpolished widget never asks.
+        auto* editor = new QPlainTextEdit(&host);
+        auto* button = new QPushButton(QStringLiteral("x"), &host);
+        auto* combo = new QComboBox(&host);
+        auto* tree = new QTreeWidget(&host);
+        host.ensurePolished();
+        editor->ensurePolished();
+        button->ensurePolished();
+        combo->ensurePolished();
+        tree->ensurePolished();
+        static_cast<void>(choice);
+    }
+
+    qInstallMessageHandler(previous);
+    QVERIFY2(complaints.isEmpty(), qPrintable(complaints.join(QLatin1Char('\n'))));
+}
+
+void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
+    // The bug this exists for: a stylesheet that parses, a build with no
+    // warnings, a green test run -- and a SQL editor rendered white in the
+    // middle of a dark green window, because one rule did not reach the widget
+    // and it fell back to the platform's own Base colour.
+    //
+    // Rendered and sampled, because nothing short of the pixels answers "what
+    // colour is this widget actually".
+    for (const ThemeManager::ThemeChoice& choice : ThemeManager::builtInThemes()) {
+        const std::optional<Palette> palette = ThemeManager::builtInPalette(choice.name);
+        QVERIFY(palette.has_value());
+        QVERIFY2(palette->isDark, "both shipped palettes are dark");
+
+        QWidget host;
+        host.setStyleSheet(ThemeManager::shared().styleSheetFor(*palette));
+        auto* editor = new QPlainTextEdit(&host);
+        editor->setGeometry(0, 0, 240, 80);
+        host.resize(240, 80);
+        host.ensurePolished();
+        editor->ensurePolished();
+
+        QImage shot(240, 80, QImage::Format_ARGB32);
+        shot.fill(Qt::magenta);
+        editor->render(&shot);
+
+        const QColor sampled = shot.pixelColor(180, 60);
+        QVERIFY2(sampled.lightness() < 110,
+                 qPrintable(QStringLiteral("%1: the editor rendered %2 (lightness %3)")
+                                .arg(choice.name, sampled.name())
+                                .arg(sampled.lightness())));
+    }
 }
 
 int main(int argc, char** argv) {

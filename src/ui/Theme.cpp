@@ -125,6 +125,81 @@ Palette ThemeManager::builtInLight() {
     return palette;
 }
 
+Palette ThemeManager::builtInOsakaJade() {
+    // Deep jade on near-black: the palette this project was designed against,
+    // shipped so that it does not require Omarchy to be installed.
+    Palette palette;
+    palette.isDark = true;
+    palette.background = QColor(0x0B, 0x14, 0x12);
+    palette.foreground = QColor(0xC3, 0xD8, 0xD1);
+    palette.accent = QColor(0x54, 0xC7, 0xA0);
+    palette.selectionBackground = QColor(0x1B, 0x3A, 0x31);
+    palette.selectionForeground = QColor(0xE6, 0xF5, 0xEF);
+    palette.error = QColor(0xE0, 0x6C, 0x75);
+    palette.warning = QColor(0xE2, 0xB7, 0x14);
+    palette.success = QColor(0x54, 0xC7, 0xA0);
+    palette.keyword = QColor(0x6D, 0xD4, 0xB1);
+    palette.string = QColor(0xA7, 0xD1, 0x7A);
+    palette.number = QColor(0xD9, 0xA6, 0x5C);
+    palette.comment = QColor(0x5B, 0x74, 0x6C);
+    palette.function = QColor(0x74, 0xC7, 0xD4);
+    palette.operatorColor = QColor(0xB1, 0x8B, 0xD4);
+    deriveSurfaces(palette);
+    return palette;
+}
+
+Palette ThemeManager::builtInHackerman() {
+    // Phosphor green on black. Not a joke palette: high contrast, one hue, and
+    // it is what a lot of people actually want from a database client at 2am.
+    Palette palette;
+    palette.isDark = true;
+    palette.background = QColor(0x02, 0x06, 0x03);
+    palette.foreground = QColor(0x2C, 0xE6, 0x53);
+    palette.accent = QColor(0x39, 0xFF, 0x6A);
+    palette.selectionBackground = QColor(0x0C, 0x3A, 0x1A);
+    palette.selectionForeground = QColor(0xD2, 0xFF, 0xDE);
+    palette.error = QColor(0xFF, 0x53, 0x53);
+    palette.warning = QColor(0xE8, 0xE3, 0x3D);
+    palette.success = QColor(0x39, 0xFF, 0x6A);
+    palette.keyword = QColor(0x6C, 0xFF, 0x91);
+    palette.string = QColor(0xB6, 0xFF, 0x6C);
+    palette.number = QColor(0xE8, 0xE3, 0x3D);
+    palette.comment = QColor(0x1F, 0x7A, 0x35);
+    palette.function = QColor(0x4C, 0xFF, 0xD0);
+    palette.operatorColor = QColor(0x9E, 0xFF, 0x4C);
+    deriveSurfaces(palette);
+    return palette;
+}
+
+QList<ThemeManager::ThemeChoice> ThemeManager::builtInThemes() {
+    // The colon prefix keeps these out of the namespace of Omarchy theme
+    // directory names, so a theme called "hackerman" on disk stays reachable.
+    return {
+        ThemeChoice{.name = QStringLiteral(":osaka-jade"),
+                    .label = QObject::tr("Osaka Jade (built in)"),
+                    .directory = {}},
+        ThemeChoice{.name = QStringLiteral(":hackerman"),
+                    .label = QObject::tr("Hackerman (built in)"),
+                    .directory = {}},
+    };
+}
+
+std::optional<Palette> ThemeManager::builtInPalette(const QString& name) {
+    if (name == QStringLiteral(":osaka-jade")) {
+        return builtInOsakaJade();
+    }
+    if (name == QStringLiteral(":hackerman")) {
+        return builtInHackerman();
+    }
+    if (name == QStringLiteral(":dark")) {
+        return builtInDark();
+    }
+    if (name == QStringLiteral(":light")) {
+        return builtInLight();
+    }
+    return std::nullopt;
+}
+
 QString ThemeManager::omarchyThemeDirectory() {
     // XDG_CONFIG_HOME, not a hardcoded ~/.config -- tests redirect it, and so
     // do people with unusual setups.
@@ -302,6 +377,15 @@ void ThemeManager::reload() {
     // `current` symlink, so switching the desktop's theme leaves the choice
     // alone -- which is the whole reason someone would pin one.
     if (!m_themeName.isEmpty()) {
+        // A shipped palette first: it needs no files on disk, which is the
+        // whole point of having them on a desktop that is not Omarchy.
+        if (const std::optional<Palette> shipped = builtInPalette(m_themeName)) {
+            m_palette = *shipped;
+            m_usingSystemTheme = false;
+            m_sourcePath.clear();
+            return;
+        }
+
         for (const ThemeChoice& choice : availableThemes()) {
             if (choice.name != m_themeName) {
                 continue;
@@ -479,9 +563,55 @@ const Typography& Typography::shared() {
 }
 
 QString ThemeManager::styleSheet() const {
-    const Palette& p = m_palette;
+    return styleSheetFor(m_palette, m_fontPointSizeOverride);
+}
+
+QString ThemeManager::styleSheetFor(const Palette& palette, int fontPointSizeOverride) {
+    const Palette& p = palette;
     const Typography& type = Typography::shared();
     const auto hex = [](const QColor& color) { return color.name(QColor::HexRgb); };
+
+    // Derived shades.
+    //
+    // An Omarchy theme gives a background and a surface a few percent apart.
+    // That is right for large panels and far too little for a text box: an
+    // input the same colour as the dialog behind it does not read as somewhere
+    // to type, and a button the same colour as both does not read as a button.
+    // These push the small controls away from the panel they sit on, in
+    // whichever direction the theme is going.
+    const auto mix = [](const QColor& from, const QColor& to, qreal amount) {
+        const auto channel = [amount](float start, float end) {
+            const qreal blended =
+                static_cast<qreal>(start) + (static_cast<qreal>(end - start) * amount);
+            return static_cast<float>(blended);
+        };
+        return QColor::fromRgbF(channel(from.redF(), to.redF()),
+                                channel(from.greenF(), to.greenF()),
+                                channel(from.blueF(), to.blueF()));
+    };
+    const bool dark = p.isDark;
+    const QColor inputBackground = dark ? p.surface.darker(150) : p.surface.lighter(112);
+    const QColor buttonBackground = dark ? p.surface.lighter(145) : p.surface.darker(107);
+    const QColor strongBorder = mix(p.border, p.foreground, 0.35);
+    const QColor scrollHandle = mix(p.border, p.foreground, 0.5);
+    // Enough separation to follow a row across a wide grid, not so much that
+    // the table looks striped.
+    const QColor stripe = mix(p.background, p.foreground, dark ? 0.06 : 0.05);
+
+    // Selection, everywhere, is the accent washed over whatever is underneath
+    // rather than a flat block of one colour. A block hides the alternating
+    // rows it covers and, on a themed palette, is usually the one grey nobody
+    // chose. rgba() lets the stylesheet do the same thing the tree delegate
+    // does by hand, so the two agree.
+    const auto wash = [](const QColor& colour, int alpha) {
+        return QStringLiteral("rgba(%1, %2, %3, %4)")
+            .arg(colour.red())
+            .arg(colour.green())
+            .arg(colour.blue())
+            .arg(alpha);
+    };
+    const QString selectionWash = wash(p.accent, 70);
+    const QString hoverWash = wash(p.accent, 22);
 
     // The subcontrols a stylesheet can only fill with an image. Styling
     // `QComboBox::drop-down` or `QCheckBox::indicator` stops the base style
@@ -502,8 +632,12 @@ QSpinBox::up-arrow { image: url("%3"); width: 16px; height: 16px; }
 QSpinBox::down-arrow { image: url("%1"); width: 16px; height: 16px; }
 QSpinBox::up-arrow:hover { image: url("%4"); }
 QSpinBox::down-arrow:hover { image: url("%2"); }
-QCheckBox::indicator:unchecked { image: url("%5"); }
-QCheckBox::indicator:checked { image: url("%6"); }
+QCheckBox::indicator:unchecked,
+QTreeView::indicator:unchecked, QTableView::indicator:unchecked,
+QListView::indicator:unchecked { image: url("%5"); }
+QCheckBox::indicator:checked,
+QTreeView::indicator:checked, QTableView::indicator:checked,
+QListView::indicator:checked { image: url("%6"); }
 QTreeView::branch:has-children:!has-siblings:closed,
 QTreeView::branch:closed:has-children:has-siblings { image: url("%7"); }
 QTreeView::branch:open:has-children:!has-siblings,
@@ -578,7 +712,9 @@ QToolButton#panelButton {
     background: transparent; color: %8; border: none; padding: 3px 7px;
 }
 QToolButton#panelButton:hover { color: %4; }
-QToolButton#panelButton:disabled { color: %5; }
+/* Border colour was effectively invisible: a disabled Refresh looked like a
+   button that had gone missing rather than one that is not available yet. */
+QToolButton#panelButton:disabled { color: %8; }
 
 /* The two rows above a browse grid. They are chrome, and they have to look
    like it, or the paging controls read as data. */
@@ -592,14 +728,33 @@ QLabel#panelTitle {
     letter-spacing: 1px; font-size: 8pt; font-weight: 700;
 }
 
-QTableView, QTreeView { border: none; alternate-background-color: %10; outline: none; }
-/* The tree's rows are painted by SchemaTreeDelegate; these cover the parts of
-   the view it does not draw, so a selected row never falls back to the system
-   highlight -- a blue block on a green theme. */
-QTreeView::item:selected, QTreeView::item:selected:active,
-QTreeView::item:selected:!active { background: transparent; color: %2; }
-QTreeView::branch:selected { background: transparent; }
-QTableView::item:selected { background: %10; color: %2; }
+QTableView, QTreeView { border: none; alternate-background-color: %18; outline: none; }
+/* The sidebar's rows are painted by SchemaTreeDelegate; these cover the parts
+   of the view it does not draw, so a selected row never falls back to the
+   system highlight -- a blue block on a green theme.
+   Scoped to the sidebar: unscoped, they blanked selection in every other tree
+   in the application -- the database and schema pickers among them -- which
+   have no delegate and were left with a row that did not look selected. */
+QWidget#sidebarPanel QTreeView::item:selected,
+QWidget#sidebarPanel QTreeView::item:selected:active,
+QWidget#sidebarPanel QTreeView::item:selected:!active { background: transparent; color: %2; }
+QWidget#sidebarPanel QTreeView::branch:selected { background: transparent; }
+
+/* Every other list: the same accent wash the grid and the sidebar use, so
+   "this row is selected" looks like one thing across the application. */
+QTreeView::item:selected, QListView::item:selected { background: %19; color: %2; }
+QTreeView::item:hover, QListView::item:hover { background: %20; }
+QTreeView::branch:selected { background: %19; }
+
+/* Check marks inside item views. QCheckBox::indicator does not reach these --
+   an item view draws its own -- so without these rules the ticks came from
+   whatever the platform style felt like, which is why a checked row showed a
+   cross. */
+QTreeView::indicator, QTableView::indicator, QListView::indicator {
+    width: 15px; height: 15px;
+}
+QTableView::item:selected { background: %19; color: %2; }
+QTableView::item:hover { background: %20; }
 QTableView { font-family: "%11"; gridline-color: %5; }
 /* The corner above the row numbers is a button, and an unstyled one shows up
    as a pale rectangle in the middle of a dark grid. */
@@ -610,13 +765,25 @@ QTabBar::close-button { subcontrol-position: right; margin-left: 4px; }
 QTreeView::item { padding: 2px 0; }
 
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
-    background: %1; color: %2; border: 1px solid %5; padding: 4px 6px;
+    background: %15; color: %2; border: 1px solid %16; padding: 4px 6px;
     selection-background-color: %6; selection-color: %7;
 }
+QLineEdit:hover, QSpinBox:hover, QComboBox:hover { border: 1px solid %4; }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
     border: 1px solid %4;
 }
 QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: %8; }
+
+/* A combo box's popup is its own window with its own view, and none of the
+   rules above reach it: left alone it came up in the platform's own colours --
+   a bright blue bar on a dark green theme, which is the one thing the whole
+   palette exists to avoid. selection-background-color is the property that
+   works here; ::item:selected is not. */
+QComboBox QAbstractItemView {
+    background: %15; color: %2; border: 1px solid %16; outline: none;
+    selection-background-color: %4; selection-color: %14;
+}
+QComboBox QAbstractItemView::item { padding: 4px 8px; min-height: 20px; }
 
 /* The arrows themselves are drawn by AppStyle; this only gives them room. */
 QComboBox::drop-down {
@@ -642,7 +809,7 @@ QGroupBox { border: 1px solid %5; margin-top: 8px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: %8; }
 
 QPushButton {
-    background: %3; color: %2; border: 1px solid %5; padding: 5px 14px; outline: none;
+    background: %17; color: %2; border: 1px solid %16; padding: 5px 14px; outline: none;
 }
 QPushButton:hover { background: %9; border: 1px solid %4; }
 QPushButton:pressed { background: %6; color: %7; }
@@ -660,10 +827,18 @@ QPushButton[primary="true"]:hover { background: %4; border: 1px solid %2; }
 QPushButton[primary="true"]:focus { border: 1px solid %2; }
 QPushButton[primary="true"]:disabled { background: %9; color: %8; border: 1px solid %5; }
 
-QScrollBar:vertical { background: %1; width: 10px; margin: 0; border: none; }
-QScrollBar:horizontal { background: %1; height: 10px; margin: 0; border: none; }
-QScrollBar::handle { background: %5; min-height: 24px; min-width: 24px; }
+/* The handle used to be the border colour, which on most themes is a couple of
+   percent off the track it sits in: the bar was invisible until the pointer
+   was over it, and a scrollbar you cannot see is a page you do not know
+   scrolls. It now sits at half the distance to the foreground, on a track that
+   is itself distinct from the view. */
+QScrollBar:vertical { background: %3; width: 12px; margin: 0; border: none; }
+QScrollBar:horizontal { background: %3; height: 12px; margin: 0; border: none; }
+QScrollBar::handle {
+    background: %21; min-height: 32px; min-width: 32px; border: 2px solid %3;
+}
 QScrollBar::handle:hover { background: %4; }
+QScrollBar::handle:pressed { background: %4; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
@@ -690,14 +865,21 @@ QStatusBar::item { border: none; }
                .arg(hex(p.surfaceAlt),
                     type.monoFamily,
                     type.uiFamily,
-                    QString::number(m_fontPointSizeOverride > 0 ? m_fontPointSizeOverride
-                                                                : type.basePointSize),
+                    QString::number(fontPointSizeOverride > 0 ? fontPointSizeOverride
+                                                              : type.basePointSize),
                     // Text on the filled accent. Chosen from the accent's own
                     // lightness rather than from the theme: a theme's
                     // foreground is picked to sit on the background, and on a
                     // bright accent it can be unreadable.
                     p.accent.lightnessF() > 0.55F ? QStringLiteral("#101010")
-                                                  : QStringLiteral("#f5f5f5")) +
+                                                  : QStringLiteral("#f5f5f5"))
+               .arg(hex(inputBackground),
+                    hex(strongBorder),
+                    hex(buttonBackground),
+                    hex(stripe),
+                    selectionWash,
+                    hoverWash,
+                    hex(scrollHandle)) +
            images;
 }
 
