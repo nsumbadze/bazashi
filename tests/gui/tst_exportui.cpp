@@ -219,7 +219,9 @@ void TestExportUi::switchingFormatChangesOnlyTheExtension() {
                                               .complete = true,
                                               .pendingEdits = 0,
                                               .qualifiedTable = {},
-                                              .baseName = QStringLiteral("customer")});
+                                              .baseName = QStringLiteral("customer"),
+                                              .columnNames = {},
+                                              .totalRows = -1});
     dialog.setFilePath(QStringLiteral("/home/somebody/exports/my report.csv"));
 
     dialog.setFormat(db::ExportFormat::Json);
@@ -235,7 +237,9 @@ void TestExportUi::sqlInsertCannotBeStartedWithoutATable() {
                                               .complete = true,
                                               .pendingEdits = 0,
                                               .qualifiedTable = {},
-                                              .baseName = QStringLiteral("query-result")});
+                                              .baseName = QStringLiteral("query-result"),
+                                              .columnNames = {},
+                                              .totalRows = -1});
     auto* buttons = dialog.findChild<QDialogButtonBox*>();
     QVERIFY(buttons != nullptr);
     QPushButton* save = buttons->button(QDialogButtonBox::Save);
@@ -257,7 +261,9 @@ void TestExportUi::aPartialResultIsSaidBeforeAFileIsChosen() {
                                                 .complete = true,
                                                 .pendingEdits = 0,
                                                 .qualifiedTable = {},
-                                                .baseName = QStringLiteral("t")});
+                                                .baseName = QStringLiteral("t"),
+                                                .columnNames = {},
+                                                .totalRows = -1});
     QVERIFY2(!complete.summaryText().contains(QStringLiteral("did not finish")),
              qPrintable(complete.summaryText()));
 
@@ -267,7 +273,9 @@ void TestExportUi::aPartialResultIsSaidBeforeAFileIsChosen() {
                                                .complete = false,
                                                .pendingEdits = 0,
                                                .qualifiedTable = {},
-                                               .baseName = QStringLiteral("t")});
+                                               .baseName = QStringLiteral("t"),
+                                               .columnNames = {},
+                                               .totalRows = -1});
     QVERIFY2(partial.summaryText().contains(QStringLiteral("did not finish")),
              qPrintable(partial.summaryText()));
 }
@@ -294,7 +302,9 @@ void TestExportUi::unsavedEditsAreLeftOutAndSaidSo() {
                                               .complete = true,
                                               .pendingEdits = model.pendingCount(),
                                               .qualifiedTable = {},
-                                              .baseName = QStringLiteral("t")});
+                                              .baseName = QStringLiteral("t"),
+                                              .columnNames = {},
+                                              .totalRows = -1});
     QVERIFY2(dialog.summaryText().contains(QStringLiteral("unsaved edit")),
              qPrintable(dialog.summaryText()));
 }
