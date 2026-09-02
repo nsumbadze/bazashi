@@ -59,6 +59,26 @@ enum class SslMode : std::uint8_t {
 [[nodiscard]] const char* toLibpqValue(SslMode mode) noexcept;
 [[nodiscard]] SslMode sslModeFromString(QStringView text) noexcept;
 
+/// Whether a host is this machine.
+///
+/// A loopback address or a unix socket path: traffic that never reaches a
+/// network, and the one case where insisting on TLS breaks a working local
+/// setup for no gain.
+[[nodiscard]] bool isLocalHost(QStringView host) noexcept;
+
+/// The SSL mode a *new* connection to `host` should start on.
+///
+/// `require` for anything off this machine. libpq's `prefer` -- the historical
+/// default and what psql uses -- tries TLS and then **silently continues
+/// without it** if the server declines, so a downgrade needs no more than a
+/// server that says no. A user who wants that can still choose it; they should
+/// not arrive at it by not choosing.
+///
+/// Not `verify-full`, which is stronger and correct, because it needs a CA the
+/// user has to configure: defaulting to something that fails for everyone
+/// teaches people to reach for `disable`.
+[[nodiscard]] SslMode defaultSslModeFor(QStringView host) noexcept;
+
 /// Everything needed to open a connection, except the password.
 ///
 /// The password is deliberately absent. It lives in the system Secret Service

@@ -51,6 +51,10 @@ private:
     QLineEdit* m_user = nullptr;
     QLineEdit* m_password = nullptr;
     QComboBox* m_sslMode = nullptr;
+    /// Set once the user picks an SSL mode themselves. Until then the mode
+    /// follows the host, so typing a remote address raises it -- and after,
+    /// their choice is never overwritten.
+    bool m_sslModeChosenByUser = false;
     QComboBox* m_environment = nullptr;
     QComboBox* m_icon = nullptr;
     QComboBox* m_passwordPolicy = nullptr;

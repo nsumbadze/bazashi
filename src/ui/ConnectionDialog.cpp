@@ -238,6 +238,22 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     connect(m_readOnly, &QCheckBox::toggled, this, [this](bool) { updateReadOnlyHint(); });
     connect(
         m_sslMode, &QComboBox::currentIndexChanged, this, [this](int) { updateEnvironmentHint(); });
+    // Any *user* interaction with the combo pins it. currentIndexChanged also
+    // fires when the host field moves it, which must not count as a choice.
+    connect(m_sslMode, &QComboBox::activated, this, [this](int) { m_sslModeChosenByUser = true; });
+
+    // A new connection to somewhere off this machine starts on `require`.
+    // libpq's `prefer` tries TLS and then silently continues without it, so a
+    // downgrade needs no more than a server that declines.
+    connect(m_host, &QLineEdit::textChanged, this, [this](const QString& host) {
+        if (m_sslModeChosenByUser) {
+            return;
+        }
+        const int index = m_sslMode->findData(static_cast<int>(db::defaultSslModeFor(host)));
+        if (index >= 0) {
+            m_sslMode->setCurrentIndex(index);
+        }
+    });
 
     // Drawn once at construction as well as on every environment change: a
     // fresh dialog was showing the icon names with no icons beside them.
@@ -346,6 +362,10 @@ void ConnectionDialog::setConfig(const db::ConnectionConfig& config) {
     m_database->setText(config.database);
     m_user->setText(config.user);
     m_sslMode->setCurrentIndex(m_sslMode->findData(static_cast<int>(config.sslMode)));
+    // An existing connection keeps the mode it was saved with, whatever the
+    // host now says: silently raising it on load would change what a saved
+    // connection does without anyone asking.
+    m_sslModeChosenByUser = true;
     m_environment->setCurrentIndex(m_environment->findData(static_cast<int>(config.environment)));
     // An unknown name -- from a workspace written by a newer release -- falls
     // back to the default rather than clearing the user's choice silently.

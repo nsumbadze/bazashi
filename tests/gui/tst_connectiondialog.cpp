@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QLabel>
+#include <QLineEdit>
 #include <QTest>
 #include <QTimer>
 
@@ -66,6 +67,8 @@ private slots:
     void theWarningNamesTheModeItIsAbout();
     void aClickOutsideClosesTheDialog();
     void escapeClosesTheDialog();
+    void typingARemoteHostRaisesTheSslMode();
+    void aChosenSslModeIsNeverOverwritten();
 };
 
 void TestConnectionDialog::init() {
@@ -171,6 +174,59 @@ void TestConnectionDialog::escapeClosesTheDialog() {
     QTest::qWait(50);
     QVERIFY2(dialog->isHidden(), "Escape must close every dialog");
     delete dialog;
+}
+
+void TestConnectionDialog::typingARemoteHostRaisesTheSslMode() {
+    ui::ConnectionDialog dialog;
+
+    auto* host = dialog.findChild<QLineEdit*>(QStringLiteral("host"));
+    if (host == nullptr) {
+        // The field has no object name; find it by what a fresh dialog puts
+        // in it, which is the loopback default.
+        for (QLineEdit* candidate : dialog.findChildren<QLineEdit*>()) {
+            if (candidate->text() == QStringLiteral("127.0.0.1")) {
+                host = candidate;
+                break;
+            }
+        }
+    }
+    QVERIFY2(host != nullptr, "the host field was not found, so this checked nothing");
+
+    db::ConnectionConfig fresh = dialog.config();
+    QCOMPARE(fresh.sslMode, db::SslMode::Prefer);
+
+    // Somewhere off this machine: `prefer` would let a server that declines
+    // TLS downgrade the connection without anyone being told.
+    host->setText(QStringLiteral("db.internal"));
+    QCOMPARE(dialog.config().sslMode, db::SslMode::Require);
+
+    // And back again, because a local database with no TLS must still work.
+    host->setText(QStringLiteral("127.0.0.1"));
+    QCOMPARE(dialog.config().sslMode, db::SslMode::Prefer);
+}
+
+void TestConnectionDialog::aChosenSslModeIsNeverOverwritten() {
+    // Loading an existing connection keeps the mode it was saved with. Raising
+    // it on load would change what a saved connection does without asking.
+    ui::ConnectionDialog dialog;
+
+    db::ConnectionConfig saved;
+    saved.host = QStringLiteral("127.0.0.1");
+    saved.port = 5432;
+    saved.database = QStringLiteral("orders");
+    saved.user = QStringLiteral("reader");
+    saved.sslMode = db::SslMode::Disable;
+    dialog.setConfig(saved);
+
+    QCOMPARE(dialog.config().sslMode, db::SslMode::Disable);
+
+    for (QLineEdit* candidate : dialog.findChildren<QLineEdit*>()) {
+        if (candidate->text() == QStringLiteral("127.0.0.1")) {
+            candidate->setText(QStringLiteral("db.internal"));
+            break;
+        }
+    }
+    QCOMPARE(dialog.config().sslMode, db::SslMode::Disable);
 }
 
 int main(int argc, char** argv) {

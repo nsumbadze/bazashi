@@ -322,3 +322,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   matters. The scoring version runs a dynamic program; using it to hide rows
   cost 2.4 ms per keystroke on a schema with a few hundred tables. `tst_fuzzy`
   asserts the two never disagree about whether something matched.
+
+- A new connection to anything off this machine defaults to `sslmode=require`.
+  libpq's `prefer` tries TLS and then *silently continues without it* when the
+  server declines, so a downgrade needs no more than a server that says no.
+  Loopback and unix sockets stay on `prefer`, because insisting on TLS there
+  breaks a working local setup and teaches people to reach for `disable`. A
+  mode the user picked, or one loaded from the workspace, is never overwritten.

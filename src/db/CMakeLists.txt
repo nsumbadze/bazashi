@@ -28,6 +28,6 @@ target_include_directories(bazashi_db PUBLIC "${CMAKE_SOURCE_DIR}/src")
 # "ui never touches libpq" rule is enforced by tst_layering, which scans the
 # sources, rather than being left to good intentions.
 target_link_libraries(bazashi_db
-    PUBLIC bazashi_core Qt6::Core Libpq::Libpq)
+    PUBLIC bazashi_core Qt6::Core Qt6::Network Libpq::Libpq)
 
 bazashi_set_warnings(bazashi_db)

@@ -68,6 +68,8 @@ private slots:
     void onlySessionPropertiesRequireAReconnect();
     void onlyTuningParametersAreAccepted();
     void aRefusedParameterIsNamedNotDropped();
+    void aRemoteHostDefaultsToRequiringTls();
+    void loopbackIsRecognisedInEveryFormItComesIn();
 };
 
 void TestConnectionConfig::validationRejectsIncompleteConfigurations() {
@@ -347,6 +349,44 @@ void TestConnectionConfig::aRefusedParameterIsNamedNotDropped() {
     QVERIFY(ConnectionParameters::build(config, QString())
                 .keywordList()
                 .contains(QStringLiteral("application_name")));
+}
+
+void TestConnectionConfig::aRemoteHostDefaultsToRequiringTls() {
+    // libpq's `prefer` -- the historical default -- tries TLS and then
+    // silently continues without it when the server declines. A downgrade
+    // therefore needs no more than a server that says no, which is not a
+    // default to arrive at by not choosing.
+    QCOMPARE(defaultSslModeFor(QStringLiteral("db.internal")), SslMode::Require);
+    QCOMPARE(defaultSslModeFor(QStringLiteral("10.0.0.9")), SslMode::Require);
+    QCOMPARE(defaultSslModeFor(QStringLiteral("2001:db8::1")), SslMode::Require);
+
+    // And not verify-full, which is stronger and needs a CA the user has to
+    // configure. A default that fails for everyone teaches people to reach
+    // for `disable`, which is worse than where they started.
+    QVERIFY(defaultSslModeFor(QStringLiteral("db.internal")) != SslMode::VerifyFull);
+}
+
+void TestConnectionConfig::loopbackIsRecognisedInEveryFormItComesIn() {
+    // Traffic that never reaches a network. Insisting on TLS here breaks a
+    // working local setup for no gain, and that is how people learn to turn
+    // the setting off everywhere.
+    for (const QString& local : {QStringLiteral("127.0.0.1"),
+                                 QStringLiteral("::1"),
+                                 QStringLiteral("localhost"),
+                                 QStringLiteral("LOCALHOST"),
+                                 QStringLiteral("127.0.1.1"),
+                                 QStringLiteral("/var/run/postgresql"),
+                                 QString()}) {
+        QVERIFY2(isLocalHost(local), qPrintable(local));
+        QCOMPARE(defaultSslModeFor(local), SslMode::Prefer);
+    }
+
+    for (const QString& remote : {QStringLiteral("db.internal"),
+                                  QStringLiteral("10.0.0.9"),
+                                  QStringLiteral("192.168.1.4"),
+                                  QStringLiteral("localhost.evil.example")}) {
+        QVERIFY2(!isLocalHost(remote), qPrintable(remote));
+    }
 }
 
 QTEST_GUILESS_MAIN(TestConnectionConfig)

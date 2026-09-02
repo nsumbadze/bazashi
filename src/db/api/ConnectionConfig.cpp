@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "db/api/ConnectionConfig.h"
 
+#include <QHostAddress>
 #include <QSet>
 #include <QStringList>
 
@@ -90,6 +91,27 @@ SslMode sslModeFromString(QStringView text) noexcept {
 
 bool ConnectionConfig::isValid() const {
     return validationError().isEmpty();
+}
+
+bool isLocalHost(QStringView host) noexcept {
+    const QString trimmed = host.trimmed().toString();
+    if (trimmed.isEmpty()) {
+        return true;
+    }
+    // A path is a unix socket directory, which never touches a network.
+    if (trimmed.startsWith(QLatin1Char('/'))) {
+        return true;
+    }
+    if (trimmed.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+
+    const QHostAddress address(trimmed);
+    return !address.isNull() && address.isLoopback();
+}
+
+SslMode defaultSslModeFor(QStringView host) noexcept {
+    return isLocalHost(host) ? SslMode::Prefer : SslMode::Require;
 }
 
 QString ConnectionConfig::validationError() const {
