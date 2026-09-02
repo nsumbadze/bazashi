@@ -396,8 +396,11 @@ void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& s
     m_model->endResult(summary);
     m_status->showResult(summary, m_model->rowCount());
 
-    if (summary.error.location().has_value()) {
-        m_editor->showErrorAt(*summary.error.location());
+    // Bound once rather than called twice: clang-tidy 18 cannot see that two
+    // calls to the same const reference getter yield the same optional, and
+    // reports the dereference as unchecked.
+    if (const auto& location = summary.error.location(); location.has_value()) {
+        m_editor->showErrorAt(*location);
     }
 
     emit statementFinished(m_span.submittedText,

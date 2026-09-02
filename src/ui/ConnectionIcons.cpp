@@ -125,11 +125,11 @@ QPainterPath boltPath() {
 }
 
 struct Glyph {
-    const char* name;
-    const char* label;
+    const char* name = nullptr;
+    const char* label = nullptr;
     /// Drawn form. Always present, because it is also the fallback for a
     /// vendor mark on a machine whose font has no Nerd Font glyphs.
-    QPainterPath (*path)();
+    QPainterPath (*path)() = nullptr;
     /// Nerd Font code point, or 0 for the drawn shapes. Vendor marks are
     /// glyphs rather than paths on purpose: nobody wants a hand-traced
     /// elephant, and the fonts already ship the real ones.

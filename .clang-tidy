@@ -26,7 +26,19 @@ Checks: >
   -readability-braces-around-statements,
   -readability-implicit-bool-conversion,
   -performance-avoid-endl,
-  -readability-redundant-access-specifiers
+  -readability-redundant-access-specifiers,
+  -clang-analyzer-cplusplus.NewDelete,
+  -clang-analyzer-cplusplus.NewDeleteLeaks
+
+# clang-analyzer-* is on by default -- it is not in the list above, but a
+# config file adds to clang-tidy's defaults rather than replacing them. Its
+# check set and its false positives move between releases, which is how
+# clang-tidy 18 (Ubuntu 24.04, what CI runs) failed on code that clang-tidy 22
+# passes locally. The two disabled above both fire inside Qt's own headers:
+# NewDeleteLeaks on the connect() machinery in qobjectdefs.h, NewDelete on
+# qsharedpointer_impl.h. Neither models QObject parent ownership or
+# QSharedPointer's deleter correctly. Real use-after-free is covered by the
+# ASan/UBSan build instead, which observes rather than guesses.
 
 # Failing the build on the whole list would stall on style. These are the ones
 # that indicate a real defect.
