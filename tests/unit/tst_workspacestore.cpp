@@ -15,6 +15,7 @@
 #include "support/TestSupport.h"
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 using namespace bazashi;
 using bazashi::app::WorkspaceOutcome;
@@ -273,6 +274,10 @@ void TestWorkspaceStore::everyWorkspaceArtifactIsOwnerOnly() {
     QVERIFY(store.setSetting(QStringLiteral("k"), QStringLiteral("v")));
     store.close();
 
+    if (::geteuid() == 0) {
+        QSKIP("running as root, which can change the permissions of any file");
+    }
+
     constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
                                                  QFileDevice::ReadOther | QFileDevice::WriteOther;
 
@@ -471,6 +476,14 @@ void TestWorkspaceStore::anUnwritableDirectoryIsNotTreatedAsCorruption() {
     // The distinction that matters most in this file. A read-only directory is
     // a recoverable condition with a real explanation; treating it as
     // corruption would move a perfectly good workspace aside.
+    if (::geteuid() == 0) {
+        // root ignores directory permissions, so there is no unwritable
+        // directory to test against. Skipped rather than silently passing --
+        // a great many CI containers run as root, and a permission test that
+        // quietly does nothing there is worse than one that says so.
+        QSKIP("running as root, where a read-only directory is still writable");
+    }
+
     const QString directory = m_dir.path() + QStringLiteral("/readonly");
     QVERIFY(QDir().mkpath(directory));
     QVERIFY(QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
@@ -548,6 +561,10 @@ void TestWorkspaceStore::anUnsecurableArtifactIsReportedRatherThanIgnored() {
     // Guarded: on a system where this file is already owner-only there is
     // nothing to change, restrictOne correctly returns true, and the check
     // would be testing the wrong thing rather than failing honestly.
+    //
+    // And skipped under root, which can chmod anything it likes. Many CI
+    // containers run as root, and a security test that quietly succeeds there
+    // because the protection was never exercised is worse than none.
     constexpr QFileDevice::Permissions kOthers = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
                                                  QFileDevice::ExeGroup | QFileDevice::ReadOther |
                                                  QFileDevice::WriteOther | QFileDevice::ExeOther;
