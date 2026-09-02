@@ -204,7 +204,10 @@ void Sidebar::applyFilter(const QString& query) {
 
 bool Sidebar::filterNode(const QModelIndex& index, const QString& query, bool ancestorMatched) {
     const QString name = m_model->data(index, Qt::DisplayRole).toString();
-    const bool selfMatches = query.isEmpty() || core::fuzzyMatch(query, name).has_value();
+    // fuzzyMatches, not fuzzyMatch: this hides rows, it does not order them,
+    // and the scoring dynamic program cost a couple of milliseconds per
+    // keystroke on a schema with a few hundred tables.
+    const bool selfMatches = core::fuzzyMatches(query, name);
     // A node that matched shows everything under it: having found "orders",
     // hiding its columns would answer the search with an empty branch.
     const bool showEverything = ancestorMatched || selfMatches;

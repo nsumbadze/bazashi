@@ -14,3 +14,12 @@ bazashi_add_test(NAME tst_idlefootprint LABEL perf
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 target_include_directories(tst_idlefootprint PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../integration")
 set_property(TEST tst_idlefootprint APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+bazashi_add_test(NAME tst_completionspeed LABEL perf
+    SOURCES tst_completionspeed.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_catalogspeed LABEL perf
+    SOURCES tst_catalogspeed.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+set_property(TEST tst_catalogspeed APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

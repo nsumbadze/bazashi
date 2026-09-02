@@ -47,6 +47,30 @@ int characterScore(QStringView query, QStringView text, qsizetype i, qsizetype j
 
 } // namespace
 
+bool fuzzyMatches(QStringView query, QStringView text) noexcept {
+    if (query.isEmpty()) {
+        return true;
+    }
+    if (query.size() > text.size()) {
+        return false;
+    }
+
+    // A single forward walk. Greedy is correct here in a way it is not for
+    // scoring: whether *some* alignment exists does not depend on which
+    // occurrence is taken, only whether one is left for each remaining
+    // character.
+    qsizetype at = 0;
+    for (const QChar c : text) {
+        if (c.toCaseFolded() == query.at(at).toCaseFolded()) {
+            ++at;
+            if (at == query.size()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 std::optional<FuzzyMatch> fuzzyMatch(QStringView query, QStringView text) {
     if (query.isEmpty()) {
         return FuzzyMatch{};

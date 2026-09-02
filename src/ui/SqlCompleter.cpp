@@ -133,6 +133,8 @@ void SqlCompleter::suggest(bool explicitRequest) {
     int offset = 0;
     QString prefix;
     const QStringList found = candidates(&offset, &prefix);
+    m_shownOffset = offset;
+    m_shownPrefix = prefix;
 
     // While typing, a list is only worth showing once there is something to
     // narrow it by. Asked for directly, it opens whatever there is.
@@ -151,16 +153,14 @@ void SqlCompleter::suggest(bool explicitRequest) {
 }
 
 void SqlCompleter::insertCompletion(const QString& completion) {
-    int offset = 0;
-    QString prefix;
-    static_cast<void>(candidates(&offset, &prefix));
-
+    // The range the shown list was built for, not one worked out again now.
     // The prefix is replaced by position rather than by backspacing: the two
     // agree today and would stop agreeing the first time the prefix rules
     // learned about a quoted identifier.
     QTextCursor cursor = m_editor.textCursor();
-    cursor.setPosition(offset);
-    cursor.setPosition(offset + static_cast<int>(prefix.size()), QTextCursor::KeepAnchor);
+    cursor.setPosition(m_shownOffset);
+    cursor.setPosition(m_shownOffset + static_cast<int>(m_shownPrefix.size()),
+                       QTextCursor::KeepAnchor);
     cursor.insertText(completion);
     m_editor.setTextCursor(cursor);
 }

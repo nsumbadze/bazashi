@@ -44,6 +44,16 @@ private:
     void insertCompletion(const QString& completion);
     [[nodiscard]] QStringList candidates(int* prefixOffset, QString* prefix) const;
 
+    /// The range the popup was built for.
+    ///
+    /// Remembered rather than recomputed on accept. Rebuilding the pool to
+    /// recover an offset throws away the answer immediately, and worse, it
+    /// asks the *current* text where the *shown* list came from -- so anything
+    /// that moved the cursor between opening the list and choosing from it
+    /// would replace the wrong range.
+    int m_shownOffset = 0;
+    QString m_shownPrefix;
+
     SqlEditor& m_editor;
     const app::CompletionCatalog& m_catalog;
     QCompleter* m_completer = nullptr;

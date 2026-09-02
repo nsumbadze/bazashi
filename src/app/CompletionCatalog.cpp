@@ -114,6 +114,34 @@ void CompletionCatalog::onResultFinished(quint64 executionId, const db::CommandS
     emit ready();
 }
 
+void CompletionCatalog::populateForTesting(const QStringList& qualifiedRelations,
+                                           const QStringList& columnsPerRelation) {
+    m_relations.clear();
+    m_columns.clear();
+    m_columnsByRelation.clear();
+    m_relationCount = 0;
+
+    QSet<QString> seenColumns;
+    for (const QString& qualified : qualifiedRelations) {
+        const QString bare = qualified.section(QLatin1Char('.'), -1);
+        ++m_relationCount;
+        m_relations.append(qualified);
+        m_columnsByRelation.insert(qualified, columnsPerRelation);
+        if (!m_columnsByRelation.contains(bare)) {
+            m_relations.append(bare);
+            m_columnsByRelation.insert(bare, columnsPerRelation);
+        }
+        for (const QString& column : columnsPerRelation) {
+            if (!seenColumns.contains(column)) {
+                seenColumns.insert(column);
+                m_columns.append(column);
+            }
+        }
+    }
+    m_ready = true;
+    emit ready();
+}
+
 QStringList CompletionCatalog::columnsOf(const QString& qualifier,
                                          const QHash<QString, QString>& aliases) const {
     // The alias first: in `FROM app.customer c`, `c` is the customer table for

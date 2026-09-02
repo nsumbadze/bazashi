@@ -10,6 +10,7 @@
 #include "support/TestSupport.h"
 
 using bazashi::core::fuzzyMatch;
+using bazashi::core::fuzzyMatches;
 
 namespace {
 
@@ -42,6 +43,8 @@ private slots:
     void exactCaseBreaksATie();
     void positionsAreConsistentWithTheReportedScore();
     void nonAsciiTitlesMatch();
+    void theYesNoMatcherAgreesWithTheScoringOne();
+    void theYesNoMatcherAgreesWithTheScoringOne_data();
 };
 
 void TestFuzzy::init() {
@@ -148,6 +151,38 @@ void TestFuzzy::nonAsciiTitlesMatch() {
     const auto cyrillic = fuzzyMatch(QStringLiteral("зп"), QStringLiteral("Запрос параметров"));
     QVERIFY(cyrillic.has_value());
     QCOMPARE(cyrillic->positions, (QList<qsizetype>{0, 7}));
+}
+
+void TestFuzzy::theYesNoMatcherAgreesWithTheScoringOne_data() {
+    QTest::addColumn<QString>("query");
+    QTest::addColumn<QString>("text");
+
+    QTest::newRow("exact") << QStringLiteral("orders") << QStringLiteral("orders");
+    QTest::newRow("prefix") << QStringLiteral("ord") << QStringLiteral("orders");
+    QTest::newRow("scattered") << QStringLiteral("aulh")
+                               << QStringLiteral("admin_user_login_histories");
+    QTest::newRow("case differs") << QStringLiteral("AULH")
+                                  << QStringLiteral("admin_user_login_histories");
+    QTest::newRow("out of order") << QStringLiteral("hlua")
+                                  << QStringLiteral("admin_user_login_histories");
+    QTest::newRow("absent letter") << QStringLiteral("zzz") << QStringLiteral("orders");
+    QTest::newRow("longer than text") << QStringLiteral("ordersorders") << QStringLiteral("orders");
+    QTest::newRow("empty query") << QString() << QStringLiteral("orders");
+    QTest::newRow("empty text") << QStringLiteral("a") << QString();
+    QTest::newRow("both empty") << QString() << QString();
+    QTest::newRow("repeated letters") << QStringLiteral("aa") << QStringLiteral("banana");
+    QTest::newRow("not enough repeats") << QStringLiteral("aaaa") << QStringLiteral("banana");
+    QTest::newRow("unicode") << QStringLiteral("тб") << QStringLiteral("таблица");
+}
+
+void TestFuzzy::theYesNoMatcherAgreesWithTheScoringOne() {
+    // The property that makes it safe to use the cheap one in the sidebar: if
+    // the two ever disagreed, a row would be hidden that the palette would
+    // show, or the reverse -- and nothing in the interface would explain it.
+    QFETCH(QString, query);
+    QFETCH(QString, text);
+
+    QCOMPARE(fuzzyMatches(query, text), fuzzyMatch(query, text).has_value());
 }
 
 QTEST_GUILESS_MAIN(TestFuzzy)

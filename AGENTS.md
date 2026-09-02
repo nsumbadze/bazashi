@@ -317,3 +317,8 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   verification, `passfile` points at another `.pgpass`. Only timing and
   labelling keywords are accepted, and a refused one is *named* — silently
   dropping it looks like a setting that had no effect.
+
+- `core::fuzzyMatches` for yes/no, `core::fuzzyMatch` when the order of results
+  matters. The scoring version runs a dynamic program; using it to hide rows
+  cost 2.4 ms per keystroke on a schema with a few hundred tables. `tst_fuzzy`
+  asserts the two never disagree about whether something matched.

@@ -54,6 +54,15 @@ public:
     /// the user to wonder.
     static constexpr int kMaxRelations = 20000;
 
+    /// Fills the catalog directly, without a server.
+    ///
+    /// A test seam, and the reason one is justified: the interesting question
+    /// about this class is what it costs at the size a real database reaches,
+    /// and standing up four hundred tables over a connection to find out would
+    /// measure PostgreSQL rather than the catalog.
+    void populateForTesting(const QStringList& qualifiedRelations,
+                            const QStringList& columnsPerRelation);
+
 signals:
     void ready();
 

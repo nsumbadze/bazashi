@@ -48,6 +48,29 @@ The ten-consoles number is a leak check rather than a budget. Allocator
 behaviour makes an exact return impossible to assert, so what is checked is the
 shape: opening and closing ten tabs must not cost ten tabs' worth for ever.
 
+### Typing, which happens more than anything else
+
+Measured with `tests/perf/tst_completionspeed.cpp`, `tst_catalogspeed.cpp` and a
+throwaway benchmark of the matcher. A keystroke has about 16 ms before it is
+late, and the editor has to repaint inside that too.
+
+| | Budget | Measured |
+|---|---|---|
+| Deciding what to suggest, 333-character statement | < 200 µs | **15 µs** |
+| Reading aliases from the statement | < 200 µs | **21 µs** |
+| Building the suggestion list, 400 relations x 25 columns | < 2 ms | **127 µs** |
+| Filtering the sidebar, 400 names, worst query | — | **164 µs** (was 2 385 µs) |
+
+The sidebar number is the one that moved. It was calling `fuzzyMatch`, whose
+dynamic program works out *how well* a name matched, and then discarding the
+score to decide only whether to hide a row. `fuzzyMatches` answers the yes/no
+question with a single forward walk: 15x faster on the worst query and 32x on
+the common one. A test asserts the two can never disagree — if they did, a row
+would be hidden that the palette would show, and nothing on screen would
+explain it.
+
+Everything else measured comfortably inside budget and was left alone.
+
 ### Streaming a large result
 
 | | Budget | Measured |

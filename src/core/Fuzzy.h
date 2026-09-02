@@ -33,4 +33,15 @@ struct FuzzyMatch {
 /// command in registration order.
 [[nodiscard]] std::optional<FuzzyMatch> fuzzyMatch(QStringView query, QStringView text);
 
+/// Whether `query` is a subsequence of `text`, and nothing more.
+///
+/// The same question fuzzyMatch answers, without the dynamic program that
+/// works out *how well* it matched. A caller that only hides rows -- the
+/// sidebar filter -- was paying for a ranking it then discarded, at a couple
+/// of milliseconds per keystroke on a schema with a few hundred tables.
+///
+/// Use fuzzyMatch when the order of the results matters, which for the command
+/// palette it very much does.
+[[nodiscard]] bool fuzzyMatches(QStringView query, QStringView text) noexcept;
+
 } // namespace bazashi::core
