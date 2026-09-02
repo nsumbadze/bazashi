@@ -33,6 +33,7 @@
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
 #include "ui/DatabasePicker.h"
+#include "ui/DialogRunner.h"
 #include "ui/DumpDialog.h"
 #include "ui/EmptyState.h"
 #include "ui/ExportDialog.h"
@@ -719,7 +720,7 @@ void MainWindow::openMoreDatabases() {
     }
 
     DatabasePicker picker(*connection, this);
-    if (picker.exec() != QDialog::Accepted) {
+    if (runDialog(picker) != QDialog::Accepted) {
         return;
     }
 
@@ -817,7 +818,7 @@ void MainWindow::showSettings() {
         return;
     }
     SettingsDialog dialog(*m_settings, this);
-    dialog.exec();
+    static_cast<void>(runDialog(dialog));
 }
 
 void MainWindow::applySettings() {
@@ -916,7 +917,7 @@ void MainWindow::exportCurrentResult() {
     }
 
     ExportDialog dialog(subject, this);
-    if (dialog.exec() != QDialog::Accepted) {
+    if (runDialog(dialog) != QDialog::Accepted) {
         return;
     }
 
@@ -993,7 +994,7 @@ void MainWindow::importIntoSelectedRelation() {
     }
 
     ImportDialog dialog(*connection, target.schema, target.relation, this);
-    if (dialog.exec() != QDialog::Accepted) {
+    if (runDialog(dialog) != QDialog::Accepted) {
         return;
     }
 
@@ -1100,7 +1101,7 @@ void MainWindow::dumpSelectedDatabase() {
     }
     DumpDialog dialog(
         connection->config(), passwordFor(connection->config()), DumpDialog::Mode::Dump, this);
-    static_cast<void>(dialog.exec());
+    static_cast<void>(runDialog(dialog));
 }
 
 void MainWindow::restoreIntoSelectedDatabase() {
@@ -1124,7 +1125,7 @@ void MainWindow::restoreIntoSelectedDatabase() {
 
     DumpDialog dialog(
         connection->config(), passwordFor(connection->config()), DumpDialog::Mode::Restore, this);
-    static_cast<void>(dialog.exec());
+    static_cast<void>(runDialog(dialog));
 }
 
 void MainWindow::showHistory() {
@@ -1132,7 +1133,7 @@ void MainWindow::showHistory() {
         return;
     }
     HistoryDialog dialog(m_workspace, *m_settings, this);
-    if (dialog.exec() != QDialog::Accepted || dialog.chosenStatement().isEmpty()) {
+    if (runDialog(dialog) != QDialog::Accepted || dialog.chosenStatement().isEmpty()) {
         return;
     }
     // Into a console rather than run: a statement out of history is one the
@@ -1142,7 +1143,7 @@ void MainWindow::showHistory() {
 
 void MainWindow::showShortcuts() {
     ShortcutHelp help(m_commands, this);
-    static_cast<void>(help.exec());
+    static_cast<void>(runDialog(help));
 }
 
 void MainWindow::closeCurrentTab() {
@@ -1193,7 +1194,7 @@ void MainWindow::chooseSchemas() {
     }
 
     SchemaPicker picker(*connection, this);
-    if (picker.exec() != QDialog::Accepted) {
+    if (runDialog(picker) != QDialog::Accepted) {
         return;
     }
 
@@ -1238,7 +1239,7 @@ void MainWindow::showRelationStructure() {
         return;
     }
     StructureDialog dialog(*connection, target.schema, target.relation, this);
-    static_cast<void>(dialog.exec());
+    static_cast<void>(runDialog(dialog));
 }
 
 void MainWindow::showSidebarMenu(const QPoint& position) {
@@ -1349,7 +1350,7 @@ void MainWindow::editSelectedConnection() {
                 testConnection(config, password);
             });
 
-    const int result = dialog.exec();
+    const int result = runDialog(dialog);
     m_dialog = nullptr;
     m_testConnection.reset();
     if (result != QDialog::Accepted) {
@@ -1597,7 +1598,7 @@ QString MainWindow::askForPassword(const db::ConnectionConfig& config) {
     prompt.setLabelText(tr("Password for %1").arg(config.displayTarget()));
     prompt.setTextEchoMode(QLineEdit::NoEcho);
     prompt.setInputMode(QInputDialog::TextInput);
-    if (prompt.exec() != QDialog::Accepted) {
+    if (runDialog(prompt) != QDialog::Accepted) {
         return {};
     }
     return prompt.textValue();
@@ -1833,7 +1834,7 @@ void MainWindow::newConnection() {
                 testConnection(config, password);
             });
 
-    const int result = dialog.exec();
+    const int result = runDialog(dialog);
     m_dialog = nullptr;
     m_testConnection.reset();
 

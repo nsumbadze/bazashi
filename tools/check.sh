@@ -35,6 +35,11 @@ step() {
 
 skip() { printf '%-26s%s\n' "$1" "skipped — $2"; }
 
+# Configure first: a build tree that was removed or never created must be a
+# reported failure, not an unexplained one three gates later.
+step "configure dev"  cmake --preset dev
+step "configure ci"   cmake --preset ci
+
 step "format"        ./tools/format.sh --check
 step "qt-compat"     ./tools/qt-compat.sh
 step "dev build"     cmake --build --preset dev

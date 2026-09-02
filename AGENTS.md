@@ -276,3 +276,12 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   hand-roll a pipeline of greps for this: the habit it replaces ended in an
   unconditional `echo ok` and reported a clean build while the `-Werror` job
   had been failing for two commits.
+
+- Dialogs are shown with `ui::runDialog`, never `QDialog::exec()`. `exec()`
+  makes a dialog application-modal, and Qt discards mouse events for a window a
+  modal blocks *before* any application event filter sees them — measured: with
+  `exec()` a filter sees zero presses on the window behind, with or without
+  `grabMouse()`. `runDialog` shows the dialog non-modally, spins its own event
+  loop, and **swallows** the outside click so dismissing never also presses
+  whatever was under the pointer. `QMessageBox` keeps `exec()`: a confirmation
+  is exactly the thing that must not vanish on a stray click.

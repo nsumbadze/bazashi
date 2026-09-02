@@ -7,6 +7,7 @@ add_library(bazashi_ui STATIC
     ConnectionDialog.cpp
     ConnectionIcons.cpp
     DatabasePicker.cpp
+    DialogRunner.cpp
     EmptyState.cpp
     HeaderBar.cpp
     DumpDialog.cpp

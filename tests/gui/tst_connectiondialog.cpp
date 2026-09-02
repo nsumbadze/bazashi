@@ -9,9 +9,11 @@
 #include <QApplication>
 #include <QLabel>
 #include <QTest>
+#include <QTimer>
 
 #include "support/TestSupport.h"
 #include "ui/ConnectionDialog.h"
+#include "ui/DialogRunner.h"
 #include "ui/Theme.h"
 
 using namespace bazashi;
@@ -62,6 +64,7 @@ private slots:
     void requireIsDistinguishedFromVerifyFull();
     void verifiedModesDrawNoWarningAtAll();
     void theWarningNamesTheModeItIsAbout();
+    void aClickOutsideClosesTheDialog();
     void escapeClosesTheDialog();
 };
 
@@ -128,24 +131,39 @@ void TestConnectionDialog::theWarningNamesTheModeItIsAbout() {
     QVERIFY2(hint.contains(QStringLiteral("prefer")), qPrintable(hint));
 }
 
-void TestConnectionDialog::escapeClosesTheDialog() {
-    // Clicking outside was asked for and is not here. Qt discards mouse events
-    // for a window blocked by a modal dialog before any application event
-    // filter sees them, so a filter-based dismissal cannot work -- and the
-    // test that "proved" it did only because QTest::mouseClick posts the event
-    // straight to the widget, which a real click never does.
+void TestConnectionDialog::aClickOutsideClosesTheDialog() {
+    // Asked for three times, and it took three attempts to get right.
     //
-    // The ways to force it are worse than the gap: a mouse grab routes every
-    // press to the dialog and breaks the combo boxes inside it, and making the
-    // dialogs non-modal lets two of them race on the same connection. Escape
-    // is what closes a dialog here, and it works on all of them.
+    // QDialog::exec() makes the dialog application-modal, and Qt discards
+    // mouse events for a window a modal blocks *before* any application event
+    // filter sees them -- measured, not assumed: with exec() a filter sees
+    // zero presses on the window behind, with or without grabMouse(). So
+    // runDialog() shows the dialog non-modally and spins its own event loop.
+    QWidget behind;
+    behind.resize(500, 400);
+    behind.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&behind));
+
+    auto* dialog = new ui::ConnectionDialog(&behind);
+
+    // runDialog blocks, so the click has to come from the loop it is running.
+    QTimer::singleShot(150, [&behind] {
+        QTest::mouseClick(behind.windowHandle(), Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+    });
+
+    const int result = ui::runDialog(*dialog);
+    QCOMPARE(result, QDialog::Rejected);
+    QVERIFY2(dialog->isHidden(), "a click outside must dismiss the dialog");
+    delete dialog;
+}
+
+void TestConnectionDialog::escapeClosesTheDialog() {
     QWidget behind;
     behind.resize(400, 300);
     behind.show();
     QVERIFY(QTest::qWaitForWindowExposed(&behind));
 
     auto* dialog = new ui::ConnectionDialog(&behind);
-    dialog->setModal(true);
     dialog->show();
     QVERIFY(QTest::qWaitForWindowExposed(dialog));
 

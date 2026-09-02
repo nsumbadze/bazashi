@@ -24,6 +24,7 @@
 
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
+#include "ui/DialogRunner.h"
 #include "ui/ExportRunner.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -714,7 +715,7 @@ void TableTab::showEditPreview() {
     layout->addWidget(view);
     layout->addWidget(buttons);
     dialog.resize(680, 420);
-    dialog.exec();
+    static_cast<void>(runDialog(dialog));
 }
 
 void TableTab::applyTheme() {
