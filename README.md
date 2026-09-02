@@ -53,3 +53,8 @@ Full setup instructions for Arch/Omarchy: [`docs/06-development.md`](docs/06-dev
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the threat model, what is guaranteed, what is
+not, and how to report a vulnerability privately.

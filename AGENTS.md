@@ -329,3 +329,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   Loopback and unix sockets stay on `prefer`, because insisting on TLS there
   breaks a working local setup and teaches people to reach for `disable`. A
   mode the user picked, or one loaded from the workspace, is never overwritten.
+
+- A lost link is announced, never silently reconnected. `PgSession::lost` fires
+  after the failed result, `Connection` marks itself closed, and the sidebar
+  says offline. Reopening on the user's behalf would give them a *new* session:
+  an open transaction would be gone, and the next statement would run outside
+  the transaction they believe they are in. Reconnect is one keystroke and it
+  is theirs to press.

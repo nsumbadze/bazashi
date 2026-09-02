@@ -83,6 +83,28 @@ void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
                 }
             });
 
+    connect(session, &db::pg::PgSession::lost, this, [this](const core::Error& error) {
+        if (!m_open) {
+            return;
+        }
+        // Marked closed the moment the link goes, so the sidebar says offline
+        // and every command that needs a connection greys out. Left alone, the
+        // connection kept claiming to be open until the next statement failed.
+        //
+        // Deliberately *not* reconnected here. A new session is a new session:
+        // an open transaction is gone, and silently opening another would let
+        // the next statement run outside the transaction the user believes
+        // they are in. Reconnect is one keystroke and it is theirs to press.
+        m_open = false;
+        m_openedSessions = 0;
+        m_editStage = EditStage::Idle;
+        m_importStage = ImportStage::Idle;
+        m_importSource.reset();
+        setTransactionState(db::TransactionState::Idle);
+        emit connectionLost(error);
+        emit closed();
+    });
+
     connect(session, &db::pg::PgSession::openFailed, this, [this](const core::Error& error) {
         // One failure is enough; reporting the second would show the user two
         // dialogs for one problem.

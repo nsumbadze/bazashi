@@ -253,6 +253,10 @@ signals:
     void openFailed(bazashi::core::Error error);
     void closed();
 
+    /// The link went away on its own. `closed()` follows, so anything that
+    /// only cares about "no longer usable" can listen to that alone.
+    void connectionLost(bazashi::core::Error error);
+
     /// Emitted when an execution cannot start immediately. `position` is
     /// 1-based, so the UI can say "waiting, 2 ahead" rather than looking hung.
     void executionQueued(quint64 executionId, int position);

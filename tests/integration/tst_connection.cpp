@@ -47,6 +47,7 @@ private slots:
     void connectDeadlineFiresOnAPoolThread();
     void concurrentCatalogQueriesQueueRatherThanCollide();
     void boundParametersReachTheServerAsValues();
+    void aDroppedLinkIsAnnouncedRatherThanDiscovered();
 
 private:
     std::unique_ptr<app::Connection> makeConnection(bool readOnly = false);
@@ -323,6 +324,55 @@ void TestConnection::boundParametersReachTheServerAsValues() {
                         wholeBuffer(QStringLiteral("SELECT count(*) FROM app.customer")));
     QVERIFY(test::waitForCount(finished, 2, 15000));
     QVERIFY(!finished.at(1).at(1).value<db::CommandSummary>().error.isError());
+}
+
+void TestConnection::aDroppedLinkIsAnnouncedRatherThanDiscovered() {
+    // A session that has been torn down still looks usable to anything holding
+    // a pointer to it. Before this, the connection kept reporting itself open
+    // until the *next* statement failed -- so the sidebar said online, every
+    // command stayed enabled, and the user found out by trying something.
+    auto connection = std::make_unique<app::Connection>(test::configFromDsn());
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+    QVERIFY(connection->isOpen());
+
+    QSignalSpy lost(connection.get(), &app::Connection::connectionLost);
+    QSignalSpy closed(connection.get(), &app::Connection::closed);
+
+    // Killed from the server's side, which is what a restart, a network blip
+    // or an idle-timeout looks like from here.
+    auto killer = std::make_unique<app::Connection>(test::configFromDsn());
+    QSignalSpy killerOpened(killer.get(), &app::Connection::opened);
+    killer->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(killerOpened, 1, 15000));
+
+    const QString sql =
+        QStringLiteral("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                       "WHERE datname = current_database() AND pid <> pg_backend_pid()");
+    core::QuerySourceSpan span;
+    span.submittedText = sql;
+    span.editorLengthUtf16 = static_cast<int>(sql.size());
+    QSignalSpy killed(killer.get(), &app::Connection::resultFinished);
+    const quint64 id = killer->execute(sql, span);
+    QVERIFY(test::waitForResult(killed, id) >= 0);
+
+    // Something has to travel over the dead socket for libpq to notice.
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+    const QString probe = QStringLiteral("SELECT 1");
+    core::QuerySourceSpan probeSpan;
+    probeSpan.submittedText = probe;
+    probeSpan.editorLengthUtf16 = static_cast<int>(probe.size());
+    connection->execute(probe, probeSpan);
+
+    QVERIFY2(test::waitForCount(lost, 1, 20000), "a dropped link must announce itself");
+    QVERIFY2(!closed.isEmpty(), "closed() follows, so listeners need only that one");
+    QVERIFY2(!connection->isOpen(), "a connection whose link went away is not open");
+
+    // And not silently reopened: a new session is a new session, and an open
+    // transaction would be gone without the user being told.
+    QTest::qWait(500);
+    QVERIFY(!connection->isOpen());
 }
 
 BAZASHI_INTEGRATION_MAIN(TestConnection)

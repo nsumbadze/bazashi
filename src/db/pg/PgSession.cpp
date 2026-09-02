@@ -955,6 +955,12 @@ void PgSession::failExecution(core::Error error, ResultState state) {
     }
 
     emit resultFinished(executionId, summary);
+    if (connectionLost) {
+        // After the result, not instead of it: the statement still has an
+        // outcome the tab is waiting for, and announcing the loss first would
+        // have the connection tear itself down mid-delivery.
+        emit lost(summary.error);
+    }
 }
 
 // --- cancellation ----------------------------------------------------------

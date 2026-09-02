@@ -976,6 +976,23 @@ void MainWindow::closeCurrentTab() {
 }
 
 void MainWindow::wireConnection(app::Connection* connection) {
+    // A dropped link is told to the user once, plainly, rather than being
+    // discovered when their next statement fails with something cryptic.
+    connect(connection,
+            &app::Connection::connectionLost,
+            this,
+            [this, connection](const core::Error& error) {
+                statusBar()->showMessage(
+                    tr("%1 disconnected — %2  Press %3 to reconnect.")
+                        .arg(connection->config().name,
+                             error.message(),
+                             QKeySequence::fromString(QStringLiteral("Shift+F5"),
+                                                      QKeySequence::PortableText)
+                                 .toString(QKeySequence::NativeText)),
+                    0);
+                m_commands.contextChanged();
+            });
+
     // Read once the connection is up, and again whenever the schema is
     // refreshed -- the same moment a user would expect a table they just
     // created to start being offered.

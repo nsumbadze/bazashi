@@ -105,6 +105,15 @@ signals:
 
     void openFailed(bazashi::core::Error error);
     void closed();
+
+    /// The link went away while the session was up.
+    ///
+    /// Distinct from closed(), which is this application shutting the session
+    /// down, and from openFailed(), which is never having got one. A session
+    /// that has been torn down still *looks* usable to anything holding a
+    /// pointer to it, so the loss has to be announced rather than discovered
+    /// by the next statement.
+    void lost(bazashi::core::Error error);
     void stateChanged(bazashi::db::pg::PgSession::State state);
 
 private:
