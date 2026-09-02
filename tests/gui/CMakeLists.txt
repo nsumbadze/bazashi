@@ -4,6 +4,14 @@ bazashi_add_test(NAME tst_mainwindow LABEL gui
     SOURCES tst_mainwindow.cpp
     LIBS bazashi_ui bazashi_branding)
 
+# No server: the manager's job is the lifecycle -- announce, hold, forget --
+# and the connection it holds never has to reach anything for that to be
+# testable. Removal used to have no test at all, which is how a cached
+# completion catalog outlived the connection it was keyed by.
+bazashi_add_test(NAME tst_connectionmanager LABEL gui
+    SOURCES tst_connectionmanager.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+
 bazashi_add_test(NAME tst_resulttablemodel LABEL gui
     SOURCES tst_resulttablemodel.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)
