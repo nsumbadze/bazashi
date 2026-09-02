@@ -32,6 +32,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
+#include "ui/DataActions.h"
 #include "ui/DatabasePicker.h"
 #include "ui/DialogRunner.h"
 #include "ui/DumpDialog.h"
@@ -98,6 +99,19 @@ MainWindow::MainWindow(QWidget* parent)
     m_tabs->tabBar()->setExpanding(false);
     m_tabs->tabBar()->setElideMode(Qt::ElideRight);
     m_tabs->tabBar()->setUsesScrollButtons(true);
+
+    m_data = new DataActions(*m_tabs, *statusBar(), *this);
+    connect(m_data, &DataActions::relationsChanged, this, [this](app::Connection* connection) {
+        // The rows are in the table now, so anything showing that table is out
+        // of date until it reads again.
+        for (int index = 0; index < m_tabs->count(); ++index) {
+            if (auto* table = qobject_cast<TableTab*>(m_tabs->widget(index));
+                table != nullptr && table->connection() == connection) {
+                table->refresh();
+            }
+        }
+        m_commands.contextChanged();
+    });
 
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int index) {
         QWidget* widget = m_tabs->widget(index);
@@ -295,7 +309,12 @@ void MainWindow::registerCommands() {
                            .defaultShortcut = QStringLiteral("Ctrl+Shift+D"),
                            .alternateShortcuts = {},
                            .isEnabled = [this] { return selectedConnection() != nullptr; },
-                           .invoke = [this] { dumpSelectedDatabase(); }});
+                           .invoke =
+                               [this] {
+                                   if (app::Connection* connection = selectedConnection()) {
+                                       m_data->dump(*connection);
+                                   }
+                               }});
 
     m_commands.add(Command{.id = QStringLiteral("data.restore"),
                            .title = tr("Restore a dump\u2026"),
@@ -307,7 +326,12 @@ void MainWindow::registerCommands() {
                                    const app::Connection* connection = selectedConnection();
                                    return connection != nullptr && !connection->config().readOnly;
                                },
-                           .invoke = [this] { restoreIntoSelectedDatabase(); }});
+                           .invoke =
+                               [this] {
+                                   if (app::Connection* connection = selectedConnection()) {
+                                       m_data->restore(*connection);
+                                   }
+                               }});
 
     m_commands.add(Command{.id = QStringLiteral("connection.remove"),
                            .title = tr("Remove connection…"),
@@ -363,10 +387,10 @@ void MainWindow::registerCommands() {
                                    // still a result worth writing out, and an
                                    // empty CSV with a header is the honest
                                    // record of it.
-                                   const ResultTableModel* model = currentResultModel();
+                                   const ResultTableModel* model = m_data->currentResultModel();
                                    return model != nullptr && model->columnCount() > 0;
                                },
-                           .invoke = [this] { exportCurrentResult(); }});
+                           .invoke = [this] { m_data->exportResult(); }});
 
     // F1 is the desktop convention and Ctrl+/ the editor one. "?" is what
     // anyone coming from vim will press, but it is not registered here: a
@@ -407,9 +431,14 @@ void MainWindow::registerCommands() {
                                [this] {
                                    const app::Connection* connection = selectedConnection();
                                    return connection != nullptr && connection->isOpen() &&
-                                          !targetRelation().relation.isEmpty();
+                                          !selectedRelation().relation.isEmpty();
                                },
-                           .invoke = [this] { showRelationStructure(); }});
+                           .invoke =
+                               [this] {
+                                   if (app::Connection* connection = selectedConnection()) {
+                                       m_data->showStructure(*connection, selectedRelation());
+                                   }
+                               }});
 
     m_commands.add(Command{.id = QStringLiteral("data.import"),
                            .title = tr("Import CSV\u2026"),
@@ -422,9 +451,14 @@ void MainWindow::registerCommands() {
                                    return connection != nullptr && connection->isOpen() &&
                                           !connection->config().readOnly &&
                                           !connection->isImporting() &&
-                                          !targetRelation().relation.isEmpty();
+                                          !selectedRelation().relation.isEmpty();
                                },
-                           .invoke = [this] { importIntoSelectedRelation(); }});
+                           .invoke =
+                               [this] {
+                                   if (app::Connection* connection = selectedConnection()) {
+                                       m_data->importInto(*connection, selectedRelation());
+                                   }
+                               }});
 
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
@@ -670,7 +704,7 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
         // The command reads the tab in front, so bring this one there first
         // rather than exporting whatever happened to be current.
         m_tabs->setCurrentWidget(tab);
-        exportCurrentResult();
+        m_data->exportResult();
     });
 
     connect(tab,
@@ -878,190 +912,6 @@ void MainWindow::previousTab() {
     m_tabs->setCurrentIndex(((m_tabs->currentIndex() - 1) + count) % count);
 }
 
-ResultTableModel* MainWindow::currentResultModel() const {
-    QWidget* widget = m_tabs->currentWidget();
-    if (auto* query = qobject_cast<QueryTab*>(widget)) {
-        return query->resultModel();
-    }
-    if (auto* table = qobject_cast<TableTab*>(widget)) {
-        return table->resultModel();
-    }
-    return nullptr;
-}
-
-void MainWindow::exportCurrentResult() {
-    ResultTableModel* model = currentResultModel();
-    if (model == nullptr || model->columnCount() == 0) {
-        return;
-    }
-
-    ExportSubject subject;
-    subject.rowsLoaded = model->rowCount();
-    subject.complete = model->isFinished();
-    subject.pendingEdits = model->pendingCount();
-    subject.baseName = QStringLiteral("query-result");
-    for (const db::ColumnMeta& column : model->columns()) {
-        subject.columnNames.append(column.name);
-    }
-
-    // A browse tab knows which relation the rows came from, so it can offer
-    // SQL INSERTs that name it, and it can read the whole thing again. A
-    // console cannot: its rows may come from a join, and guessing a table
-    // there would produce a file that inserts into the wrong place.
-    auto* table = qobject_cast<TableTab*>(m_tabs->currentWidget());
-    if (table != nullptr) {
-        subject.qualifiedTable =
-            app::Connection::quotedTableName(table->query().schema, table->query().relation);
-        subject.baseName = table->query().relation;
-        subject.totalRows = table->totalRows();
-    }
-
-    ExportDialog dialog(subject, this);
-    if (runDialog(dialog) != QDialog::Accepted) {
-        return;
-    }
-
-    const QString path = dialog.filePath();
-
-    if (dialog.exportsWholeTable() && table != nullptr && table->connection() != nullptr) {
-        exportWholeTable(*table, path, dialog.options());
-        return;
-    }
-    const ExportOutcome outcome = exportResult(*model, path, dialog.options());
-    if (!outcome.ok) {
-        QMessageBox::warning(
-            this, tr("Export failed"), tr("%1 was not written.\n\n%2").arg(path, outcome.error));
-        return;
-    }
-    if (!outcome.warning.isEmpty()) {
-        QMessageBox::warning(this, tr("Exported"), outcome.warning);
-    }
-    statusBar()->showMessage(
-        tr("Wrote %n row(s) to %1", nullptr, static_cast<int>(outcome.rows)).arg(path), 6000);
-}
-
-db::TableQuery MainWindow::targetRelation() const {
-    db::TableQuery target;
-    if (auto* table = qobject_cast<TableTab*>(m_tabs->currentWidget())) {
-        target.schema = table->query().schema;
-        target.relation = table->query().relation;
-        return target;
-    }
-    const SchemaTreeModel::RelationRef ref =
-        m_schemaModel->relationForIndex(m_sidebar->view()->currentIndex());
-    target.schema = ref.schema;
-    target.relation = ref.relation;
-    return target;
-}
-
-void MainWindow::exportWholeTable(TableTab& tab,
-                                  const QString& path,
-                                  const db::ExportOptions& options) {
-    app::Connection* connection = tab.connection();
-
-    // The tab's own filters and sort, without its paging: what the user is
-    // looking at, all of it. Re-running the page query with a huge LIMIT would
-    // have the same effect and a worse failure mode on a table that grows
-    // between the count and the read.
-    db::TableQuery query = tab.query();
-    query.offset = 0;
-    query.limit = 0;
-
-    const db::BoundStatement statement = app::Connection::selectAllStatement(query);
-    const quint64 execution = connection->executeBound(statement.sql, statement.parameters);
-
-    auto* streaming = new StreamingExport(*connection, execution, path, options, this);
-    connect(streaming, &StreamingExport::progress, this, [this, path](quint64 rows) {
-        statusBar()->showMessage(tr("Exporting to %1 — %L2 rows…").arg(path).arg(rows));
-    });
-    connect(streaming, &StreamingExport::finished, this, [this](quint64 rows, const QString& file) {
-        statusBar()->showMessage(tr("Wrote %L1 rows to %2.").arg(rows).arg(file), 8000);
-    });
-    connect(streaming, &StreamingExport::failed, this, [this, path](const QString& message) {
-        statusBar()->clearMessage();
-        QMessageBox::warning(
-            this, tr("Export failed"), tr("%1 was not written.\n\n%2").arg(path, message));
-    });
-
-    statusBar()->showMessage(tr("Exporting to %1…").arg(path));
-}
-
-void MainWindow::importIntoSelectedRelation() {
-    app::Connection* connection = selectedConnection();
-    const db::TableQuery target = targetRelation();
-    if (connection == nullptr || !connection->isOpen() || target.relation.isEmpty()) {
-        return;
-    }
-
-    ImportDialog dialog(*connection, target.schema, target.relation, this);
-    if (runDialog(dialog) != QDialog::Accepted) {
-        return;
-    }
-
-    std::shared_ptr<db::ImportSource> source = dialog.buildSource();
-    if (source == nullptr) {
-        QMessageBox::warning(
-            this, tr("Import failed"), tr("%1 could not be opened.").arg(dialog.filePath()));
-        return;
-    }
-
-    const db::ImportTarget importTarget = dialog.target();
-    const QString label = QStringLiteral("%1.%2").arg(importTarget.schema, importTarget.relation);
-
-    // Reported through the status bar rather than a modal progress box: the
-    // import runs on the connection's own thread, and blocking the interface
-    // to watch it would stop the user cancelling anything else.
-    auto* progress = new QMetaObject::Connection;
-    *progress =
-        connect(connection, &app::Connection::importProgress, this, [this, label](qint64 rows) {
-            statusBar()->showMessage(tr("Importing into %1 — %L2 rows…").arg(label).arg(rows));
-        });
-
-    const auto finish = [this, connection, progress] {
-        disconnect(*progress);
-        delete progress;
-        m_commands.contextChanged();
-        // The rows are in the table now, so anything showing that table is
-        // out of date until it reads again.
-        for (int index = 0; index < m_tabs->count(); ++index) {
-            if (auto* table = qobject_cast<TableTab*>(m_tabs->widget(index));
-                table != nullptr && table->connection() == connection) {
-                table->refresh();
-            }
-        }
-    };
-
-    connect(
-        connection,
-        &app::Connection::importFinished,
-        this,
-        [this, label, finish](qint64 rows) {
-            finish();
-            statusBar()->showMessage(tr("Imported %L1 rows into %2.").arg(rows).arg(label), 8000);
-        },
-        Qt::SingleShotConnection);
-
-    connect(
-        connection,
-        &app::Connection::importFailed,
-        this,
-        [this, finish](const core::Error& error) {
-            finish();
-            statusBar()->clearMessage();
-            QMessageBox::warning(this,
-                                 tr("Nothing was imported"),
-                                 error.nextAction().isEmpty()
-                                     ? error.message()
-                                     : tr("%1\n\n%2").arg(error.message(), error.nextAction()));
-        },
-        Qt::SingleShotConnection);
-
-    if (!connection->importRows(importTarget, std::move(source))) {
-        finish();
-    }
-    m_commands.contextChanged();
-}
-
 void MainWindow::installCloseButton(int index) {
     if (index < 0 || index >= m_tabs->count()) {
         return;
@@ -1092,40 +942,6 @@ void MainWindow::installCloseButton(int index) {
     });
 
     m_tabs->tabBar()->setTabButton(index, QTabBar::RightSide, close);
-}
-
-void MainWindow::dumpSelectedDatabase() {
-    app::Connection* connection = selectedConnection();
-    if (connection == nullptr) {
-        return;
-    }
-    DumpDialog dialog(
-        connection->config(), passwordFor(connection->config()), DumpDialog::Mode::Dump, this);
-    static_cast<void>(runDialog(dialog));
-}
-
-void MainWindow::restoreIntoSelectedDatabase() {
-    app::Connection* connection = selectedConnection();
-    if (connection == nullptr) {
-        return;
-    }
-
-    // Restoring writes to every table in the database, so it asks once and
-    // says which database -- the name is the thing people get wrong when two
-    // connections differ only by it.
-    if (QMessageBox::question(
-            this,
-            tr("Restore into %1?").arg(connection->config().database),
-            tr("A restore writes over the objects in %1 on %2.\n\nThere is no undo.")
-                .arg(connection->config().database, connection->config().displayTarget()),
-            QMessageBox::Yes | QMessageBox::No,
-            QMessageBox::No) != QMessageBox::Yes) {
-        return;
-    }
-
-    DumpDialog dialog(
-        connection->config(), passwordFor(connection->config()), DumpDialog::Mode::Restore, this);
-    static_cast<void>(runDialog(dialog));
 }
 
 void MainWindow::showHistory() {
@@ -1232,14 +1048,12 @@ void MainWindow::chooseSchemas() {
     }
 }
 
-void MainWindow::showRelationStructure() {
-    app::Connection* connection = selectedConnection();
-    const db::TableQuery target = targetRelation();
-    if (connection == nullptr || !connection->isOpen() || target.relation.isEmpty()) {
-        return;
-    }
-    StructureDialog dialog(*connection, target.schema, target.relation, this);
-    static_cast<void>(runDialog(dialog));
+db::TableQuery MainWindow::selectedRelation() const {
+    const SchemaTreeModel::RelationRef ref = m_sidebar->selectedRelation();
+    db::TableQuery target;
+    target.schema = ref.schema;
+    target.relation = ref.relation;
+    return m_data->relationInFront(target);
 }
 
 void MainWindow::showSidebarMenu(const QPoint& position) {
@@ -1740,7 +1554,7 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
 
     connect(tab, &QueryTab::exportRequested, this, [this, tab] {
         m_tabs->setCurrentWidget(tab);
-        exportCurrentResult();
+        m_data->exportResult();
     });
 
     m_tabs->setCurrentIndex(index);

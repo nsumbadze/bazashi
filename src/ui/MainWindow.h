@@ -33,6 +33,7 @@ class Connection;
 namespace bazashi::ui {
 
 class CommandPalette;
+class DataActions;
 class ConnectionDialog;
 class DatabasePicker;
 class EmptyState;
@@ -126,26 +127,12 @@ public slots:
     void openMoreDatabases();
     /// Chooses which of the server's schemas the sidebar lists.
     void chooseSchemas();
-    /// Shows the columns, indexes and constraints of the selected relation.
-    void showRelationStructure();
     void showCommandPalette();
     void showSettings();
     /// Every key the application answers to, on one page.
     void showShortcuts();
     /// What was run, and when.
     void showHistory();
-    /// Writes the current tab's loaded rows to a file.
-    void exportCurrentResult();
-    /// Reads a CSV file into the relation the user is pointing at.
-    void importIntoSelectedRelation();
-    /// Reads a relation again, in full, straight into a file. Nothing is held
-    /// in memory beyond one chunk, which is what makes it offerable on a table
-    /// far larger than the grid could show.
-    void exportWholeTable(TableTab& tab, const QString& path, const db::ExportOptions& options);
-    /// Writes the selected connection's whole database with pg_dump.
-    void dumpSelectedDatabase();
-    /// Restores a dump into the selected connection's database.
-    void restoreIntoSelectedDatabase();
     /// Browses the relation selected in the sidebar.
     void browseSelectedRelation();
     void closeCurrentTab();
@@ -171,11 +158,9 @@ private:
     void updateHeader();
     /// The connection of whichever tab is in front, of either kind.
     [[nodiscard]] app::Connection* currentTabConnection() const;
-    /// The result model of whichever tab is in front, of either kind.
-    [[nodiscard]] ResultTableModel* currentResultModel() const;
-    /// The relation the user is acting on: the browse tab in front first, then
-    /// the sidebar selection. Empty schema when there is neither.
-    [[nodiscard]] db::TableQuery targetRelation() const;
+    /// The relation being acted on: the browse tab in front, else whatever the
+    /// sidebar has selected.
+    [[nodiscard]] db::TableQuery selectedRelation() const;
     /// Pushes the preferences that change how things look into the theme.
     void applySettings();
     [[nodiscard]] QString tabLabelFor(const app::Connection* connection) const;
@@ -201,6 +186,7 @@ private:
     void updateEmptyState();
 
     QSplitter* m_splitter = nullptr;
+    DataActions* m_data = nullptr;
     Sidebar* m_sidebar = nullptr;
     /// The panel's model, cached because half the window asks it questions.
     SchemaTreeModel* m_schemaModel = nullptr;

@@ -285,3 +285,8 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   loop, and **swallows** the outside click so dismissing never also presses
   whatever was under the pointer. `QMessageBox` keeps `exec()`: a confirmation
   is exactly the thing that must not vanish on a stray click.
+
+- Anything a command's `isEnabled` touches must exist before
+  `registerCommands()` runs. Enablement is re-evaluated during construction, so
+  a member created after that call is null when the first command asks — which
+  is a segfault in seven test binaries, not a warning.
