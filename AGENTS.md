@@ -277,6 +277,18 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   unconditional `echo ok` and reported a clean build while the `-Werror` job
   had been failing for two commits.
 
+  Do not pipe it either. `./tools/check.sh | tail -20` reports *tail's* exit
+  status, which is always zero, so a failing gate reads as a pass unless you
+  happen to notice the summary line. Redirect to a file and read the file.
+
+- CI runs clang-tidy 18 (Ubuntu 24.04); this machine has 22. `clang-analyzer-*`
+  is enabled by *default* — a `.clang-tidy` `Checks:` list adds to clang-tidy's
+  defaults rather than replacing them — and its check set and false positives
+  move between releases. "Clean locally" therefore does not imply "clean on
+  CI". When a tidy warning only appears on one version, disable the check by
+  name with the reason, the way the other entries in `.clang-tidy` are, rather
+  than scattering NOLINT.
+
 - Dialogs are shown with `ui::runDialog`, never `QDialog::exec()`. `exec()`
   makes a dialog application-modal, and Qt discards mouse events for a window a
   modal blocks *before* any application event filter sees them — measured: with
