@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "app/Connection.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -227,7 +228,7 @@ void ImportDialog::rebuildMapping() {
         const app::ColumnInfo& column = m_columns.at(row);
         auto* name = new QTableWidgetItem(column.isPrimaryKey ? tr("%1  (key)").arg(column.name)
                                                               : column.name);
-        name->setToolTip(column.type);
+        name->setToolTip(escapeForTooltip(column.type));
         m_map->setItem(row, 0, name);
 
         auto* choice = new QComboBox(m_map);

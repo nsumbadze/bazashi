@@ -8,6 +8,7 @@
 
 #include "app/CommandRegistry.h"
 #include "ui/ConnectionIcons.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -51,12 +52,14 @@ HeaderBar::HeaderBar(app::CommandRegistry& commands, QWidget* parent)
     m_icon->setObjectName(QStringLiteral("headerIcon"));
 
     m_name = new QLabel(this);
+    makePlain(m_name);
     m_name->setObjectName(QStringLiteral("headerName"));
 
     m_environment = new QLabel(this);
     m_environment->setObjectName(QStringLiteral("headerEnvironment"));
 
     m_target = new QLabel(this);
+    makePlain(m_target);
     m_target->setObjectName(QStringLiteral("headerTarget"));
 
     layout->addWidget(m_icon);

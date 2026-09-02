@@ -290,3 +290,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   `registerCommands()` runs. Enablement is re-evaluated during construction, so
   a member created after that call is null when the first command asks — which
   is a segfault in seven test binaries, not a warning.
+
+- Text from the server is never handed to Qt as-is. Qt's default text format is
+  `Qt::AutoText` and tooltips are always rich text, so a table comment or an
+  error message containing `<img src="http://elsewhere/x">` makes the client
+  fetch it — the same defect as "XSS via a rogue server version string" in
+  other clients, minus the browser. Labels get `ui::makePlain`, tooltips get
+  `ui::escapeForTooltip`. `tst_servertext` fails if either is dropped.

@@ -12,6 +12,7 @@
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
 #include "ui/ConnectionIcons.h"
+#include "ui/PlainText.h"
 #include "ui/SchemaTreeDelegate.h"
 #include "ui/Theme.h"
 
@@ -546,11 +547,15 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         return node->name;
 
     case Qt::ToolTipRole: {
+        // Escaped on the way out. Every name and type here came from the
+        // server, a tooltip is always rich text, and a table called
+        // `<img src="http://elsewhere/x">` would otherwise make the client
+        // fetch it. See ui::escapeForTooltip.
         switch (node->kind) {
         case NodeKind::Connection:
-            return node->detail;
+            return escapeForTooltip(node->detail);
         case NodeKind::Relation:
-            return QStringLiteral("%1 — %2").arg(node->name, node->detail);
+            return escapeForTooltip(QStringLiteral("%1 — %2").arg(node->name, node->detail));
         case NodeKind::Column: {
             QStringList parts{node->detail};
             if (node->isPrimaryKey) {
@@ -559,7 +564,7 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
             if (node->notNull) {
                 parts << QStringLiteral("not null");
             }
-            return parts.join(QStringLiteral(", "));
+            return escapeForTooltip(parts.join(QStringLiteral(", ")));
         }
         default:
             return {};

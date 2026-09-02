@@ -17,6 +17,7 @@ add_library(bazashi_ui STATIC
     HistoryDialog.cpp
     ImportDialog.cpp
     PlanView.cpp
+    PlainText.cpp
     QueryTab.cpp
     ResultGrid.cpp
     ResultTableModel.cpp

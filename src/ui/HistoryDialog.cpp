@@ -12,6 +12,7 @@
 #include <QVBoxLayout>
 
 #include "app/Settings.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -111,7 +112,7 @@ void HistoryDialog::rebuild() {
         // One line in the list, the whole thing in the tooltip and on accept:
         // a statement that wraps over six rows makes the list unreadable.
         item->setText(0, entry.statement.simplified());
-        item->setToolTip(0, entry.statement);
+        item->setToolTip(0, escapeForTooltip(entry.statement));
         item->setData(0, Qt::UserRole, entry.statement);
         item->setText(1, entry.connectionName);
         item->setText(2, entry.ranAt);

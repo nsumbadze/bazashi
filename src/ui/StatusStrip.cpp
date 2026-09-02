@@ -6,6 +6,7 @@
 #include <QLocale>
 #include <QMouseEvent>
 
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -40,7 +41,9 @@ StatusStrip::StatusStrip(QWidget* parent)
     m_state = new QLabel(this);
     m_timings = new QLabel(this);
     m_rows = new QLabel(this);
+    makePlain(m_rows);
     m_message = new QLabel(this);
+    makePlain(m_message);
     m_message->setTextInteractionFlags(Qt::TextSelectableByMouse);
     // Clicking an error message moves the caret to the position the server
     // reported. Errors that carry a position are the ones worth clicking, and
@@ -117,7 +120,7 @@ void StatusStrip::applyTheme() {
 void StatusStrip::setMessage(const QString& text, const QColor& color) {
     m_message->setText(text);
     m_message->setStyleSheet(QStringLiteral("color: %1;").arg(color.name()));
-    m_message->setToolTip(text);
+    m_message->setToolTip(escapeForTooltip(text));
 }
 
 void StatusStrip::showIdle() {

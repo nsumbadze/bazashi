@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "app/Connection.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -46,6 +47,7 @@ StructureDialog::StructureDialog(app::Connection& connection,
     m_tree->header()->setSectionResizeMode(2, QHeaderView::Stretch);
 
     m_status = new QLabel(tr("Reading…"), this);
+    makePlain(m_status);
     m_status->setWordWrap(true);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -147,6 +149,7 @@ void StructureDialog::rebuild() {
         item->setText(0, row.value(0));
         item->setText(1, row.value(1));
         item->setText(2, row.value(2));
+        item->setToolTip(2, escapeForTooltip(row.value(2)));
     }
 
     QTreeWidgetItem* constraints =

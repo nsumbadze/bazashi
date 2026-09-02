@@ -17,6 +17,7 @@
 
 #include <utility>
 
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -92,6 +93,7 @@ DumpDialog::DumpDialog(const db::ConnectionConfig& config,
     // glance whether it is what they meant -- and can repeat it from a shell.
     // The password is not in it, which is the point of the PGPASSFILE.
     m_command = new QLabel(this);
+    makePlain(m_command);
     m_command->setWordWrap(true);
     m_command->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_command->setObjectName(QStringLiteral("commandPreview"));
@@ -102,6 +104,7 @@ DumpDialog::DumpDialog(const db::ConnectionConfig& config,
     m_log->setPlaceholderText(tr("pg_dump writes its progress here."));
 
     m_status = new QLabel(this);
+    makePlain(m_status);
     m_status->setWordWrap(true);
 
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);

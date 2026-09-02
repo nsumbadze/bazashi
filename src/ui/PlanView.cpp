@@ -8,6 +8,7 @@
 
 #include <functional>
 
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -35,6 +36,7 @@ PlanView::PlanView(QWidget* parent)
     m_tree->header()->setStretchLastSection(false);
 
     m_summary = new QLabel(this);
+    makePlain(m_summary);
     m_summary->setObjectName(QStringLiteral("browseStatus"));
     m_summary->setWordWrap(true);
 

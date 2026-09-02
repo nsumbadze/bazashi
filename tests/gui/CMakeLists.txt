@@ -86,3 +86,7 @@ bazashi_add_test(NAME tst_completionui LABEL integration
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 target_include_directories(tst_completionui PRIVATE "${CMAKE_SOURCE_DIR}/tests/integration")
 set_property(TEST tst_completionui APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+bazashi_add_test(NAME tst_servertext LABEL gui
+    SOURCES tst_servertext.cpp
+    LIBS bazashi_ui bazashi_db bazashi_core)

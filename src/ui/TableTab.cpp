@@ -26,6 +26,7 @@
 #include "app/SchemaCatalog.h"
 #include "ui/DialogRunner.h"
 #include "ui/ExportRunner.h"
+#include "ui/PlainText.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/Theme.h"
@@ -71,9 +72,11 @@ TableTab::TableTab(app::Connection* connection,
     m_query.relation = relation;
 
     m_title = new QLabel(QStringLiteral("%1.%2").arg(schema, relation), this);
+    makePlain(m_title);
     m_title->setObjectName(QStringLiteral("browseTitle"));
 
     m_paging = new QLabel(this);
+    makePlain(m_paging);
     m_paging->setObjectName(QStringLiteral("browsePaging"));
 
     // Per tab, not per application: how many rows are worth loading depends on
@@ -127,6 +130,7 @@ TableTab::TableTab(app::Connection* connection,
     });
 
     m_status = new QLabel(this);
+    makePlain(m_status);
     m_status->setObjectName(QStringLiteral("browseStatus"));
 
     // Only present when there is something unsaved. A permanent bar with
@@ -134,6 +138,7 @@ TableTab::TableTab(app::Connection* connection,
     m_editBar = new QWidget(this);
     m_editBar->setObjectName(QStringLiteral("browseEditBar"));
     m_editSummary = new QLabel(m_editBar);
+    makePlain(m_editSummary);
     m_editPreview = new QPushButton(tr("Preview SQL"), m_editBar);
     m_editApply = new QPushButton(tr("Apply"), m_editBar);
     m_editDiscard = new QPushButton(tr("Discard"), m_editBar);
@@ -200,6 +205,7 @@ void TableTab::buildFilterBar(QVBoxLayout* layout) {
     m_filterApply = new QPushButton(tr("Filter"), this);
     m_filterClear = new QPushButton(tr("Clear"), this);
     m_activeFilters = new QLabel(this);
+    makePlain(m_activeFilters);
     m_activeFilters->setObjectName(QStringLiteral("browseFilters"));
 
     // A value box for an operator that takes no value is a box that does
