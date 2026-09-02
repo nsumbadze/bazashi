@@ -297,3 +297,8 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   fetch it — the same defect as "XSS via a rogue server version string" in
   other clients, minus the browser. Labels get `ui::makePlain`, tooltips get
   `ui::escapeForTooltip`. `tst_servertext` fails if either is dropped.
+
+- Commit messages are Conventional Commits: `type(scope): subject`. Types:
+  feat, fix, refactor, perf, test, docs, build, chore. Scopes are the layer or
+  area: db, app, ui, core, build, security. Subject only — no body, no
+  trailers, under about 72 characters.
