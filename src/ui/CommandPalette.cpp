@@ -394,15 +394,30 @@ void CommandPalette::moveSelection(int delta) {
 
     for (int remaining = qAbs(delta); remaining > 0; --remaining) {
         int candidate = row + step;
-        // Disabled commands are shown but cannot be run, so navigation walks
-        // past them rather than landing on one.
-        while (candidate >= 0 && candidate < count &&
-               !m_list->item(candidate)->data(kEnabledRole).toBool()) {
+
+        // Wraps at the ends: Up on the first row goes to the last. A list you
+        // can only leave by turning round is one people scroll past twice.
+        //
+        // Bounded by the row count rather than by "keep going until something
+        // selectable turns up". Disabled commands are shown but unselectable,
+        // and with none of them selectable an unbounded search wraps for ever
+        // -- which is exactly how this navigation took the process down before.
+        int examined = 0;
+        while (examined < count) {
+            if (candidate < 0) {
+                candidate = count - 1;
+            } else if (candidate >= count) {
+                candidate = 0;
+            }
+            if (m_list->item(candidate)->data(kEnabledRole).toBool()) {
+                break;
+            }
             candidate += step;
+            ++examined;
         }
-        if (candidate < 0 || candidate >= count) {
-            // At the end. Stopping is the whole point: there is nothing above
-            // the first row, and pretending otherwise is what crashed.
+        if (examined >= count) {
+            // Nothing in the whole list can be selected. Leaving the highlight
+            // where it is is the only honest answer.
             break;
         }
         row = candidate;

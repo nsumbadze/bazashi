@@ -7,6 +7,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QFontDatabase>
 #include <QImage>
 #include <QKeyEvent>
@@ -26,6 +27,7 @@
 #include "ui/QueryTab.h"
 #include "ui/ShortcutHelp.h"
 #include "ui/Theme.h"
+#include "ui/WrapAround.h"
 
 using bazashi::app::Command;
 using bazashi::app::CommandCategory;
@@ -86,6 +88,8 @@ private slots:
     void arrowKeysAtTheEndsOfTheListDoNotCrash();
     void theKeyReferenceListsEveryCommandAndNoneItDoesNotHave();
     void noTwoCommandsClaimTheSameKey();
+    void arrowKeysWrapAtTheEnds();
+    void comboBoxesWrapAtTheEndsToo();
 };
 
 void TestCommandPalette::init() {
@@ -554,6 +558,58 @@ void TestCommandPalette::noTwoCommandsClaimTheSameKey() {
             claimed.insert(normalised, command.id);
         }
     }
+}
+
+void TestCommandPalette::arrowKeysWrapAtTheEnds() {
+    // Up on the first row goes to the last. A list you can only leave by
+    // turning round is one people scroll past twice looking for the end.
+    bazashi::ui::MainWindow window;
+    QVERIFY(window.commands().invoke(QStringLiteral("view.commandPalette")));
+    bazashi::ui::CommandPalette* palette = window.commandPalette();
+    QVERIFY(palette != nullptr);
+
+    const QStringList visible = palette->visibleCommandIds();
+    QVERIFY2(visible.size() > 2, "the palette needs a few rows for this to mean anything");
+
+    const QString first = palette->currentCommandId();
+    QVERIFY(!first.isEmpty());
+
+    // Up from the first row lands somewhere else -- the last selectable one.
+    QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+    QApplication::sendEvent(palette, &up);
+    const QString wrapped = palette->currentCommandId();
+    QVERIFY2(wrapped != first,
+             qPrintable(QStringLiteral("Up on the first row stayed on %1").arg(first)));
+
+    // And Down from there comes back to where it started.
+    QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    QApplication::sendEvent(palette, &down);
+    QCOMPARE(palette->currentCommandId(), first);
+}
+
+void TestCommandPalette::comboBoxesWrapAtTheEndsToo() {
+    // The same expectation, in the theme picker and everywhere else. Installed
+    // on the application rather than on each combo, so this checks the filter
+    // that every combo box actually gets.
+    bazashi::ui::installComboWrapAround(*QApplication::instance());
+
+    QComboBox combo;
+    combo.addItems({QStringLiteral("one"), QStringLiteral("two"), QStringLiteral("three")});
+    combo.setCurrentIndex(0);
+
+    QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+    QApplication::sendEvent(&combo, &up);
+    QCOMPARE(combo.currentIndex(), 2);
+
+    QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    QApplication::sendEvent(&combo, &down);
+    QCOMPARE(combo.currentIndex(), 0);
+
+    // In the middle Qt's own handling is left alone: taking the key there
+    // would break separators and type-ahead.
+    combo.setCurrentIndex(1);
+    QApplication::sendEvent(&combo, &down);
+    QCOMPARE(combo.currentIndex(), 2);
 }
 
 int main(int argc, char** argv) {

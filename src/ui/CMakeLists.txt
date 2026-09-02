@@ -32,6 +32,7 @@ add_library(bazashi_ui STATIC
     StructureDialog.cpp
     TableTab.cpp
     Theme.cpp
+    WrapAround.cpp
 )
 
 target_include_directories(bazashi_ui PUBLIC "${CMAKE_SOURCE_DIR}/src")

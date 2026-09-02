@@ -4,6 +4,7 @@
 #include "bazashi/branding.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
+#include "ui/WrapAround.h"
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
@@ -20,6 +21,9 @@ int main(int argc, char** argv) {
     // The theme is applied before the first widget is shown, so nothing ever
     // flashes in the default Qt palette on the way in.
     bazashi::ui::ThemeManager::shared().apply();
+    // Arrow keys wrap at the ends of a combo box. Installed here, once, rather
+    // than at each construction site -- which the next combo box forgets.
+    bazashi::ui::installComboWrapAround(app);
     bazashi::ui::ThemeManager::shared().startWatching();
 
     bazashi::ui::MainWindow window;
