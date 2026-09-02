@@ -684,6 +684,11 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
     const db::ConnectionConfig& config = connection->config();
     const int index = m_tabs->addTab(tab, QStringLiteral("%1.%2").arg(schema, relation));
     installCloseButton(index);
+    m_tabs->setTabToolTip(
+        index,
+        QStringLiteral("%1.%2\n%3\n%4")
+            .arg(
+                schema, relation, connection->config().name, connection->config().displayTarget()));
     m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
     m_tabs->setTabIcon(
         index, icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment)));
@@ -1470,7 +1475,17 @@ QString MainWindow::tabLabelFor(const app::Connection* connection) const {
         }
     }
 
-    const QString base = connection != nullptr ? connection->config().name : tr("No connection");
+    if (connection == nullptr) {
+        return QStringLiteral("%1 %2").arg(tr("No connection")).arg(existing + 1);
+    }
+
+    // The database, not the connection name. Every database opened on one
+    // server is a connection of its own sharing that server's name, so two
+    // consoles on different databases were both "local postgres 1" and "local
+    // postgres 2" -- which says which tab, and nothing about which database
+    // the statement in it is going to run against.
+    const db::ConnectionConfig& config = connection->config();
+    const QString base = config.database.isEmpty() ? config.name : config.database;
     return QStringLiteral("%1 %2").arg(base).arg(existing + 1);
 }
 
@@ -1671,6 +1686,13 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
 
     const int index = m_tabs->addTab(tab, tabLabelFor(connection));
     installCloseButton(index);
+    // The whole target on hover: the label is the database, and which server
+    // it is on is the other half of the answer.
+    m_tabs->setTabToolTip(index,
+                          connection == nullptr
+                              ? tr("Not connected")
+                              : QStringLiteral("%1\n%2").arg(connection->config().name,
+                                                             connection->config().displayTarget()));
 
     if (connection != nullptr) {
         // The environment colour and the chosen icon are on the tab itself, so

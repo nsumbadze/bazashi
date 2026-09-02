@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QLineEdit>
 #include <QSignalSpy>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
@@ -53,6 +54,7 @@ private slots:
     void closeTabWorksOnABrowseTabToo();
     void theWholeTableCanBeExportedNotJustThePage();
     void theStructureViewShowsIndexesAndConstraints();
+    void tabsSayWhichDatabaseTheyRunAgainst();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -289,6 +291,51 @@ void TestBrowse::theStructureViewShowsIndexesAndConstraints() {
 
     run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_child"));
     run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_parent"));
+}
+
+void TestBrowse::tabsSayWhichDatabaseTheyRunAgainst() {
+    ui::MainWindow window;
+
+    // Two databases on one server. They are separate connections -- PostgreSQL
+    // cannot switch database on an open one -- and they share the server's
+    // name, so a tab labelled with that name says which tab and nothing about
+    // which database the statement in it will run against.
+    db::ConnectionConfig first = test::configFromDsn();
+    first.name = QStringLiteral("local postgres");
+    app::Connection* one = window.addConnection(first, test::passwordFromDsn());
+    QSignalSpy openedOne(one, &app::Connection::opened);
+    QVERIFY(test::waitForCount(openedOne, 1, 15000));
+
+    db::ConnectionConfig second = test::configFromDsn();
+    second.id = QStringLiteral("second-database");
+    second.name = QStringLiteral("local postgres");
+    second.database = QStringLiteral("postgres");
+    app::Connection* two = window.addConnection(second, test::passwordFromDsn());
+    QSignalSpy openedTwo(two, &app::Connection::opened);
+    QVERIFY(test::waitForCount(openedTwo, 1, 15000));
+
+    ui::QueryTab* onFirst = window.addQueryTab(one);
+    ui::QueryTab* onSecond = window.addQueryTab(two);
+    QVERIFY(onFirst != nullptr);
+    QVERIFY(onSecond != nullptr);
+
+    const int firstIndex = window.tabCount() - 2;
+    const int secondIndex = window.tabCount() - 1;
+    auto* tabs = window.findChild<QTabWidget*>();
+    QVERIFY(tabs != nullptr);
+
+    const QString firstLabel = tabs->tabText(firstIndex);
+    const QString secondLabel = tabs->tabText(secondIndex);
+    QVERIFY2(firstLabel != secondLabel,
+             qPrintable(QStringLiteral("both tabs are called %1").arg(firstLabel)));
+    QVERIFY2(firstLabel.contains(first.database), qPrintable(firstLabel));
+    QVERIFY2(secondLabel.contains(QStringLiteral("postgres")), qPrintable(secondLabel));
+
+    // And the server is on hover, which is the other half of the answer.
+    QVERIFY2(tabs->tabToolTip(secondIndex).contains(QStringLiteral("local postgres")),
+             qPrintable(tabs->tabToolTip(secondIndex)));
+    QVERIFY2(tabs->tabToolTip(secondIndex).contains(second.host),
+             qPrintable(tabs->tabToolTip(secondIndex)));
 }
 
 app::Connection* TestBrowse::open(ui::MainWindow& window) {
