@@ -87,6 +87,20 @@ QString nowIso() {
 /// omission to be filled in later -- credentials live in the Secret Service,
 /// and this file is meant to be safe to copy, back up and paste into a bug
 /// report.
+/// Where a connection tunnels through, when it does.
+///
+/// No SSH password column, deliberately and permanently: authentication is the
+/// agent or a key file. A password field here would be a credential this
+/// application has to store, and there is no version of that better than the
+/// agent the user already runs.
+constexpr const char* kMigration6 = R"SQL(
+ALTER TABLE connections ADD COLUMN ssh_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE connections ADD COLUMN ssh_host TEXT NOT NULL DEFAULT '';
+ALTER TABLE connections ADD COLUMN ssh_port INTEGER NOT NULL DEFAULT 22;
+ALTER TABLE connections ADD COLUMN ssh_user TEXT NOT NULL DEFAULT '';
+ALTER TABLE connections ADD COLUMN ssh_key_file TEXT NOT NULL DEFAULT '';
+)SQL";
+
 /// The statement history.
 ///
 /// Redacted before it is written, never after: a secret that reaches the file
@@ -330,6 +344,9 @@ bool WorkspaceStore::applyMigrations(QString* error) {
         case 5:
             ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration5), error);
             break;
+        case 6:
+            ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration6), error);
+            break;
         default:
             ok = false;
             if (error != nullptr) {
@@ -508,9 +525,10 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
         m_database.get(),
         QStringLiteral("INSERT INTO connections (id, name, host, port, database_name, username, "
                        "ssl_mode, environment, read_only, connect_timeout_ms, sort_order, "
-                       "created_at, icon, password_policy, visible_schemas, show_system_schemas) "
+                       "created_at, icon, password_policy, visible_schemas, show_system_schemas, "
+                       "ssh_enabled, ssh_host, ssh_port, ssh_user, ssh_key_file) "
                        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, "
-                       "?16) "
+                       "?16, ?17, ?18, ?19, ?20, ?21) "
                        "ON CONFLICT(id) DO UPDATE SET name = excluded.name, host = excluded.host, "
                        "port = excluded.port, database_name = excluded.database_name, "
                        "username = excluded.username, ssl_mode = excluded.ssl_mode, "
@@ -519,7 +537,10 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
                        "sort_order = excluded.sort_order, icon = excluded.icon, "
                        "password_policy = excluded.password_policy, "
                        "visible_schemas = excluded.visible_schemas, "
-                       "show_system_schemas = excluded.show_system_schemas"));
+                       "show_system_schemas = excluded.show_system_schemas, "
+                       "ssh_enabled = excluded.ssh_enabled, ssh_host = excluded.ssh_host, "
+                       "ssh_port = excluded.ssh_port, ssh_user = excluded.ssh_user, "
+                       "ssh_key_file = excluded.ssh_key_file"));
     if (!statement.isValid()) {
         return false;
     }
@@ -539,7 +560,12 @@ bool WorkspaceStore::saveConnection(const db::ConnectionConfig& config, int sort
         .bind(13, config.icon)
         .bind(14, QString::fromUtf8(db::toString(config.passwordPolicy)))
         .bind(15, encodeSchemaList(config.visibleSchemas))
-        .bind(16, config.showSystemSchemas);
+        .bind(16, config.showSystemSchemas)
+        .bind(17, config.sshEnabled)
+        .bind(18, config.sshHost)
+        .bind(19, config.sshPort)
+        .bind(20, config.sshUser)
+        .bind(21, config.sshKeyFile);
 
     return statement.execute();
 }
@@ -616,7 +642,8 @@ QList<db::ConnectionConfig> WorkspaceStore::connections() const {
         m_database.get(),
         QStringLiteral("SELECT id, name, host, port, database_name, username, ssl_mode, "
                        "environment, read_only, connect_timeout_ms, icon, password_policy, "
-                       "visible_schemas, show_system_schemas "
+                       "visible_schemas, show_system_schemas, ssh_enabled, ssh_host, ssh_port, "
+                       "ssh_user, ssh_key_file "
                        "FROM connections ORDER BY sort_order, name"));
     if (!statement.isValid()) {
         return result;
@@ -638,6 +665,11 @@ QList<db::ConnectionConfig> WorkspaceStore::connections() const {
         config.passwordPolicy = db::passwordPolicyFromString(statement.columnText(11));
         config.visibleSchemas = decodeSchemaList(statement.columnText(12));
         config.showSystemSchemas = statement.columnBool(13);
+        config.sshEnabled = statement.columnBool(14);
+        config.sshHost = statement.columnText(15);
+        config.sshPort = statement.columnInt(16);
+        config.sshUser = statement.columnText(17);
+        config.sshKeyFile = statement.columnText(18);
         result.append(config);
     }
     return result;

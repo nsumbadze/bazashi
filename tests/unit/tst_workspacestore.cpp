@@ -48,6 +48,7 @@ private slots:
     void theConnectionIconRoundTrips();
     void thePasswordPolicyRoundTripsAndDefaultsSafely();
     void theVisibleSchemaChoiceRoundTrips();
+    void theTunnelSettingsRoundTripAndCarryNoSecret();
     void historyIsRedactedOnTheWayInAndCanBeCleared();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
 
@@ -701,6 +702,60 @@ void TestWorkspaceStore::theVisibleSchemaChoiceRoundTrips() {
     // schema at all and leave the sidebar empty.
     QVERIFY(loaded.at(1).visibleSchemas.isEmpty());
     QVERIFY(!loaded.at(1).showSystemSchemas);
+}
+
+void TestWorkspaceStore::theTunnelSettingsRoundTripAndCarryNoSecret() {
+    WorkspaceStore store;
+    QVERIFY(store.open(path()).isUsable());
+
+    db::ConnectionConfig config;
+    config.id = QStringLiteral("tunnelled");
+    config.name = QStringLiteral("Behind a jump host");
+    config.host = QStringLiteral("db.internal");
+    config.port = 5432;
+    config.database = QStringLiteral("orders");
+    config.user = QStringLiteral("reader");
+    config.sshEnabled = true;
+    config.sshHost = QStringLiteral("jump.example");
+    config.sshPort = 2222;
+    config.sshUser = QStringLiteral("deploy");
+    config.sshKeyFile = QStringLiteral("/home/someone/.ssh/id_ed25519");
+    QVERIFY(store.saveConnection(config, 0));
+
+    const QList<db::ConnectionConfig> loaded = store.connections();
+    QCOMPARE(loaded.size(), 1);
+    QVERIFY(loaded.first().sshEnabled);
+    QCOMPARE(loaded.first().sshHost, QStringLiteral("jump.example"));
+    QCOMPARE(loaded.first().sshPort, 2222);
+    QCOMPARE(loaded.first().sshUser, QStringLiteral("deploy"));
+    QCOMPARE(loaded.first().sshKeyFile, config.sshKeyFile);
+    // The database's own address is untouched: turning the tunnel off must not
+    // require editing it back to where the server actually is.
+    QCOMPARE(loaded.first().host, QStringLiteral("db.internal"));
+
+    // And there is no SSH password column to hold one. Authentication is the
+    // agent or a key file, permanently -- a column here would be a credential
+    // this application has to store, and there is no version of that better
+    // than the agent the user already runs.
+    sqlite3* handle = nullptr;
+    QCOMPARE(sqlite3_open(path().toUtf8().constData(), &handle), SQLITE_OK);
+    sqlite3_stmt* statement = nullptr;
+    QCOMPARE(sqlite3_prepare_v2(handle, "PRAGMA table_info(connections)", -1, &statement, nullptr),
+             SQLITE_OK);
+    QStringList columns;
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        columns.append(
+            QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(statement, 1))));
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(handle);
+
+    QVERIFY2(columns.contains(QStringLiteral("ssh_host")), qPrintable(columns.join(u',')));
+    for (const QString& column : columns) {
+        QVERIFY2(!column.contains(QStringLiteral("password"), Qt::CaseInsensitive) ||
+                     column == QStringLiteral("password_policy"),
+                 qPrintable(QStringLiteral("unexpected credential column: %1").arg(column)));
+    }
 }
 
 void TestWorkspaceStore::historyIsRedactedOnTheWayInAndCanBeCleared() {

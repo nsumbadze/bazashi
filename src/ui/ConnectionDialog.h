@@ -55,6 +55,14 @@ private:
     QComboBox* m_icon = nullptr;
     QComboBox* m_passwordPolicy = nullptr;
     QCheckBox* m_readOnly = nullptr;
+
+    QCheckBox* m_sshEnabled = nullptr;
+    QLineEdit* m_sshHost = nullptr;
+    QSpinBox* m_sshPort = nullptr;
+    QLineEdit* m_sshUser = nullptr;
+    QLineEdit* m_sshKeyFile = nullptr;
+    QWidget* m_sshRows = nullptr;
+    QLabel* m_sshHint = nullptr;
     QLabel* m_environmentHint = nullptr;
     QLabel* m_readOnlyHint = nullptr;
     QLabel* m_testResult = nullptr;

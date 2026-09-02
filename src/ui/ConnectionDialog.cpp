@@ -135,6 +135,51 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     form->addRow(QString(), m_environmentHint);
     form->addRow(QString(), m_readOnly);
     form->addRow(QString(), m_readOnlyHint);
+
+    m_sshEnabled = new QCheckBox(tr("Reach the database through an SSH tunnel"), this);
+
+    m_sshHost = new QLineEdit(this);
+    m_sshHost->setPlaceholderText(tr("jump host"));
+    m_sshPort = new QSpinBox(this);
+    m_sshPort->setRange(1, 65535);
+    m_sshPort->setValue(22);
+    m_sshPort->setMaximumWidth(120);
+    m_sshUser = new QLineEdit(this);
+    m_sshUser->setPlaceholderText(tr("your account on the jump host"));
+    m_sshKeyFile = new QLineEdit(this);
+    m_sshKeyFile->setPlaceholderText(tr("leave empty to use your SSH agent"));
+
+    // Said in the dialog, because it is the question everyone asks next and
+    // because the absence of a password box is a decision, not an oversight.
+    m_sshHint =
+        new QLabel(tr("Your SSH agent, or a key file. There is no password box on purpose: a "
+                      "password on an ssh command line is readable by every account on this "
+                      "machine. Host keys are checked, so the jump host must already be in "
+                      "your known_hosts."),
+                   this);
+    m_sshHint->setWordWrap(true);
+
+    auto* sshForm = new QFormLayout;
+    sshForm->setContentsMargins(0, 0, 0, 0);
+    sshForm->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    sshForm->setHorizontalSpacing(12);
+    sshForm->setVerticalSpacing(7);
+    sshForm->addRow(tr("SSH host"), m_sshHost);
+    sshForm->addRow(tr("SSH port"), m_sshPort);
+    sshForm->addRow(tr("SSH user"), m_sshUser);
+    sshForm->addRow(tr("Key file"), m_sshKeyFile);
+    sshForm->addRow(QString(), m_sshHint);
+
+    m_sshRows = new QWidget(this);
+    m_sshRows->setLayout(sshForm);
+    m_sshRows->setVisible(false);
+    connect(m_sshEnabled, &QCheckBox::toggled, this, [this](bool on) {
+        m_sshRows->setVisible(on);
+        adjustSize();
+    });
+
+    form->addRow(QString(), m_sshEnabled);
+    form->addRow(QString(), m_sshRows);
     // An empty hint takes no space. Reserving a row for text that is not
     // there leaves a gap the user reads as a missing field.
     m_readOnlyHint->setVisible(false);
@@ -311,6 +356,12 @@ void ConnectionDialog::setConfig(const db::ConnectionConfig& config) {
     m_icon->setCurrentIndex(iconRow >= 0 ? iconRow : 0);
     refreshIconChoices();
     m_readOnly->setChecked(config.readOnly);
+    m_sshEnabled->setChecked(config.sshEnabled);
+    m_sshRows->setVisible(config.sshEnabled);
+    m_sshHost->setText(config.sshHost);
+    m_sshPort->setValue(config.sshPort);
+    m_sshUser->setText(config.sshUser);
+    m_sshKeyFile->setText(config.sshKeyFile);
     updateEnvironmentHint();
     updateReadOnlyHint();
 }
@@ -331,6 +382,11 @@ db::ConnectionConfig ConnectionDialog::config() const {
     config.passwordPolicy =
         static_cast<db::PasswordPolicy>(m_passwordPolicy->currentData().toInt());
     config.readOnly = m_readOnly->isChecked();
+    config.sshEnabled = m_sshEnabled->isChecked();
+    config.sshHost = m_sshHost->text().trimmed();
+    config.sshPort = m_sshPort->value();
+    config.sshUser = m_sshUser->text().trimmed();
+    config.sshKeyFile = m_sshKeyFile->text().trimmed();
     return config;
 }
 

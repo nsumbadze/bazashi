@@ -26,6 +26,8 @@ class PgSession;
 
 namespace bazashi::app {
 
+class SshTunnel;
+
 /// One saved connection, and the sessions it owns.
 ///
 /// Lives on the GUI thread; its sessions live on database I/O threads. Every
@@ -62,6 +64,9 @@ public:
     [[nodiscard]] int queuedCount() const noexcept { return static_cast<int>(m_queue.size()); }
     [[nodiscard]] bool isBusy() const noexcept { return m_running != 0; }
 
+    /// Opens the connection, raising an SSH tunnel first when the config asks
+    /// for one. The sessions then target the local end of the forward; the
+    /// config keeps saying where the database really is.
     void open(const QString& password);
     void close();
 
@@ -295,6 +300,9 @@ private:
     void finishExecution(quint64 executionId, const db::CommandSummary& summary);
 
     db::ConnectionConfig m_config;
+    /// Held open for as long as the connection is. Closing it drops the
+    /// forward, so a stale tunnel cannot outlive the thing that needed it.
+    std::unique_ptr<SshTunnel> m_tunnel;
     db::Capabilities m_capabilities;
 
     db::pg::PgSession* m_query = nullptr;

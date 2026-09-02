@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "app/DbIoPool.h"
+#include "app/SshTunnel.h"
 #include "db/pg/PgIdentifier.h"
 #include "db/pg/PgIntrospect.h"
 #include "db/pg/PgRowEdit.h"
@@ -154,11 +155,37 @@ void Connection::open(const QString& password) {
     m_openFailed = false;
     m_open = false;
 
+    db::ConnectionConfig target = m_config;
+    if (m_config.sshEnabled) {
+        // Raised before the sessions, and synchronously: there is nothing to
+        // connect to until the forward is up, and reporting "could not reach
+        // the database" when the real answer is "the jump host refused your
+        // key" would send the user looking in the wrong place.
+        m_tunnel = std::make_unique<SshTunnel>();
+        if (!m_tunnel->open(m_config)) {
+            const QString reason = m_tunnel->error();
+            m_tunnel.reset();
+            m_openFailed = true;
+            emit openFailed(
+                core::Error(core::ErrorKind::Connection,
+                            QObject::tr("The SSH tunnel could not be opened: %1").arg(reason))
+                    .withNextAction(
+                        QObject::tr(
+                            "Check that you can run `ssh %1` yourself, and that the host is in "
+                            "your known_hosts.")
+                            .arg(m_config.sshHost)));
+            return;
+        }
+        target = SshTunnel::throughTunnel(m_config, m_tunnel->localPort());
+    }
+
     for (db::pg::PgSession* session : {m_query, m_metadata}) {
-        const db::ConnectionConfig config = m_config;
+        // `target` is captured by value, so each session gets its own copy that
+        // outlives this function -- the lambda runs later, on the session's own
+        // thread.
         QMetaObject::invokeMethod(
             session,
-            [session, config, password] { session->open(config, password); },
+            [session, target, password] { session->open(target, password); },
             Qt::QueuedConnection);
     }
 }
@@ -185,6 +212,9 @@ void Connection::close() {
     for (db::pg::PgSession* session : {m_query, m_metadata}) {
         QMetaObject::invokeMethod(session, [session] { session->close(); }, Qt::QueuedConnection);
     }
+    // After the sessions, so nothing is still writing into a forward that has
+    // just been torn down.
+    m_tunnel.reset();
     emit closed();
 }
 

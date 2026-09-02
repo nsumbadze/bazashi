@@ -13,13 +13,14 @@ add_library(bazashi_app STATIC
     SafetyPolicy.cpp
     SchemaCatalog.cpp
     Settings.cpp
+    SshTunnel.cpp
     Sqlite.cpp
     WorkspaceStore.cpp
     SecretStore.cpp
 )
 
 target_include_directories(bazashi_app PUBLIC "${CMAKE_SOURCE_DIR}/src")
-target_link_libraries(bazashi_app PUBLIC bazashi_core bazashi_db Qt6::Core)
+target_link_libraries(bazashi_app PUBLIC bazashi_core bazashi_db Qt6::Core Qt6::Network)
 target_link_libraries(bazashi_app PRIVATE bazashi_branding SQLite::SQLite3)
 
 if(BAZASHI_WITH_LIBSECRET)

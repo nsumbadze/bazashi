@@ -100,6 +100,21 @@ struct ConnectionConfig {
     /// List pg_catalog and information_schema alongside the rest.
     bool showSystemSchemas = false;
 
+    // --- SSH tunnel --------------------------------------------------------
+    //
+    // The database is reached through a port forwarded over SSH. `host` and
+    // `port` above stay as the server sees itself -- what the tunnel forwards
+    // *to* -- so turning the tunnel off does not require editing them back.
+
+    bool sshEnabled = false;
+    QString sshHost;
+    int sshPort = 22;
+    QString sshUser;
+    /// A private key file. Empty means the agent, which is the better answer
+    /// and the default: an agent key is unlocked once and never read by this
+    /// process, and there is no passphrase for anything here to hold.
+    QString sshKeyFile;
+
     /// Enforced at the session level and re-asserted before every execution.
     /// Defence in depth, not a guarantee -- only a read-only database role is
     /// authoritative. See docs/adr/0008.

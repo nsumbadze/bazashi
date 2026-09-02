@@ -92,3 +92,7 @@ bazashi_add_test(NAME tst_formatter LABEL unit
 bazashi_add_test(NAME tst_redact LABEL unit
     SOURCES tst_redact.cpp
     LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_sshtunnel LABEL unit
+    SOURCES tst_sshtunnel.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)

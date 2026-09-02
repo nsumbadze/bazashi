@@ -302,3 +302,10 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   feat, fix, refactor, perf, test, docs, build, chore. Scopes are the layer or
   area: db, app, ui, core, build, security. Subject only — no body, no
   trailers, under about 72 characters.
+
+- The SSH tunnel shells out to OpenSSH and never negotiates on two options:
+  `StrictHostKeyChecking=yes` and `BatchMode=yes`. There is no SSH password
+  field anywhere — not in the config, not in the dialog, not in the workspace
+  schema — because argv is world-readable through `ps` and the agent already
+  solves this. `tst_sshtunnel` fails if a weakening option or the word
+  "password" appears in the arguments.

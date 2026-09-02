@@ -53,7 +53,10 @@ include(Branding)
 
 # Minimum Qt is 6.4 (Ubuntu 24.04 ships 6.4.2). Do not raise this without
 # updating docs/06-development.md and the CI matrix.
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
+# Network is not optional: app::SshTunnel uses QTcpServer to pick a free
+# loopback port and QTcpSocket to wait for the forward. Finding it only
+# inside the test block would break every build with tests turned off.
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network)
 
 # Building against a newer Qt than the declared minimum compiles code that will
 # not build for anyone on the minimum. That is not hypothetical: a
@@ -70,7 +73,7 @@ if(Qt6_VERSION VERSION_GREATER "${BAZASHI_QT_MINIMUM}.99")
         "using it.")
 endif()
 if(BAZASHI_BUILD_TESTS)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Test Network)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
     enable_testing()
 endif()
 

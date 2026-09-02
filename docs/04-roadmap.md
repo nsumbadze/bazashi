@@ -47,7 +47,7 @@ fails when it is removed — not when the code exists.
 
 ## Phase 5 — connectivity and the second engine
 
-* SSH tunnels
+* **done** — SSH tunnels, agent or key file, host keys always checked
 * Docker Compose database detection
 * **SQLite adapter** — deliberately chosen as the second engine because it is maximally
   different from PostgreSQL in capability, so it will show honestly where the adapter
