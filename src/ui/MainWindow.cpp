@@ -32,6 +32,7 @@
 #include "ui/CommandPalette.h"
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
+#include "ui/ConnectionManager.h"
 #include "ui/DataActions.h"
 #include "ui/DatabasePicker.h"
 #include "ui/DialogRunner.h"
@@ -144,6 +145,78 @@ MainWindow::MainWindow(QWidget* parent)
     m_splitter->setSizes({260, 1100});
     m_splitter->setChildrenCollapsible(false);
 
+    // Before registerCommands(): command enablement asks how many connections
+    // there are while the registry is being filled, and a null manager there
+    // is the whole of the last extraction's crash.
+    m_connections = new ConnectionManager(m_workspace, *this);
+    connect(m_connections,
+            &ConnectionManager::added,
+            this,
+            [this](app::Connection* connection, bool userInitiated) {
+                m_schemaModel->addConnection(connection);
+                wireConnection(connection);
+
+                if (userInitiated) {
+                    connect(connection,
+                            &app::Connection::openFailed,
+                            this,
+                            [this](const core::Error& error) {
+                                QMessageBox box(this);
+                                box.setIcon(QMessageBox::Warning);
+                                box.setWindowTitle(tr("Could not connect"));
+                                box.setText(error.message());
+                                // The next action is part of the error, not an
+                                // afterthought: an error that does not say what
+                                // to do is half an error.
+                                box.setInformativeText(error.nextAction());
+                                box.exec();
+                            });
+                } else {
+                    // Restored at startup. A modal box in front of an interface
+                    // the user has not looked at yet is not a good greeting.
+                    connect(connection,
+                            &app::Connection::openFailed,
+                            this,
+                            [this](const core::Error& error) {
+                                statusBar()->showMessage(
+                                    tr("%1 — %2").arg(error.message(), error.nextAction()), 12000);
+                            });
+                }
+
+                updateEmptyState();
+                m_commands.contextChanged();
+            });
+
+    connect(m_connections, &ConnectionManager::removing, this, [this](app::Connection* connection) {
+        // Tabs first: they hold a pointer to the connection and would
+        // outlive it.
+        for (int index = m_tabs->count() - 1; index >= 0; --index) {
+            QWidget* widget = m_tabs->widget(index);
+            const auto* queryTab = qobject_cast<QueryTab*>(widget);
+            const auto* tableTab = qobject_cast<TableTab*>(widget);
+            const bool belongsToIt =
+                (queryTab != nullptr && queryTab->connection() == connection) ||
+                (tableTab != nullptr && tableTab->connection() == connection);
+            if (belongsToIt) {
+                m_tabs->removeTab(index);
+                delete widget;
+            }
+        }
+
+        m_schemaModel->removeConnection(connection);
+
+        // The catalog was keyed by the connection pointer. Left behind,
+        // its key dangles and the next connection allocated at the same
+        // address inherits somebody else's table names.
+        if (app::CompletionCatalog* catalog = m_catalogs.take(connection); catalog != nullptr) {
+            catalog->deleteLater();
+        }
+    });
+
+    connect(m_connections, &ConnectionManager::message, this, [this](const QString& text) {
+        statusBar()->showMessage(text, 12000);
+    });
+
     registerCommands();
     buildActions();
 
@@ -185,11 +258,11 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow() {
     // Connections own sessions on I/O threads; tear them down before the
-    // widgets that reference them.
-    for (app::Connection* connection : m_connections) {
-        delete connection;
-    }
-    m_connections.clear();
+    // widgets that reference them. Deleted here rather than left to QObject:
+    // the manager is a child like every widget is, and the destruction order
+    // among siblings is not the one this needs.
+    delete m_connections;
+    m_connections = nullptr;
 }
 
 void MainWindow::addTabForCurrentConnection() {
@@ -201,15 +274,15 @@ void MainWindow::addTabForCurrentConnection() {
     // connection happened to be first in the list, offline or not.
     app::Connection* connection = selectedConnection();
     if (connection == nullptr) {
-        for (app::Connection* candidate : m_connections) {
+        for (app::Connection* candidate : m_connections->all()) {
             if (candidate->isOpen()) {
                 connection = candidate;
                 break;
             }
         }
     }
-    if (connection == nullptr && !m_connections.empty()) {
-        connection = m_connections.front();
+    if (connection == nullptr && !m_connections->empty()) {
+        connection = m_connections->all().front();
     }
     addQueryTab(connection);
 }
@@ -218,7 +291,7 @@ void MainWindow::registerCommands() {
     using app::Command;
     using app::CommandCategory;
 
-    const auto hasConnection = [this] { return !m_connections.empty(); };
+    const auto hasConnection = [this] { return !m_connections->empty(); };
     // Any tab, not only a query console. Ctrl+W did nothing at all on a browse
     // tab, because this asked for the current *console* and a browse tab is
     // not one -- while closeCurrentTab() itself closes whatever is in front.
@@ -759,7 +832,7 @@ void MainWindow::openMoreDatabases() {
     }
 
     const db::ConnectionConfig source = connection->config();
-    const QString password = passwordFor(source);
+    const QString password = ConnectionManager::rememberedPassword(source);
 
     for (const QString& database : picker.chosen()) {
         // A sibling connection to the same server, differing only in the
@@ -772,10 +845,10 @@ void MainWindow::openMoreDatabases() {
         config.database = database;
         config.name = QStringLiteral("%1 \u00b7 %2").arg(source.name, database);
 
-        rememberPassword(config, password);
+        ConnectionManager::remember(config, password);
 
         if (m_workspaceUsable &&
-            !m_workspace.saveConnection(config, static_cast<int>(m_connections.size()))) {
+            !m_workspace.saveConnection(config, static_cast<int>(m_connections->all().size()))) {
             statusBar()->showMessage(
                 tr("%1 opened, but could not be saved: %2").arg(database, m_workspace.lastError()),
                 12000);
@@ -810,36 +883,9 @@ void MainWindow::removeSelectedConnection() {
         return;
     }
 
-    // Tabs first: they hold a pointer to the connection and would outlive it.
-    for (int index = m_tabs->count() - 1; index >= 0; --index) {
-        QWidget* widget = m_tabs->widget(index);
-        const auto* queryTab = qobject_cast<QueryTab*>(widget);
-        const auto* tableTab = qobject_cast<TableTab*>(widget);
-        const bool belongsToIt = (queryTab != nullptr && queryTab->connection() == connection) ||
-                                 (tableTab != nullptr && tableTab->connection() == connection);
-        if (belongsToIt) {
-            m_tabs->removeTab(index);
-            delete widget;
-        }
-    }
-
-    m_schemaModel->removeConnection(connection);
-    std::erase(m_connections, connection);
-
-    if (m_workspaceUsable && !m_workspace.removeConnection(config.id)) {
-        QMessageBox::warning(this,
-                             tr("Connection not removed"),
-                             tr("It is gone from this session, but could not be removed from "
-                                "the workspace: %1\n\nIt may come back on the next launch.")
-                                 .arg(m_workspace.lastError()));
-    }
-
-    // The keyring entry goes too. Leaving a password behind for a connection
-    // the user deleted is the opposite of what they asked for.
-    app::SecretStore::shared().clear(config.id);
-
-    connection->close();
-    connection->deleteLater();
+    // Workspace row, keyring entry and the object itself. Tabs, tree rows and
+    // the completion catalog let go on `removing`, before any of it happens.
+    m_connections->forget(connection);
 
     updateEmptyState();
     updateWindowTitle();
@@ -1049,7 +1095,7 @@ void MainWindow::chooseSchemas() {
 
     if (m_workspaceUsable) {
         int order = 0;
-        for (const app::Connection* existing : m_connections) {
+        for (const app::Connection* existing : m_connections->all()) {
             if (existing == connection) {
                 break;
             }
@@ -1201,7 +1247,7 @@ void MainWindow::editSelectedConnection() {
 
     if (m_workspaceUsable) {
         int order = 0;
-        for (const app::Connection* existing : m_connections) {
+        for (const app::Connection* existing : m_connections->all()) {
             if (existing == connection) {
                 break;
             }
@@ -1216,7 +1262,7 @@ void MainWindow::editSelectedConnection() {
         }
     }
 
-    rememberPassword(connection->config(), dialog.password());
+    ConnectionManager::remember(connection->config(), dialog.password());
 
     if (!db::requiresReconnect(before, after)) {
         return;
@@ -1268,7 +1314,7 @@ void MainWindow::updateEmptyState() {
     // The empty states are shown instead of an empty tree and an empty tab bar,
     // which would leave the user with nothing to act on and no hint of what to
     // do next.
-    const bool hasConnections = !m_connections.empty();
+    const bool hasConnections = !m_connections->empty();
     m_sidebar->setHasConnections(hasConnections);
 
     const bool hasTabs = m_tabs->count() > 0;
@@ -1362,128 +1408,11 @@ void MainWindow::updateWindowTitle() {
 
 app::Connection* MainWindow::addConnection(const db::ConnectionConfig& config,
                                            const QString& password) {
-    auto* connection = new app::Connection(config);
-    m_connections.push_back(connection);
-
-    connect(connection, &app::Connection::openFailed, this, [this](const core::Error& error) {
-        QMessageBox box(this);
-        box.setIcon(QMessageBox::Warning);
-        box.setWindowTitle(tr("Could not connect"));
-        box.setText(error.message());
-        // The next action is part of the error, not an afterthought: an error
-        // that does not say what to do is half an error.
-        box.setInformativeText(error.nextAction());
-        box.exec();
-    });
-
-    m_schemaModel->addConnection(connection);
-    wireConnection(connection);
-    connection->open(password);
-    updateEmptyState();
-    m_commands.contextChanged();
-    return connection;
-}
-
-QString MainWindow::passwordFor(const db::ConnectionConfig& config) {
-    // Only the in-memory copy. The keyring is read asynchronously elsewhere,
-    // and blocking on it here would freeze the interface on a locked keyring.
-    // An empty answer is fine: the new connection then prompts or relies on
-    // .pgpass, exactly as a fresh one would.
-    return app::SessionPasswords::shared().recall(config.id);
-}
-
-void MainWindow::rememberPassword(const db::ConnectionConfig& config, const QString& password) {
-    // An empty password is not stored at all: there would be nothing to
-    // remember, and an empty keyring entry would mask a .pgpass entry that
-    // does work.
-    if (password.isEmpty()) {
-        return;
-    }
-
-    switch (config.passwordPolicy) {
-    case db::PasswordPolicy::Forever:
-        app::SecretStore::shared().store(
-            config.id,
-            QCoreApplication::translate("bazashi::ui::MainWindow", "%1 (%2)")
-                .arg(config.name, config.displayTarget()),
-            password);
-        return;
-    case db::PasswordPolicy::UntilRestart:
-        // Memory only. Anything already in the keyring for this connection is
-        // removed, because the user has just said not to keep it there.
-        app::SessionPasswords::shared().remember(config.id, password);
-        app::SecretStore::shared().clear(config.id);
-        return;
-    case db::PasswordPolicy::Never:
-        app::SessionPasswords::shared().forget(config.id);
-        app::SecretStore::shared().clear(config.id);
-        return;
-    }
-}
-
-QString MainWindow::askForPassword(const db::ConnectionConfig& config) {
-    // The prompt for a connection that keeps nothing. Modal on purpose: there
-    // is nothing to show until it is answered.
-    QInputDialog prompt(this);
-    prompt.setWindowTitle(tr("Password"));
-    prompt.setLabelText(tr("Password for %1").arg(config.displayTarget()));
-    prompt.setTextEchoMode(QLineEdit::NoEcho);
-    prompt.setInputMode(QInputDialog::TextInput);
-    if (runDialog(prompt) != QDialog::Accepted) {
-        return {};
-    }
-    return prompt.textValue();
+    return m_connections->add(config, password);
 }
 
 app::Connection* MainWindow::addSavedConnection(const db::ConnectionConfig& config) {
-    auto* connection = new app::Connection(config);
-    m_connections.push_back(connection);
-    m_schemaModel->addConnection(connection);
-    wireConnection(connection);
-
-    connect(connection, &app::Connection::openFailed, this, [this](const core::Error& error) {
-        statusBar()->showMessage(tr("%1 — %2").arg(error.message(), error.nextAction()), 12000);
-    });
-
-    openWithStoredPassword(connection);
-    updateEmptyState();
-    m_commands.contextChanged();
-    return connection;
-}
-
-void MainWindow::openWithStoredPassword(app::Connection* connection) {
-    const db::ConnectionConfig& config = connection->config();
-
-    if (config.passwordPolicy != db::PasswordPolicy::Forever) {
-        // Nothing to fetch: it is either in memory for this run, or the user
-        // asked to be prompted. Either way the keyring is not involved.
-        const QString remembered = app::SessionPasswords::shared().recall(config.id);
-        connection->open(remembered.isEmpty() ? askForPassword(config) : remembered);
-        return;
-    }
-
-    // The password is fetched asynchronously; the connection opens when it
-    // arrives. A synchronous keyring read here would block the whole interface
-    // on a locked keyring at startup, which is the worst possible moment.
-    app::SecretStore& secrets = app::SecretStore::shared();
-    const QString connectionId = config.id;
-
-    connect(
-        &secrets,
-        &app::SecretStore::looked,
-        connection,
-        [connection, connectionId](const QString& id, const app::SecretResult& result) {
-            if (id != connectionId) {
-                return;
-            }
-            // NotFound and Unavailable both mean "no saved password"; the
-            // server may still accept a .pgpass entry or peer authentication,
-            // so the attempt is made either way.
-            connection->open(result.isOk() ? result.value : QString());
-        },
-        Qt::SingleShotConnection);
-
-    secrets.lookup(connectionId);
+    return m_connections->addSaved(config);
 }
 
 void MainWindow::reconnectSelected() {
@@ -1505,7 +1434,7 @@ void MainWindow::reconnect(app::Connection* connection) {
     }
     statusBar()->showMessage(tr("Reconnecting to %1\u2026").arg(connection->config().name), 6000);
 
-    openWithStoredPassword(connection);
+    m_connections->reopen(connection);
     refreshConnectionPresentation(connection);
     m_commands.contextChanged();
 }
@@ -1683,7 +1612,7 @@ void MainWindow::newConnection() {
     // Saved to the workspace so it comes back next launch, and to the keyring
     // so its password does -- two different stores, on purpose.
     if (m_workspaceUsable &&
-        !m_workspace.saveConnection(config, static_cast<int>(m_connections.size()))) {
+        !m_workspace.saveConnection(config, static_cast<int>(m_connections->all().size()))) {
         // The connection still opens; it just will not come back next launch.
         // Saying so now beats a silent disappearance after a restart.
         QMessageBox::warning(this,
@@ -1694,7 +1623,7 @@ void MainWindow::newConnection() {
                                  .arg(m_workspace.lastError(), m_workspace.path()));
     }
 
-    rememberPassword(config, dialog.password());
+    ConnectionManager::remember(config, dialog.password());
 
     app::Connection* connection = addConnection(config, dialog.password());
     addQueryTab(connection, QStringLiteral("SELECT version();"));
@@ -1736,6 +1665,7 @@ void MainWindow::restoreWorkspace() {
     }
 
     m_workspaceUsable = result.isUsable();
+    m_connections->setWorkspaceUsable(m_workspaceUsable);
     if (!m_workspaceUsable) {
         // The application still works; it just will not remember anything.
         // Saying so beats a silent failure the user only discovers next launch.
@@ -1797,7 +1727,7 @@ bool MainWindow::saveWorkspace() {
     ok = m_workspace.setLayoutState(QStringLiteral("main.splitter"), m_splitter->saveState()) && ok;
 
     int order = 0;
-    for (const app::Connection* connection : m_connections) {
+    for (const app::Connection* connection : m_connections->all()) {
         ok = m_workspace.saveConnection(connection->config(), order++) && ok;
     }
 
@@ -1826,7 +1756,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // silently would discard work the user believes is pending. Asked, not
     // assumed -- and the wording says what quitting will do, not what it might.
     QStringList uncommitted;
-    for (const app::Connection* connection : m_connections) {
+    for (const app::Connection* connection : m_connections->all()) {
         if (db::isInTransaction(connection->transactionState())) {
             uncommitted.append(connection->config().name);
         }

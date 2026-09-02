@@ -5,6 +5,7 @@ add_library(bazashi_ui STATIC
     MainWindow.cpp
     CommandPalette.cpp
     ConnectionDialog.cpp
+    ConnectionManager.cpp
     ConnectionIcons.cpp
     DataActions.cpp
     DatabasePicker.cpp

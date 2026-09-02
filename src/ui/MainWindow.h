@@ -35,6 +35,7 @@ namespace bazashi::ui {
 class CommandPalette;
 class DataActions;
 class ConnectionDialog;
+class ConnectionManager;
 class DatabasePicker;
 class EmptyState;
 class SchemaPicker;
@@ -168,20 +169,12 @@ private:
     /// current tab second. Null when there is neither.
     [[nodiscard]] app::Connection* selectedConnection() const;
     void showSidebarMenu(const QPoint& position);
+    /// Attaches the window's own reactions to a connection: the status-bar
+    /// notice when its link drops, its completion catalog, and the command
+    /// enablement that depends on its transaction state.
     void wireConnection(app::Connection* connection);
-    /// Finds the password by policy -- memory, keyring or a prompt -- and
-    /// opens the connection with it. Shared by startup restore and Reconnect,
-    /// so the two cannot disagree about where a password comes from.
-    void openWithStoredPassword(app::Connection* connection);
     void refreshConnectionPresentation(const app::Connection* connection);
     void testConnection(const db::ConnectionConfig& config, const QString& password);
-    /// Stores the password wherever the connection's policy says it belongs.
-    /// The password already held for a connection, if any. Only the in-memory
-    /// one: the keyring is read asynchronously elsewhere, and blocking on it
-    /// here would freeze the interface on a locked keyring.
-    [[nodiscard]] static QString passwordFor(const db::ConnectionConfig& config);
-    static void rememberPassword(const db::ConnectionConfig& config, const QString& password);
-    [[nodiscard]] QString askForPassword(const db::ConnectionConfig& config);
 
     void updateEmptyState();
 
@@ -200,7 +193,10 @@ private:
     app::CommandRegistry m_commands;
     QHash<QString, QAction*> m_actions;
 
-    std::vector<app::Connection*> m_connections;
+    /// Where connections come from and go. The window reads the list and
+    /// reacts to what happens to it; it no longer decides where a password
+    /// lives.
+    ConnectionManager* m_connections = nullptr;
     /// One catalog of suggestible names per connection, read once and reused
     /// by every console on it -- the alternative is a catalog query per tab.
     QHash<const app::Connection*, app::CompletionCatalog*> m_catalogs;
