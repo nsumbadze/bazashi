@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "db/api/ConnectionConfig.h"
 
+#include <QSet>
 #include <QStringList>
 
 #include <algorithm>
@@ -107,6 +108,19 @@ QString ConnectionConfig::validationError() const {
     if (connectTimeout <= std::chrono::milliseconds::zero()) {
         return QStringLiteral("The connect timeout must be positive.");
     }
+
+    // Named rather than silently dropped. A keyword that is refused and not
+    // reported looks like a setting that had no effect, which is how somebody
+    // concludes the connection ignored their sslmode and stops checking.
+    for (auto it = extraParameters.constBegin(); it != extraParameters.constEnd(); ++it) {
+        if (!isTuningParameter(it.key())) {
+            return QStringLiteral(
+                       "\"%1\" is not accepted as an extra parameter: it could change where "
+                       "this connection goes or how it is verified. Set the host, port, SSL "
+                       "mode and SSH tunnel in the fields above instead.")
+                .arg(it.key());
+        }
+    }
     return {};
 }
 
@@ -144,6 +158,22 @@ bool requiresReconnect(const ConnectionConfig& before, const ConnectionConfig& a
            before.sslMode != after.sslMode || before.readOnly != after.readOnly ||
            before.connectTimeout != after.connectTimeout ||
            before.extraParameters != after.extraParameters;
+}
+
+bool isTuningParameter(QStringView keyword) noexcept {
+    // Timing and labelling only. Nothing here can move the connection, change
+    // who it authenticates as, or alter what is verified.
+    static const QSet<QString> kAllowed = {
+        QStringLiteral("application_name"),
+        QStringLiteral("fallback_application_name"),
+        QStringLiteral("keepalives"),
+        QStringLiteral("keepalives_idle"),
+        QStringLiteral("keepalives_interval"),
+        QStringLiteral("keepalives_count"),
+        QStringLiteral("tcp_user_timeout"),
+        QStringLiteral("target_session_attrs"),
+    };
+    return kAllowed.contains(keyword.toString().toLower());
 }
 
 ConnectionParameters::~ConnectionParameters() {
@@ -229,10 +259,13 @@ ConnectionParameters ConnectionParameters::build(const ConnectionConfig& config,
 
     for (auto it = config.extraParameters.constBegin(); it != config.extraParameters.constEnd();
          ++it) {
-        // A caller-supplied "password" would defeat the whole point of keeping
-        // credentials out of the config, and a second "options" would silently
-        // replace the read-only enforcement above.
-        if (it.key() == QLatin1String("password") || it.key() == QLatin1String("options")) {
+        // Allowlisted, not blocklisted. Everything above -- the host, the SSL
+        // mode, the read-only options string -- can be overridden by a later
+        // keyword of the same name, so anything that could change where this
+        // connection goes or how it is verified never reaches libpq at all.
+        // ConnectionConfig::validationError names what was refused, so a
+        // rejected keyword is visible rather than quietly missing.
+        if (!isTuningParameter(it.key())) {
             continue;
         }
         parameters.m_keywords.emplace_back(it.key().toUtf8());

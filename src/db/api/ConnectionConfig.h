@@ -124,6 +124,10 @@ struct ConnectionConfig {
     /// parameter when the connection is driven with PQconnectPoll.
     std::chrono::milliseconds connectTimeout{10000};
 
+    /// Extra libpq keywords, restricted to the ones on the allowlist below.
+    ///
+    /// Anything that could change *where* the connection goes or *how* it is
+    /// verified is refused, not merged: see isTuningParameter.
     QMap<QString, QString> extraParameters;
 
     [[nodiscard]] bool isValid() const;
@@ -133,6 +137,21 @@ struct ConnectionConfig {
     /// no credential by construction.
     [[nodiscard]] QString displayTarget() const;
 };
+
+/// Whether a libpq keyword is safe to accept from a stored configuration.
+///
+/// An **allowlist**, because a blocklist here is a list of the redirections
+/// somebody has thought of. `hostaddr` sends the connection to a different
+/// machine while keeping the hostname TLS verifies against; `service` loads an
+/// entire connection definition from a file; `sslmode` and `sslrootcert`
+/// downgrade or misdirect verification; `passfile` points libpq at another
+/// `.pgpass`. Each of those turns a saved connection into somewhere else
+/// entirely, which is the shape of the DSN-injection advisories other clients
+/// have had.
+///
+/// What remains is the set that can only affect timing and labelling: nothing
+/// on it can change the host, the credentials, or the cryptography.
+[[nodiscard]] bool isTuningParameter(QStringView keyword) noexcept;
 
 /// Whether an edit changes something a live session cannot adopt.
 ///

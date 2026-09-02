@@ -66,6 +66,8 @@ private slots:
     void serverVersionRenderingHandlesBothSchemes();
     void compiledCapabilitiesMatchTheBuild();
     void onlySessionPropertiesRequireAReconnect();
+    void onlyTuningParametersAreAccepted();
+    void aRefusedParameterIsNamedNotDropped();
 };
 
 void TestConnectionConfig::validationRejectsIncompleteConfigurations() {
@@ -278,6 +280,73 @@ void TestConnectionConfig::onlySessionPropertiesRequireAReconnect() {
         change(edited);
         QVERIFY(requiresReconnect(base, edited));
     }
+}
+
+void TestConnectionConfig::onlyTuningParametersAreAccepted() {
+    // An allowlist, because a blocklist is a list of the redirections somebody
+    // has thought of. Every keyword below turns a saved connection into
+    // somewhere else, or into one that verifies nothing -- which is the shape
+    // of the DSN-injection advisories other clients have had.
+    for (const QString& dangerous : {QStringLiteral("hostaddr"),
+                                     QStringLiteral("host"),
+                                     QStringLiteral("port"),
+                                     QStringLiteral("user"),
+                                     QStringLiteral("dbname"),
+                                     QStringLiteral("password"),
+                                     QStringLiteral("passfile"),
+                                     QStringLiteral("service"),
+                                     QStringLiteral("servicefile"),
+                                     QStringLiteral("sslmode"),
+                                     QStringLiteral("sslrootcert"),
+                                     QStringLiteral("sslcert"),
+                                     QStringLiteral("sslkey"),
+                                     QStringLiteral("sslpassword"),
+                                     QStringLiteral("requiressl"),
+                                     QStringLiteral("gssencmode"),
+                                     QStringLiteral("channel_binding"),
+                                     QStringLiteral("options"),
+                                     QStringLiteral("client_encoding"),
+                                     QStringLiteral("SSLMODE")}) {
+        QVERIFY2(!isTuningParameter(dangerous), qPrintable(dangerous));
+    }
+
+    // And the ones that can only affect timing and labelling are allowed.
+    for (const QString& harmless : {QStringLiteral("application_name"),
+                                    QStringLiteral("keepalives_idle"),
+                                    QStringLiteral("tcp_user_timeout"),
+                                    QStringLiteral("target_session_attrs")}) {
+        QVERIFY2(isTuningParameter(harmless), qPrintable(harmless));
+    }
+}
+
+void TestConnectionConfig::aRefusedParameterIsNamedNotDropped() {
+    ConnectionConfig config;
+    config.host = QStringLiteral("db.internal");
+    config.port = 5432;
+    config.database = QStringLiteral("orders");
+    config.user = QStringLiteral("reader");
+    config.sslMode = SslMode::VerifyFull;
+
+    QVERIFY(config.validationError().isEmpty());
+
+    // The one that matters most: sslmode=disable would silently downgrade a
+    // connection the user set to verify-full.
+    config.extraParameters.insert(QStringLiteral("sslmode"), QStringLiteral("disable"));
+    const QString refusal = config.validationError();
+    QVERIFY2(!refusal.isEmpty(), "a refused keyword must be reported, not dropped in silence");
+    QVERIFY2(refusal.contains(QStringLiteral("sslmode")), qPrintable(refusal));
+
+    // And it never reaches libpq even if the configuration is used anyway.
+    const ConnectionParameters parameters = ConnectionParameters::build(config, QString());
+    const QStringList keywords = parameters.keywordList();
+    QCOMPARE(keywords.count(QStringLiteral("sslmode")), 1);
+
+    config.extraParameters.clear();
+    config.extraParameters.insert(QStringLiteral("application_name"), QStringLiteral("bazashi"));
+    QVERIFY(config.validationError().isEmpty());
+    QVERIFY(ConnectionParameters::build(config, QString())
+                .keywordList()
+                .contains(QStringLiteral("application_name")));
 }
 
 QTEST_GUILESS_MAIN(TestConnectionConfig)

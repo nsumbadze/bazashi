@@ -309,3 +309,11 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   schema — because argv is world-readable through `ps` and the agent already
   solves this. `tst_sshtunnel` fails if a weakening option or the word
   "password" appears in the arguments.
+
+- Extra libpq parameters are **allowlisted**, never blocklisted. A blocklist is
+  a list of the redirections somebody thought of: `hostaddr` moves the
+  connection while keeping the hostname TLS checks against, `service` loads a
+  whole definition from a file, `sslmode` and `sslrootcert` downgrade
+  verification, `passfile` points at another `.pgpass`. Only timing and
+  labelling keywords are accepted, and a refused one is *named* — silently
+  dropping it looks like a setting that had no effect.
