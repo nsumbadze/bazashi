@@ -119,7 +119,7 @@ QString quoteTableIdentifier(const QString& typed) {
 
 StreamingExport::StreamingExport(app::Connection& connection,
                                  quint64 executionId,
-                                 QString path,
+                                 const QString& path,
                                  db::ExportOptions options,
                                  QObject* parent)
     : StreamingExport(

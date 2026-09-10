@@ -49,9 +49,8 @@ exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOpt
 ///
 /// The other exportResult() writes the rows the grid is holding, which for a
 /// browse tab is one page. This one drives a statement of its own and writes
-/// each chunk as it lands, so "the whole table" costs one chunk of memory
-/// rather than the whole table -- which is the only way it can be offered at
-/// all on a relation with millions of rows.
+/// each chunk as it lands, releasing it after writing. Queued chunks still
+/// count against the sessions' shared memory budget.
 ///
 /// Owns the file until the result finishes. It deletes itself when the export
 /// ends, so a caller that starts one and walks away leaks nothing.
@@ -61,7 +60,7 @@ class StreamingExport : public QObject {
 public:
     StreamingExport(app::Connection& connection,
                     quint64 executionId,
-                    QString path,
+                    const QString& path,
                     db::ExportOptions options,
                     QObject* parent = nullptr);
 
