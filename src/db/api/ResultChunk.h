@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/Error.h"
+#include "db/api/ResultMemory.h"
 #include "db/api/TransactionState.h"
 
 namespace bazashi::db {
@@ -78,7 +79,7 @@ struct CellValue {
 class ResultChunk {
 public:
     ResultChunk() = default;
-    explicit ResultChunk(int columnCount);
+    explicit ResultChunk(int columnCount, ResultMemoryReservation reservation = {});
 
     /// Pre-sizes both vectors so that filling the chunk performs no further
     /// allocation. The budget in docs/07-performance-budgets.md is stated in
@@ -113,6 +114,8 @@ public:
 private:
     [[nodiscard]] const Cell* cellAt(int row, int column) const;
 
+    // Declared first so the storage is destroyed before its reservation.
+    ResultMemoryReservation m_reservation;
     std::vector<std::byte> m_bytes;
     std::vector<Cell> m_cells;
     int m_columnCount = 0;

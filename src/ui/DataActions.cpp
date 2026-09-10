@@ -117,7 +117,8 @@ void DataActions::exportWholeTable(TableTab& tab,
     query.limit = 0;
 
     const db::BoundStatement statement = app::Connection::selectAllStatement(query);
-    const quint64 execution = connection->executeBound(statement.sql, statement.parameters);
+    const quint64 execution = connection->executeBound(
+        statement.sql, statement.parameters, db::ResultLimits::streaming());
 
     auto* streaming = new StreamingExport(*connection, execution, path, options, this);
     connect(streaming, &StreamingExport::progress, this, [this, path](quint64 rows) {

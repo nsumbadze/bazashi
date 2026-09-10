@@ -15,6 +15,10 @@ bazashi_add_test(NAME tst_pgexecute LABEL integration
     SOURCES tst_pgexecute.cpp PgSessionHarness.cpp PgTestFixture.cpp
     LIBS bazashi_db bazashi_core)
 
+bazashi_add_test(NAME tst_resultlimits LABEL integration
+    SOURCES tst_resultlimits.cpp PgTestFixture.cpp
+    LIBS bazashi_db bazashi_core)
+
 bazashi_add_test(NAME tst_pgcancel LABEL integration
     SOURCES tst_pgcancel.cpp PgSessionHarness.cpp PgTestFixture.cpp
     LIBS bazashi_db bazashi_core)

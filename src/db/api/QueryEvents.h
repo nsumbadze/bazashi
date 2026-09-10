@@ -45,6 +45,8 @@ struct ExecuteRequest {
 
     /// Rows per chunk. Also bounds how much work one pass of the reactor does.
     int chunkRows = 2000;
+
+    ResultLimits resultLimits;
 };
 
 } // namespace bazashi::db

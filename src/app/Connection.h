@@ -97,7 +97,9 @@ public:
 
     /// Queues a statement with bound parameters. Used by the browse view,
     /// whose filter values are user input and never reach the parser.
-    quint64 executeBound(const QString& sql, QList<std::optional<QByteArray>> parameters);
+    quint64 executeBound(const QString& sql,
+                         QList<std::optional<QByteArray>> parameters,
+                         db::ResultLimits resultLimits = {});
 
     /// Runs a catalog query on the metadata session, which never queues behind
     /// user statements.
