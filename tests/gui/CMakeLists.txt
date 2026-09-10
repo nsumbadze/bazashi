@@ -2,7 +2,7 @@
 
 bazashi_add_test(NAME tst_mainwindow LABEL gui
     SOURCES tst_mainwindow.cpp
-    LIBS bazashi_ui bazashi_branding)
+    LIBS bazashi_ui bazashi_branding SQLite::SQLite3)
 
 # No server: the manager's job is the lifecycle -- announce, hold, forget --
 # and the connection it holds never has to reach anything for that to be

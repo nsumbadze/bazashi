@@ -29,6 +29,9 @@ private slots:
     void anUnparsableNumberFallsBackToTheDefault();
     void valuesOutOfRangeAreClamped();
     void changingSomethingAnnouncesItOnceAndOnlyWhenItChanged();
+    void editorPersistenceIsIndependentAndAnnouncesChanges();
+    void invalidEditorPersistenceDoesNotEnableSaving();
+    void failedEditorPersistenceWriteAnnouncesSessionOnlyChoice();
     void anUnusableWorkspaceStillGivesWorkingSettings();
 
 private:
@@ -59,6 +62,8 @@ void TestSettings::defaultsApplyToAFreshWorkspace() {
     // Off by default: a prompt people see constantly is one they stop reading.
     QVERIFY(!settings.confirmEveryWrite());
     QVERIFY(settings.restoreTabs());
+    QVERIFY(settings.rememberSqlEditorContents());
+    QVERIFY(settings.keepHistory());
 }
 
 void TestSettings::everySettingSurvivesAReopen() {
@@ -72,6 +77,8 @@ void TestSettings::everySettingSurvivesAReopen() {
         settings.setBrowsePageSize(500);
         settings.setConfirmEveryWrite(true);
         settings.setRestoreTabs(false);
+        settings.setRememberSqlEditorContents(false);
+        settings.setKeepHistory(false);
     }
 
     app::WorkspaceStore store;
@@ -85,6 +92,8 @@ void TestSettings::everySettingSurvivesAReopen() {
     // The one most likely to be got wrong: false has to survive, and a
     // "missing means true" default would quietly undo it.
     QVERIFY(!settings.restoreTabs());
+    QVERIFY(!settings.rememberSqlEditorContents());
+    QVERIFY(!settings.keepHistory());
 }
 
 void TestSettings::anUnrecognisedThemeFallsBackToFollowingTheSystem() {
@@ -168,6 +177,48 @@ void TestSettings::anUnusableWorkspaceStillGivesWorkingSettings() {
     Settings writable(store);
     writable.setBrowsePageSize(400);
     QCOMPARE(writable.browsePageSize(), 400);
+}
+
+void TestSettings::editorPersistenceIsIndependentAndAnnouncesChanges() {
+    app::WorkspaceStore store;
+    QVERIFY(store.open(path()).isUsable());
+    Settings settings(store);
+    QSignalSpy changed(&settings, &Settings::changed);
+
+    settings.setRememberSqlEditorContents(false);
+    QCOMPARE(changed.count(), 1);
+    QVERIFY(!settings.rememberSqlEditorContents());
+    QVERIFY(settings.restoreTabs());
+    QVERIFY(settings.keepHistory());
+
+    settings.setRememberSqlEditorContents(false);
+    QCOMPARE(changed.count(), 1);
+    settings.setRememberSqlEditorContents(true);
+    QCOMPARE(changed.count(), 2);
+    QVERIFY(settings.rememberSqlEditorContents());
+}
+
+void TestSettings::invalidEditorPersistenceDoesNotEnableSaving() {
+    app::WorkspaceStore store;
+    QVERIFY(store.open(path()).isUsable());
+    QVERIFY(store.setSetting(QStringLiteral("workspace.rememberSqlEditorContents"),
+                             QStringLiteral("invalid")));
+    const Settings settings(store);
+    QVERIFY(!settings.rememberSqlEditorContents());
+}
+
+void TestSettings::failedEditorPersistenceWriteAnnouncesSessionOnlyChoice() {
+    app::WorkspaceStore unavailable;
+    Settings settings(unavailable);
+    QSignalSpy changed(&settings, &Settings::changed);
+    QSignalSpy failed(&settings, &Settings::editorPersistenceSaveFailed);
+    QVERIFY(changed.isValid());
+    QVERIFY(failed.isValid());
+
+    settings.setRememberSqlEditorContents(false);
+    QVERIFY(!settings.rememberSqlEditorContents());
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(failed.count(), 1);
 }
 
 QTEST_GUILESS_MAIN(TestSettings)

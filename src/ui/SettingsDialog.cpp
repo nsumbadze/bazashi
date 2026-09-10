@@ -71,8 +71,20 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
            "noise if you do not."));
 
     m_restoreTabs = new QCheckBox(tr("Reopen the previous session's tabs on launch"), this);
+    m_restoreTabs->setObjectName(QStringLiteral("restoreTabs"));
+    m_restoreTabs->setToolTip(tr("Requires remembering SQL editor contents."));
+
+    m_rememberSqlEditorContents = new QCheckBox(tr("Remember SQL editor contents"), this);
+    m_rememberSqlEditorContents->setObjectName(QStringLiteral("rememberSqlEditorContents"));
+    m_editorContentsHint =
+        new QLabel(tr("Editor text is saved as written. Turning this off removes saved tabs. "
+                      "History is separate. Previously saved text may remain in workspace journals "
+                      "or backups; this does not erase those copies."),
+                   this);
+    m_editorContentsHint->setWordWrap(true);
 
     m_keepHistory = new QCheckBox(tr("Keep a history of statements"), this);
+    m_keepHistory->setObjectName(QStringLiteral("keepHistory"));
     m_keepHistory->setToolTip(
         tr("Passwords in known forms are removed before anything is written, but no such "
            "filter is complete. Off is a supported answer, and the history can be cleared."));
@@ -86,6 +98,8 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
     form->addRow(tr("Interface size"), m_fontPointSize);
     form->addRow(tr("Rows per page"), m_browsePageSize);
     form->addRow(QString(), m_confirmEveryWrite);
+    form->addRow(QString(), m_rememberSqlEditorContents);
+    form->addRow(QString(), m_editorContentsHint);
     form->addRow(QString(), m_restoreTabs);
     form->addRow(QString(), m_keepHistory);
 
@@ -140,6 +154,12 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
             m_settings.setRestoreTabs(on);
         }
     });
+    connect(m_rememberSqlEditorContents, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_loading) {
+            m_settings.setRememberSqlEditorContents(on);
+            m_restoreTabs->setEnabled(on);
+        }
+    });
 
     connect(m_keepHistory, &QCheckBox::toggled, this, [this](bool on) {
         if (m_loading) {
@@ -177,6 +197,8 @@ void SettingsDialog::load() {
     m_browsePageSize->setValue(m_settings.browsePageSize());
     m_confirmEveryWrite->setChecked(m_settings.confirmEveryWrite());
     m_restoreTabs->setChecked(m_settings.restoreTabs());
+    m_restoreTabs->setEnabled(m_settings.rememberSqlEditorContents());
+    m_rememberSqlEditorContents->setChecked(m_settings.rememberSqlEditorContents());
     m_keepHistory->setChecked(m_settings.keepHistory());
     m_loading = false;
 }
@@ -211,6 +233,7 @@ void SettingsDialog::applyTheme() {
         break;
     }
     m_themeHint->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
+    m_editorContentsHint->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
 }
 
 } // namespace bazashi::ui
