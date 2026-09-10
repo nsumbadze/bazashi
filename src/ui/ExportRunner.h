@@ -23,9 +23,6 @@ struct ExportOutcome {
     quint64 rows = 0;
     /// Why it failed. Empty when it did not.
     QString error;
-    /// Something worth saying about a file that was written anyway -- so far,
-    /// only a failure to restrict its permissions.
-    QString warning;
 };
 
 /// Streams a model's loaded rows to a file.
@@ -42,6 +39,11 @@ struct ExportOutcome {
 /// systems would make it world-readable.
 [[nodiscard]] ExportOutcome
 exportResult(const ResultTableModel& model, const QString& path, const db::ExportOptions& options);
+
+/// Uses an unopened file supplied by the caller. Atomic replacement and
+/// owner-only permissions are enforced before any result bytes are written.
+[[nodiscard]] ExportOutcome
+exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOptions& options);
 
 /// Writes a result to a file as it arrives from the server.
 ///
@@ -63,6 +65,14 @@ public:
                     db::ExportOptions options,
                     QObject* parent = nullptr);
 
+    /// Takes ownership of a non-null, unopened file. The path overload uses
+    /// this same route, including its permission and atomic-write checks.
+    StreamingExport(app::Connection& connection,
+                    quint64 executionId,
+                    std::unique_ptr<QSaveFile> file,
+                    db::ExportOptions options,
+                    QObject* parent = nullptr);
+
 signals:
     void progress(quint64 rows);
     void finished(quint64 rows, QString path);
@@ -79,6 +89,7 @@ private:
     db::ExportOptions m_options;
     std::unique_ptr<QSaveFile> m_file;
     std::unique_ptr<db::ResultExporter> m_exporter;
+    bool m_done = false;
 };
 
 /// The selected cells, formatted for the clipboard.

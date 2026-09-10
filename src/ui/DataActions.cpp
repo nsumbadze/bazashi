@@ -100,9 +100,6 @@ void DataActions::exportResult() {
                              tr("%1 was not written.\n\n%2").arg(path, outcome.error));
         return;
     }
-    if (!outcome.warning.isEmpty()) {
-        QMessageBox::warning(&m_parent, tr("Exported"), outcome.warning);
-    }
     m_statusBar.showMessage(
         tr("Wrote %n row(s) to %1", nullptr, static_cast<int>(outcome.rows)).arg(path), 6000);
 }

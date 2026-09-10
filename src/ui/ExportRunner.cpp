@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/ExportRunner.h"
 
-#include <QFile>
 #include <QFileDevice>
 #include <QSaveFile>
 
@@ -123,37 +122,58 @@ StreamingExport::StreamingExport(app::Connection& connection,
                                  QString path,
                                  db::ExportOptions options,
                                  QObject* parent)
+    : StreamingExport(
+          connection, executionId, std::make_unique<QSaveFile>(path), std::move(options), parent) {}
+
+StreamingExport::StreamingExport(app::Connection& connection,
+                                 quint64 executionId,
+                                 std::unique_ptr<QSaveFile> file,
+                                 db::ExportOptions options,
+                                 QObject* parent)
     : QObject(parent),
       m_executionId(executionId),
-      m_path(std::move(path)),
-      m_options(std::move(options)) {
+      m_path(file->fileName()),
+      m_options(std::move(options)),
+      m_file(std::move(file)) {
     connect(&connection, &app::Connection::resultStarted, this, &StreamingExport::onStarted);
     connect(&connection, &app::Connection::rowsChunk, this, &StreamingExport::onChunk);
     connect(&connection, &app::Connection::resultFinished, this, &StreamingExport::onFinished);
 }
 
 void StreamingExport::fail(const QString& message) {
+    if (m_done) {
+        return;
+    }
+    m_done = true;
+    m_exporter = nullptr;
     if (m_file != nullptr) {
         // Nothing half-written is left behind: QSaveFile only replaces the
         // target on commit.
         m_file->cancelWriting();
         m_file = nullptr;
     }
-    m_exporter = nullptr;
     emit failed(message);
     deleteLater();
 }
 
 void StreamingExport::onStarted(quint64 executionId, const QList<db::ColumnMeta>& columns) {
-    if (executionId != m_executionId) {
+    if (executionId != m_executionId || m_done) {
         return;
     }
 
-    m_file = std::make_unique<QSaveFile>(m_path);
+    m_file->setDirectWriteFallback(false);
     if (!m_file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         const QString reason = m_file->errorString();
         m_file = nullptr;
         fail(reason);
+        return;
+    }
+
+    // QSaveFile inherits an existing destination's permissions. Narrow the
+    // temporary file before writing even the header, not after publishing it.
+    if (!m_file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        fail(tr("The export file could not be restricted to you alone: %1")
+                 .arg(m_file->errorString()));
         return;
     }
 
@@ -164,7 +184,7 @@ void StreamingExport::onStarted(quint64 executionId, const QList<db::ColumnMeta>
 }
 
 void StreamingExport::onChunk(quint64 executionId, const db::ResultChunkPtr& chunk) {
-    if (executionId != m_executionId || m_exporter == nullptr) {
+    if (executionId != m_executionId || m_done || m_exporter == nullptr) {
         return;
     }
     if (!m_exporter->writeChunk(*chunk)) {
@@ -175,13 +195,17 @@ void StreamingExport::onChunk(quint64 executionId, const db::ResultChunkPtr& chu
 }
 
 void StreamingExport::onFinished(quint64 executionId, const db::CommandSummary& summary) {
-    if (executionId != m_executionId) {
+    if (executionId != m_executionId || m_done) {
         return;
     }
     if (summary.error.isError()) {
         // Rows may already have been written. They are not kept: half a table
         // in a file called after the whole one is worse than no file.
         fail(summary.error.toDisplayString());
+        return;
+    }
+    if (summary.state != db::ResultState::Complete) {
+        fail(tr("The result did not finish. Run the export again to write the complete result."));
         return;
     }
     if (m_exporter == nullptr) {
@@ -203,22 +227,31 @@ void StreamingExport::onFinished(quint64 executionId, const db::CommandSummary& 
     }
     m_file = nullptr;
 
-    if (!QFile::setPermissions(m_path, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        emit failed(QObject::tr("The file was written, but its permissions could not be "
-                                "restricted to you alone. Check who else can read %1.")
-                        .arg(m_path));
-    }
+    m_done = true;
     emit finished(rows, m_path);
     deleteLater();
 }
 
 ExportOutcome
 exportResult(const ResultTableModel& model, const QString& path, const db::ExportOptions& options) {
+    QSaveFile file(path);
+    return exportResult(model, file, options);
+}
+
+ExportOutcome
+exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOptions& options) {
     ExportOutcome outcome;
 
-    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         outcome.error = file.errorString();
+        return outcome;
+    }
+
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        outcome.error = QObject::tr("The export file could not be restricted to you alone: %1")
+                            .arg(file.errorString());
+        file.cancelWriting();
         return outcome;
     }
 
@@ -244,16 +277,6 @@ exportResult(const ResultTableModel& model, const QString& path, const db::Expor
     if (!file.commit()) {
         outcome.error = file.errorString();
         return outcome;
-    }
-
-    // Only ever narrower than the umask already made it. Reported rather than
-    // ignored: an export the user believes is private but is not is exactly
-    // the failure this is here to prevent.
-    if (!QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        outcome.warning =
-            QObject::tr("The file was written, but its permissions could not be restricted "
-                        "to you alone. Check who else can read %1.")
-                .arg(path);
     }
 
     outcome.ok = true;
