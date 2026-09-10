@@ -65,7 +65,7 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     // lying, and the user would only find out when it stopped remembering.
     m_password->setPlaceholderText(
         SecretStore::shared().isAvailable()
-            ? tr("Stored in your system keyring, never in a file")
+            ? tr("Stored in your system keyring, outside the bazashi workspace")
             : tr("No system keyring found — you will be asked each session"));
 
     m_sslMode = new QComboBox(this);

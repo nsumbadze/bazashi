@@ -789,6 +789,9 @@ QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
     background: ${inputBackground}; color: ${foreground}; border: 1px solid ${strongBorder}; padding: 4px 6px;
     selection-background-color: ${selectionBackground}; selection-color: ${selectionForeground};
 }
+/* The application-wide QWidget rule overrides setFont(), so the editor's
+   resolved monospace family must be selected here as well. */
+QPlainTextEdit#sqlEditor { font-family: "${monoFamily}"; }
 QLineEdit:hover, QSpinBox:hover, QComboBox:hover { border: 1px solid ${accent}; }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
     border: 1px solid ${accent};

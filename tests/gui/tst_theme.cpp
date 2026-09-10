@@ -9,6 +9,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QFontInfo>
 #include <QImage>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -38,6 +40,16 @@ QString fixture(const QString& name) {
     return QStringLiteral(BAZASHI_FIXTURE_DIR) + QStringLiteral("/theme/") + name;
 }
 
+class RestoreApplicationSheet {
+public:
+    RestoreApplicationSheet()
+        : m_previous(qApp->styleSheet()) {}
+    ~RestoreApplicationSheet() { qApp->setStyleSheet(m_previous); }
+
+private:
+    QString m_previous;
+};
+
 } // namespace
 
 class TestTheme : public QObject {
@@ -62,6 +74,9 @@ private slots:
     void everyStyleSheetPlaceholderIsFilledIn();
     void theStyleSheetParses();
     void theEditorIsNotWhiteOnADarkTheme();
+    void theEditorKeepsItsMonospaceFontUnderTheApplicationSheet();
+    void editorMetricsFollowThemeFontSizeChanges();
+    void editorMetricsFollowDirectFontChanges();
     void aTickedRowInAListShowsATickNotACross();
 };
 
@@ -465,6 +480,83 @@ void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
     }
 
     qApp->setStyleSheet(previous);
+}
+
+void TestTheme::theEditorKeepsItsMonospaceFontUnderTheApplicationSheet() {
+    const RestoreApplicationSheet restore;
+    const QString family = Typography::shared().monoFamily;
+    QVERIFY(QFontDatabase::families().contains(family, Qt::CaseInsensitive));
+    const QString resolvedFamily = QFontInfo(QFont(family)).family();
+
+    // Exercise both an editor that already exists when the application is
+    // re-themed and one created while the application sheet is active.
+    SqlEditor existing;
+    existing.ensurePolished();
+    for (const Palette& palette : {ThemeManager::builtInOsakaJade(),
+                                   ThemeManager::builtInHackerman(),
+                                   ThemeManager::builtInLight()}) {
+        qApp->setStyleSheet(ThemeManager::styleSheetFor(palette));
+        SqlEditor fresh;
+        fresh.ensurePolished();
+        for (const SqlEditor* editor : {&existing, &fresh}) {
+            QCOMPARE(QFontInfo(editor->font()).family(), resolvedFamily);
+            QCOMPARE(QFontInfo(editor->document()->defaultFont()).family(), resolvedFamily);
+            QCOMPARE(editor->fontMetrics().horizontalAdvance(QLatin1Char('i')),
+                     editor->fontMetrics().horizontalAdvance(QLatin1Char('W')));
+        }
+    }
+}
+
+void TestTheme::editorMetricsFollowThemeFontSizeChanges() {
+    const RestoreApplicationSheet restore;
+    qApp->setStyleSheet(ThemeManager::styleSheetFor(ThemeManager::builtInDark(), 9));
+    SqlEditor editor;
+    editor.resize(500, 240);
+    editor.show();
+    auto* gutter = editor.findChild<QWidget*>(QStringLiteral("lineNumberArea"));
+    QVERIFY(gutter != nullptr);
+    const qreal smallTab = editor.tabStopDistance();
+    const int smallGutter = gutter->width();
+    const int smallViewportLeft = editor.viewport()->geometry().left();
+    QCOMPARE(QFontInfo(editor.font()).pointSize(), 9);
+    QCOMPARE(smallTab, editor.fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    QCOMPARE(smallGutter, editor.lineNumberAreaWidth());
+
+    // No explicit applyTheme() or resize: Qt's font/style change notification
+    // must keep an already-open console's tabs and line numbers aligned.
+    qApp->setStyleSheet(ThemeManager::styleSheetFor(ThemeManager::builtInLight(), 18));
+    QCOMPARE(QFontInfo(editor.font()).pointSize(), 18);
+    QCOMPARE(editor.tabStopDistance(),
+             editor.fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    QVERIFY(editor.tabStopDistance() > smallTab);
+    QCOMPARE(gutter->width(), editor.lineNumberAreaWidth());
+    QVERIFY(gutter->width() > smallGutter);
+    QCOMPARE(editor.viewport()->geometry().left() - smallViewportLeft,
+             gutter->width() - smallGutter);
+}
+
+void TestTheme::editorMetricsFollowDirectFontChanges() {
+    const RestoreApplicationSheet restore;
+    qApp->setStyleSheet(QString());
+    SqlEditor editor;
+    editor.resize(500, 240);
+    editor.show();
+    auto* gutter = editor.findChild<QWidget*>(QStringLiteral("lineNumberArea"));
+    QVERIFY(gutter != nullptr);
+    const qreal initialTab = editor.tabStopDistance();
+    const int initialGutter = gutter->width();
+    const int initialViewportLeft = editor.viewport()->geometry().left();
+
+    QFont enlarged = editor.font();
+    enlarged.setPointSize(QFontInfo(enlarged).pointSize() + 8);
+    editor.setFont(enlarged);
+    QCOMPARE(editor.tabStopDistance(),
+             editor.fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    QVERIFY(editor.tabStopDistance() > initialTab);
+    QCOMPARE(gutter->width(), editor.lineNumberAreaWidth());
+    QVERIFY(gutter->width() > initialGutter);
+    QCOMPARE(editor.viewport()->geometry().left() - initialViewportLeft,
+             gutter->width() - initialGutter);
 }
 
 void TestTheme::aShippedPaletteMatchesTheThemeItIsNamedAfter_data() {
