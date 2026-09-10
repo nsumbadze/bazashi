@@ -1,5 +1,9 @@
 # MVP boundary — v0.1
 
+This records the original vertical-slice boundary, not the current feature list.
+Several exclusions below are now implemented; see the [roadmap](04-roadmap.md).
+Workspace restoration is subject to the user's editor-persistence preferences.
+
 ## Definition of done
 
 1. `bazashi` launches as a native Qt Widgets desktop application.
@@ -55,8 +59,10 @@ rather than hiding it.
 requires `hostaddr`. A slow resolver therefore stalls the sessions sharing that
 thread. Everything after resolution is fully non-blocking.
 
-**Results are memory-resident.** Server-side cursors for genuinely unbounded results are
-Phase 1 work.
+**Results are memory-resident.** Current builds stop at per-execution and shared chunk
+limits and label incomplete results. Server-side cursors and backpressure remain future
+work; a virtualized grid alone does not bound retained data. See
+[performance budgets](07-performance-budgets.md).
 
 ## Introspection scope
 

@@ -5,8 +5,9 @@ A fast, keyboard-friendly desktop database client for Linux developers.
 Native C++20 / Qt 6 Widgets. Not Electron, not a browser app, not a terminal UI.
 PostgreSQL first, through `libpq` directly.
 
-> **Status: pre-alpha.** The v0.1 vertical slice is being built increment by increment.
-> See [`docs/01-mvp-boundary.md`](docs/01-mvp-boundary.md) for what is and is not in scope.
+> **Status: pre-alpha.** PostgreSQL browsing, editing, SQL completion, query plans,
+> import/export and SSH tunnels are implemented. Daily-driver hardening and release
+> validation come next; see the [roadmap](docs/04-roadmap.md).
 
 ## What it is
 
@@ -19,6 +20,23 @@ PostgreSQL first, through `libpq` directly.
 
 Not an enterprise DBA suite. Not an AI product. Not a lowest-common-denominator
 abstraction over every database that ever existed. See [`docs/05-non-goals.md`](docs/05-non-goals.md).
+
+## Daily work and privacy
+
+Open **Commands** in the header or press `Ctrl+Shift+P` to discover actions.
+`Ctrl+Return` runs the current statement or selection; `Esc` cancels the active
+tab's query. The interface follows the Omarchy theme and keeps SQL monospace.
+
+Connection passwords can use the system keyring, remain in memory until quit,
+or be requested on each connection. Query history and remembered SQL editor
+contents have separate privacy controls in Preferences. Turn both off when SQL
+must not be saved automatically; redaction cannot recognize every secret.
+
+Results stop at one million rows or 128 MiB of owned chunk storage per execution,
+with 256 MiB shared across open results and queued chunks. A stopped result is
+explicitly incomplete. These limits do not cap total process memory or libpq's
+buffers. Whole-table export releases chunks as it writes and keeps the shared
+live-memory limit. See [performance budgets](docs/07-performance-budgets.md).
 
 ## Building
 
