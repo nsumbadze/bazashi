@@ -30,7 +30,8 @@ void restoreEnv(const char* name, const std::optional<QString>& value) {
 IsolatedHome::IsolatedHome()
     : m_dir(std::make_unique<QTemporaryDir>()),
       m_previousConfigHome(takeEnv("XDG_CONFIG_HOME")),
-      m_previousDataHome(takeEnv("XDG_DATA_HOME")) {
+      m_previousDataHome(takeEnv("XDG_DATA_HOME")),
+      m_previousStateHome(takeEnv("XDG_STATE_HOME")) {
     if (!m_dir->isValid()) {
         return;
     }
@@ -38,9 +39,11 @@ IsolatedHome::IsolatedHome()
     const QString root = m_dir->path();
     QDir().mkpath(root + QStringLiteral("/config"));
     QDir().mkpath(root + QStringLiteral("/data"));
+    QDir().mkpath(root + QStringLiteral("/state"));
 
     qputenv("XDG_CONFIG_HOME", (root + QStringLiteral("/config")).toUtf8());
     qputenv("XDG_DATA_HOME", (root + QStringLiteral("/data")).toUtf8());
+    qputenv("XDG_STATE_HOME", (root + QStringLiteral("/state")).toUtf8());
 
     // Constructed before QCoreApplication in the test mains, so that nothing
     // has resolved a standard path from the developer's real environment before
@@ -50,6 +53,7 @@ IsolatedHome::IsolatedHome()
 IsolatedHome::~IsolatedHome() {
     restoreEnv("XDG_CONFIG_HOME", m_previousConfigHome);
     restoreEnv("XDG_DATA_HOME", m_previousDataHome);
+    restoreEnv("XDG_STATE_HOME", m_previousStateHome);
 }
 
 QString IsolatedHome::path() const {

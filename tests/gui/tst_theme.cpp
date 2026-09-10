@@ -62,12 +62,13 @@ private slots:
     void aFileWithoutBackgroundOrForegroundIsRejected();
     void surfacesAreDerivedFromTheThemesOwnBackground();
     void productionAccentDoesNotComeFromTheTheme();
-    void themeDirectoryHonoursXdgConfigHome();
+    void themeDirectoryHonoursStateAndLegacyConfigHomes();
     void styleSheetContainsThePaletteColours();
     void everyImageTheStyleSheetPointsAtExists();
     void theUncheckedCheckboxIsActuallyVisible();
     void anInPlaceEditReThemesARunningApplication();
     void switchingTheOmarchyThemeReThemesARunningApplication();
+    void switchingTheOmarchyThemeReThemesARunningApplication_data();
     void shippedThemesWorkWithNoOmarchyInstalled();
     void aShippedPaletteMatchesTheThemeItIsNamedAfter();
     void aShippedPaletteMatchesTheThemeItIsNamedAfter_data();
@@ -164,12 +165,16 @@ void TestTheme::productionAccentDoesNotComeFromTheTheme() {
     QVERIFY(Palette::productionAccent() != Palette::developmentAccent());
 }
 
-void TestTheme::themeDirectoryHonoursXdgConfigHome() {
-    // Not a hardcoded ~/.config: the tests redirect it, and so do people with
-    // unusual setups.
-    const QString directory = ThemeManager::omarchyThemeDirectory();
-    QVERIFY(directory.endsWith(QStringLiteral("/omarchy/current/theme")));
-    QVERIFY2(directory.startsWith(qEnvironmentVariable("XDG_CONFIG_HOME")), qPrintable(directory));
+void TestTheme::themeDirectoryHonoursStateAndLegacyConfigHomes() {
+    bazashi::test::IsolatedHome home;
+    const QString suffix = QStringLiteral("/omarchy/current/theme");
+    const QString current = qEnvironmentVariable("XDG_STATE_HOME") + suffix;
+    const QString legacy = qEnvironmentVariable("XDG_CONFIG_HOME") + suffix;
+    QCOMPARE(ThemeManager::omarchyThemeDirectory(), current);
+    QVERIFY(QDir().mkpath(legacy));
+    QCOMPARE(ThemeManager::omarchyThemeDirectory(), legacy);
+    QVERIFY(QDir().mkpath(current));
+    QCOMPARE(ThemeManager::omarchyThemeDirectory(), current);
 }
 
 void TestTheme::styleSheetContainsThePaletteColours() {
@@ -296,11 +301,23 @@ void TestTheme::anInPlaceEditReThemesARunningApplication() {
     QCOMPARE(manager.palette().background.name(), QStringLiteral("#202020"));
 }
 
+void TestTheme::switchingTheOmarchyThemeReThemesARunningApplication_data() {
+    QTest::addColumn<QString>("homeVariable");
+    QTest::newRow("current-state") << QStringLiteral("XDG_STATE_HOME");
+    QTest::newRow("legacy-config") << QStringLiteral("XDG_CONFIG_HOME");
+}
+
 void TestTheme::switchingTheOmarchyThemeReThemesARunningApplication() {
+    bazashi::test::IsolatedHome home;
+    QFETCH(QString, homeVariable);
+    const QString expected = qEnvironmentVariable(homeVariable.toUtf8().constData()) +
+                             QStringLiteral("/omarchy/current/theme");
+    QVERIFY(QDir().mkpath(expected));
     // How Omarchy actually switches theme: current/theme is a symlink and the
     // switch re-points it. That changes the *parent* directory, not the theme
     // directory itself, so watching only the theme directory sees nothing.
     const QString directory = ThemeManager::omarchyThemeDirectory();
+    QCOMPARE(directory, expected);
     const QString current = QFileInfo(directory).absolutePath();
     const QString themes = QFileInfo(current).absolutePath() + QStringLiteral("/themes");
 

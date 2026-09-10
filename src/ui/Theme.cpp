@@ -216,13 +216,19 @@ std::optional<Palette> ThemeManager::builtInPalette(const QString& name) {
 }
 
 QString ThemeManager::omarchyThemeDirectory() {
-    // XDG_CONFIG_HOME, not a hardcoded ~/.config -- tests redirect it, and so
-    // do people with unusual setups.
+    // Current Omarchy stores generated theme state in XDG_STATE_HOME. Keep
+    // the config location for installations predating that move.
+    QString stateHome = qEnvironmentVariable("XDG_STATE_HOME");
+    if (stateHome.isEmpty()) {
+        stateHome = QDir::homePath() + QStringLiteral("/.local/state");
+    }
+    const QString current = stateHome + QStringLiteral("/omarchy/current/theme");
     QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (configHome.isEmpty()) {
         configHome = QDir::homePath() + QStringLiteral("/.config");
     }
-    return configHome + QStringLiteral("/omarchy/current/theme");
+    const QString legacy = configHome + QStringLiteral("/omarchy/current/theme");
+    return QFileInfo::exists(current) || !QFileInfo::exists(legacy) ? current : legacy;
 }
 
 bool ThemeManager::parseOmarchyColors(const QString& path, Palette& palette) {
