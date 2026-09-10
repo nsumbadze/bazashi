@@ -71,8 +71,7 @@ Sidebar::Sidebar(app::CommandRegistry& commands, QWidget* parent)
 
     // Shown instead of an empty tree, which would leave the user with nothing
     // to act on and no hint of what to do next.
-    m_empty =
-        new EmptyState(tr("No connections"), tr("They will appear here with their schemas."), this);
+    m_empty = new EmptyState(tr("No connections"), tr("Use + above to add a database."), this);
     m_empty->setCompact(true);
 
     auto* layout = new QVBoxLayout(this);

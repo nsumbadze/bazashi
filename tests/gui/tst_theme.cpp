@@ -12,6 +12,7 @@
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QImage>
+#include <QLabel>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -26,8 +27,11 @@
 
 #include <cstdio>
 
+#include "app/CommandRegistry.h"
 #include "support/TestSupport.h"
 #include "ui/AppStyle.h"
+#include "ui/EmptyState.h"
+#include "ui/Sidebar.h"
 #include "ui/SqlEditor.h"
 #include "ui/StyleAssets.h"
 #include "ui/Theme.h"
@@ -78,8 +82,54 @@ private slots:
     void theEditorKeepsItsMonospaceFontUnderTheApplicationSheet();
     void editorMetricsFollowThemeFontSizeChanges();
     void editorMetricsFollowDirectFontChanges();
+    void sidebarEmptyStateFollowsThemeChangesWithoutLabelBlocks();
     void aTickedRowInAListShowsATickNotACross();
 };
+
+void TestTheme::sidebarEmptyStateFollowsThemeChangesWithoutLabelBlocks() {
+    auto& manager = ThemeManager::shared();
+    manager.setForcedPalette(std::nullopt);
+    manager.setThemeName(QStringLiteral(":osaka-jade"));
+    bazashi::app::CommandRegistry commands;
+    Sidebar sidebar(commands);
+    sidebar.setHasConnections(false);
+    sidebar.resize(260, 600);
+    sidebar.show();
+    auto* empty = sidebar.findChild<EmptyState*>();
+    QVERIFY(empty);
+
+    for (const bool dark : {true, false}) {
+        manager.setForcedPalette(dark);
+        QApplication::processEvents();
+        const Palette palette = manager.palette();
+        const QImage pixels = sidebar.grab().toImage();
+        const qreal scale = pixels.devicePixelRatio();
+        const auto pixelAt = [&](QPoint point) {
+            return pixels.pixelColor(qRound(point.x() * scale), qRound(point.y() * scale)).rgba();
+        };
+        QCOMPARE(pixelAt(QPoint(10, sidebar.height() - 10)), palette.surface.rgba());
+        int labels = 0;
+        for (QLabel* label : empty->findChildren<QLabel*>()) {
+            if (!label->isVisible() || label->text().isEmpty()) {
+                continue;
+            }
+            ++labels;
+            const QColor text = label->text() == QStringLiteral("No connections")
+                                    ? palette.foreground
+                                    : palette.muted;
+            QCOMPARE(label->palette().color(QPalette::WindowText).rgba(), text.rgba());
+            // Sample blank corners inside each label, where the old local
+            // stylesheet painted rectangles from the previous theme.
+            QCOMPARE(pixelAt(label->mapTo(&sidebar, QPoint(1, 1))), palette.surface.rgba());
+            QCOMPARE(pixelAt(label->mapTo(&sidebar, QPoint(label->width() - 2, 1))),
+                     palette.surface.rgba());
+            QVERIFY(label->alignment().testFlag(Qt::AlignLeft));
+        }
+        QCOMPARE(labels, 2);
+    }
+    manager.setForcedPalette(std::nullopt);
+    manager.setThemeName({});
+}
 
 void TestTheme::parsesAVendoredOmarchyTheme() {
     Palette palette;
