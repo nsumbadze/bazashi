@@ -87,7 +87,7 @@ public:
 
 protected:
     qint64 writeData(const char* data, qint64 length) override {
-        struct stat status{};
+        struct stat status = {};
         m_observation.everyWriteWasPrivate &=
             ::fstat(handle(), &status) == 0 && (status.st_mode & 0777) == 0600;
         ++m_observation.writeCalls;
@@ -311,7 +311,7 @@ void TestExportUi::anOverwriteIsPrivateBeforeTheFirstByte() {
     QCOMPARE(contentsOf(path),
              streaming ? QStringLiteral("id,name\n1,one\n")
                        : QStringLiteral("id,name\n1,one\n2,two\n3,\n"));
-    struct stat status{};
+    struct stat status = {};
     QCOMPARE(::stat(QFile::encodeName(path).constData(), &status), 0);
     QCOMPARE(status.st_mode & 0777, mode_t{0600});
 }
@@ -332,7 +332,7 @@ void TestExportUi::permissionFailurePreservesTheGoodFile() {
     runObservedExport(streaming, path, observation, false);
     QCOMPARE(observation.writeCalls, 0);
     QCOMPARE(contentsOf(path), QStringLiteral("previous export\n"));
-    struct stat status{};
+    struct stat status = {};
     QCOMPARE(::stat(QFile::encodeName(path).constData(), &status), 0);
     QCOMPARE(status.st_mode & 0777, mode_t{0644});
 }
