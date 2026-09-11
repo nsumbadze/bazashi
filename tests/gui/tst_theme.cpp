@@ -9,7 +9,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QFontInfo>
 #include <QImage>
+#include <QLabel>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -24,8 +27,11 @@
 
 #include <cstdio>
 
+#include "app/CommandRegistry.h"
 #include "support/TestSupport.h"
 #include "ui/AppStyle.h"
+#include "ui/EmptyState.h"
+#include "ui/Sidebar.h"
 #include "ui/SqlEditor.h"
 #include "ui/StyleAssets.h"
 #include "ui/Theme.h"
@@ -37,6 +43,16 @@ namespace {
 QString fixture(const QString& name) {
     return QStringLiteral(BAZASHI_FIXTURE_DIR) + QStringLiteral("/theme/") + name;
 }
+
+class RestoreApplicationSheet {
+public:
+    RestoreApplicationSheet()
+        : m_previous(qApp->styleSheet()) {}
+    ~RestoreApplicationSheet() { qApp->setStyleSheet(m_previous); }
+
+private:
+    QString m_previous;
+};
 
 } // namespace
 
@@ -50,20 +66,70 @@ private slots:
     void aFileWithoutBackgroundOrForegroundIsRejected();
     void surfacesAreDerivedFromTheThemesOwnBackground();
     void productionAccentDoesNotComeFromTheTheme();
-    void themeDirectoryHonoursXdgConfigHome();
+    void themeDirectoryHonoursStateAndLegacyConfigHomes();
     void styleSheetContainsThePaletteColours();
     void everyImageTheStyleSheetPointsAtExists();
     void theUncheckedCheckboxIsActuallyVisible();
     void anInPlaceEditReThemesARunningApplication();
     void switchingTheOmarchyThemeReThemesARunningApplication();
+    void switchingTheOmarchyThemeReThemesARunningApplication_data();
     void shippedThemesWorkWithNoOmarchyInstalled();
     void aShippedPaletteMatchesTheThemeItIsNamedAfter();
     void aShippedPaletteMatchesTheThemeItIsNamedAfter_data();
     void everyStyleSheetPlaceholderIsFilledIn();
     void theStyleSheetParses();
     void theEditorIsNotWhiteOnADarkTheme();
+    void theEditorKeepsItsMonospaceFontUnderTheApplicationSheet();
+    void editorMetricsFollowThemeFontSizeChanges();
+    void editorMetricsFollowDirectFontChanges();
+    void sidebarEmptyStateFollowsThemeChangesWithoutLabelBlocks();
     void aTickedRowInAListShowsATickNotACross();
 };
+
+void TestTheme::sidebarEmptyStateFollowsThemeChangesWithoutLabelBlocks() {
+    auto& manager = ThemeManager::shared();
+    manager.setForcedPalette(std::nullopt);
+    manager.setThemeName(QStringLiteral(":osaka-jade"));
+    bazashi::app::CommandRegistry commands;
+    Sidebar sidebar(commands);
+    sidebar.setHasConnections(false);
+    sidebar.resize(260, 600);
+    sidebar.show();
+    auto* empty = sidebar.findChild<EmptyState*>();
+    QVERIFY(empty);
+
+    for (const bool dark : {true, false}) {
+        manager.setForcedPalette(dark);
+        QApplication::processEvents();
+        const Palette palette = manager.palette();
+        const QImage pixels = sidebar.grab().toImage();
+        const qreal scale = pixels.devicePixelRatio();
+        const auto pixelAt = [&](QPoint point) {
+            return pixels.pixelColor(qRound(point.x() * scale), qRound(point.y() * scale)).rgba();
+        };
+        QCOMPARE(pixelAt(QPoint(10, sidebar.height() - 10)), palette.surface.rgba());
+        int labels = 0;
+        for (QLabel* label : empty->findChildren<QLabel*>()) {
+            if (!label->isVisible() || label->text().isEmpty()) {
+                continue;
+            }
+            ++labels;
+            const QColor text = label->text() == QStringLiteral("No connections")
+                                    ? palette.foreground
+                                    : palette.muted;
+            QCOMPARE(label->palette().color(QPalette::WindowText).rgba(), text.rgba());
+            // Sample blank corners inside each label, where the old local
+            // stylesheet painted rectangles from the previous theme.
+            QCOMPARE(pixelAt(label->mapTo(&sidebar, QPoint(1, 1))), palette.surface.rgba());
+            QCOMPARE(pixelAt(label->mapTo(&sidebar, QPoint(label->width() - 2, 1))),
+                     palette.surface.rgba());
+            QVERIFY(label->alignment().testFlag(Qt::AlignLeft));
+        }
+        QCOMPARE(labels, 2);
+    }
+    manager.setForcedPalette(std::nullopt);
+    manager.setThemeName({});
+}
 
 void TestTheme::parsesAVendoredOmarchyTheme() {
     Palette palette;
@@ -149,12 +215,16 @@ void TestTheme::productionAccentDoesNotComeFromTheTheme() {
     QVERIFY(Palette::productionAccent() != Palette::developmentAccent());
 }
 
-void TestTheme::themeDirectoryHonoursXdgConfigHome() {
-    // Not a hardcoded ~/.config: the tests redirect it, and so do people with
-    // unusual setups.
-    const QString directory = ThemeManager::omarchyThemeDirectory();
-    QVERIFY(directory.endsWith(QStringLiteral("/omarchy/current/theme")));
-    QVERIFY2(directory.startsWith(qEnvironmentVariable("XDG_CONFIG_HOME")), qPrintable(directory));
+void TestTheme::themeDirectoryHonoursStateAndLegacyConfigHomes() {
+    bazashi::test::IsolatedHome home;
+    const QString suffix = QStringLiteral("/omarchy/current/theme");
+    const QString current = qEnvironmentVariable("XDG_STATE_HOME") + suffix;
+    const QString legacy = qEnvironmentVariable("XDG_CONFIG_HOME") + suffix;
+    QCOMPARE(ThemeManager::omarchyThemeDirectory(), current);
+    QVERIFY(QDir().mkpath(legacy));
+    QCOMPARE(ThemeManager::omarchyThemeDirectory(), legacy);
+    QVERIFY(QDir().mkpath(current));
+    QCOMPARE(ThemeManager::omarchyThemeDirectory(), current);
 }
 
 void TestTheme::styleSheetContainsThePaletteColours() {
@@ -281,11 +351,23 @@ void TestTheme::anInPlaceEditReThemesARunningApplication() {
     QCOMPARE(manager.palette().background.name(), QStringLiteral("#202020"));
 }
 
+void TestTheme::switchingTheOmarchyThemeReThemesARunningApplication_data() {
+    QTest::addColumn<QString>("homeVariable");
+    QTest::newRow("current-state") << QStringLiteral("XDG_STATE_HOME");
+    QTest::newRow("legacy-config") << QStringLiteral("XDG_CONFIG_HOME");
+}
+
 void TestTheme::switchingTheOmarchyThemeReThemesARunningApplication() {
+    bazashi::test::IsolatedHome home;
+    QFETCH(QString, homeVariable);
+    const QString expected = qEnvironmentVariable(homeVariable.toUtf8().constData()) +
+                             QStringLiteral("/omarchy/current/theme");
+    QVERIFY(QDir().mkpath(expected));
     // How Omarchy actually switches theme: current/theme is a symlink and the
     // switch re-points it. That changes the *parent* directory, not the theme
     // directory itself, so watching only the theme directory sees nothing.
     const QString directory = ThemeManager::omarchyThemeDirectory();
+    QCOMPARE(directory, expected);
     const QString current = QFileInfo(directory).absolutePath();
     const QString themes = QFileInfo(current).absolutePath() + QStringLiteral("/themes");
 
@@ -465,6 +547,83 @@ void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
     }
 
     qApp->setStyleSheet(previous);
+}
+
+void TestTheme::theEditorKeepsItsMonospaceFontUnderTheApplicationSheet() {
+    const RestoreApplicationSheet restore;
+    const QString family = Typography::shared().monoFamily;
+    QVERIFY(QFontDatabase::families().contains(family, Qt::CaseInsensitive));
+    const QString resolvedFamily = QFontInfo(QFont(family)).family();
+
+    // Exercise both an editor that already exists when the application is
+    // re-themed and one created while the application sheet is active.
+    SqlEditor existing;
+    existing.ensurePolished();
+    for (const Palette& palette : {ThemeManager::builtInOsakaJade(),
+                                   ThemeManager::builtInHackerman(),
+                                   ThemeManager::builtInLight()}) {
+        qApp->setStyleSheet(ThemeManager::styleSheetFor(palette));
+        SqlEditor fresh;
+        fresh.ensurePolished();
+        for (const SqlEditor* editor : {&existing, &fresh}) {
+            QCOMPARE(QFontInfo(editor->font()).family(), resolvedFamily);
+            QCOMPARE(QFontInfo(editor->document()->defaultFont()).family(), resolvedFamily);
+            QCOMPARE(editor->fontMetrics().horizontalAdvance(QLatin1Char('i')),
+                     editor->fontMetrics().horizontalAdvance(QLatin1Char('W')));
+        }
+    }
+}
+
+void TestTheme::editorMetricsFollowThemeFontSizeChanges() {
+    const RestoreApplicationSheet restore;
+    qApp->setStyleSheet(ThemeManager::styleSheetFor(ThemeManager::builtInDark(), 9));
+    SqlEditor editor;
+    editor.resize(500, 240);
+    editor.show();
+    auto* gutter = editor.findChild<QWidget*>(QStringLiteral("lineNumberArea"));
+    QVERIFY(gutter != nullptr);
+    const qreal smallTab = editor.tabStopDistance();
+    const int smallGutter = gutter->width();
+    const int smallViewportLeft = editor.viewport()->geometry().left();
+    QCOMPARE(QFontInfo(editor.font()).pointSize(), 9);
+    QCOMPARE(smallTab, editor.fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    QCOMPARE(smallGutter, editor.lineNumberAreaWidth());
+
+    // No explicit applyTheme() or resize: Qt's font/style change notification
+    // must keep an already-open console's tabs and line numbers aligned.
+    qApp->setStyleSheet(ThemeManager::styleSheetFor(ThemeManager::builtInLight(), 18));
+    QCOMPARE(QFontInfo(editor.font()).pointSize(), 18);
+    QCOMPARE(editor.tabStopDistance(),
+             editor.fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    QVERIFY(editor.tabStopDistance() > smallTab);
+    QCOMPARE(gutter->width(), editor.lineNumberAreaWidth());
+    QVERIFY(gutter->width() > smallGutter);
+    QCOMPARE(editor.viewport()->geometry().left() - smallViewportLeft,
+             gutter->width() - smallGutter);
+}
+
+void TestTheme::editorMetricsFollowDirectFontChanges() {
+    const RestoreApplicationSheet restore;
+    qApp->setStyleSheet(QString());
+    SqlEditor editor;
+    editor.resize(500, 240);
+    editor.show();
+    auto* gutter = editor.findChild<QWidget*>(QStringLiteral("lineNumberArea"));
+    QVERIFY(gutter != nullptr);
+    const qreal initialTab = editor.tabStopDistance();
+    const int initialGutter = gutter->width();
+    const int initialViewportLeft = editor.viewport()->geometry().left();
+
+    QFont enlarged = editor.font();
+    enlarged.setPointSize(QFontInfo(enlarged).pointSize() + 8);
+    editor.setFont(enlarged);
+    QCOMPARE(editor.tabStopDistance(),
+             editor.fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    QVERIFY(editor.tabStopDistance() > initialTab);
+    QCOMPARE(gutter->width(), editor.lineNumberAreaWidth());
+    QVERIFY(gutter->width() > initialGutter);
+    QCOMPARE(editor.viewport()->geometry().left() - initialViewportLeft,
+             gutter->width() - initialGutter);
 }
 
 void TestTheme::aShippedPaletteMatchesTheThemeItIsNamedAfter_data() {

@@ -19,7 +19,6 @@ namespace {
 /// back as a tofu box on a machine whose family check had already passed.
 constexpr char32_t kGlyphNewConsole = U'\uf15c';    // nf-fa-file_text
 constexpr char32_t kGlyphNewConnection = U'\uf0c1'; // nf-fa-link
-constexpr char32_t kGlyphPalette = U'\uf002';       // nf-fa-search
 
 QString glyphOr(char32_t codePoint, const QString& fallback) {
     return Typography::shared().glyphOr(codePoint, fallback);
@@ -72,13 +71,12 @@ HeaderBar::HeaderBar(app::CommandRegistry& commands, QWidget* parent)
                                       glyphOr(kGlyphNewConsole, tr("+ SQL"))));
     m_buttons.append(addCommandButton(QStringLiteral("connection.new"),
                                       glyphOr(kGlyphNewConnection, tr("+ DB"))));
+    m_paletteButton = addCommandButton(QStringLiteral("view.commandPalette"), tr("Commands"));
+    m_paletteButton->setObjectName(QStringLiteral("headerPaletteButton"));
+    m_buttons.append(m_paletteButton);
     for (QToolButton* button : m_buttons) {
         layout->addWidget(button);
     }
-
-    m_paletteHint = new QLabel(this);
-    m_paletteHint->setObjectName(QStringLiteral("headerPaletteHint"));
-    layout->addWidget(m_paletteHint);
 
     connect(&m_commands,
             &app::CommandRegistry::contextInvalidated,
@@ -89,15 +87,16 @@ HeaderBar::HeaderBar(app::CommandRegistry& commands, QWidget* parent)
     applyTheme();
 }
 
-QToolButton* HeaderBar::addCommandButton(const QString& id, const QString& glyph) {
+QToolButton* HeaderBar::addCommandButton(const QString& id, const QString& text) {
     auto* button = new QToolButton(this);
     button->setObjectName(QStringLiteral("headerButton"));
-    button->setText(glyph);
+    button->setText(text);
     button->setAutoRaise(true);
     button->setCursor(Qt::PointingHandCursor);
     button->setProperty("commandId", id);
 
     if (const app::Command* command = m_commands.find(id)) {
+        button->setAccessibleName(command->title);
         const QString shortcut =
             QKeySequence::fromString(command->defaultShortcut, QKeySequence::PortableText)
                 .toString(QKeySequence::NativeText);
@@ -157,30 +156,35 @@ void HeaderBar::applyTheme() {
     const QColor accent =
         m_hasConnection ? Palette::environmentAccent(m_config.environment) : palette.muted;
 
-    setStyleSheet(
-        QStringLiteral(
-            "QWidget#headerBar { background: %1; border-bottom: 1px solid %2; }"
-            "QLabel#headerName { color: %3; font-weight: 600; }"
-            "QLabel#headerTarget { color: %4; font-family: \"%7\"; }"
-            "QLabel#headerEnvironment { color: %5; border: 1px solid %5; padding: 0 5px; "
-            "font-size: %8pt; font-weight: 700; }"
-            "QLabel#headerPaletteHint { color: %4; border: 1px solid %2; padding: 1px 6px; }"
-            "QToolButton#headerButton { color: %4; border: none; padding: 2px 7px; "
-            "font-family: \"%7\"; }"
-            "QToolButton#headerButton:hover { color: %6; background: %2; }"
-            // Dimmed, not erased. %2 is the border colour, which is chosen to
-            // disappear into the background: a disabled button drawn in it is
-            // an empty gap the user cannot ask about.
-            "QToolButton#headerButton:disabled { color: %9; }")
-            .arg(palette.surface.name(),
-                 palette.border.name(),
-                 palette.foreground.name(),
-                 palette.muted.name(),
-                 accent.name(),
-                 palette.accent.name(),
-                 type.monoFamily)
-            .arg(std::max(7, type.basePointSize - 2))
-            .arg(dimmed(palette.muted, palette.surface).name()));
+    QString sheet = QStringLiteral(
+        "QWidget#headerBar { background: ${surface}; border-bottom: 1px solid ${border}; }"
+        "QLabel#headerName { color: ${foreground}; font-weight: 600; }"
+        "QLabel#headerTarget { color: ${muted}; font-family: \"${monoFamily}\"; }"
+        "QLabel#headerEnvironment { color: ${environment}; border: 1px solid ${environment}; "
+        "padding: 0 5px; font-size: ${badgeSize}pt; font-weight: 700; }"
+        "QToolButton#headerPaletteButton { color: ${muted}; border: 1px solid ${border}; "
+        "padding: 2px 6px; }"
+        "QToolButton#headerButton { color: ${muted}; border: none; padding: 2px 7px; "
+        "font-family: \"${monoFamily}\"; }"
+        "QToolButton#headerButton:hover, QToolButton#headerPaletteButton:hover { "
+        "color: ${accent}; background: ${border}; }"
+        "QToolButton#headerPaletteButton:focus { border: 1px solid ${accent}; }"
+        "QToolButton#headerButton:disabled, QToolButton#headerPaletteButton:disabled { "
+        "color: ${disabled}; }");
+    const QList<QPair<QString, QString>> tokens{
+        {QStringLiteral("surface"), palette.surface.name()},
+        {QStringLiteral("border"), palette.border.name()},
+        {QStringLiteral("foreground"), palette.foreground.name()},
+        {QStringLiteral("muted"), palette.muted.name()},
+        {QStringLiteral("environment"), accent.name()},
+        {QStringLiteral("accent"), palette.accent.name()},
+        {QStringLiteral("monoFamily"), type.monoFamily},
+        {QStringLiteral("badgeSize"), QString::number(std::max(7, type.basePointSize - 2))},
+        {QStringLiteral("disabled"), dimmed(palette.muted, palette.surface).name()}};
+    for (const auto& [name, value] : tokens) {
+        sheet.replace(QStringLiteral("${") + name + QLatin1Char('}'), value);
+    }
+    setStyleSheet(sheet);
 
     const app::Command* palette_command = m_commands.find(QStringLiteral("view.commandPalette"));
     const QString shortcut =
@@ -188,12 +192,8 @@ void HeaderBar::applyTheme() {
             ? QString()
             : QKeySequence::fromString(palette_command->defaultShortcut, QKeySequence::PortableText)
                   .toString(QKeySequence::NativeText);
-    // The hint is the replacement for the menu bar's discoverability, so it
-    // names the real binding rather than a generic "search" affordance.
-    m_paletteHint->setText(
-        shortcut.isEmpty()
-            ? tr("Commands")
-            : QStringLiteral("%1  %2").arg(glyphOr(kGlyphPalette, tr("Commands")), shortcut));
+    m_paletteButton->setText(shortcut.isEmpty() ? tr("Commands")
+                                                : tr("Commands  %1").arg(shortcut));
     refreshCommandStates();
 }
 

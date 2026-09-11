@@ -12,6 +12,7 @@ constexpr auto kFontPointSize = "appearance.fontPointSize";
 constexpr auto kBrowsePageSize = "data.browsePageSize";
 constexpr auto kConfirmEveryWrite = "safety.confirmEveryWrite";
 constexpr auto kRestoreTabs = "workspace.restoreTabs";
+constexpr auto kRememberSqlEditorContents = "workspace.rememberSqlEditorContents";
 constexpr auto kKeepHistory = "workspace.keepHistory";
 
 int clamp(int value, int low, int high) {
@@ -79,6 +80,8 @@ Settings::Settings(WorkspaceStore& store, QObject* parent)
                     QStringLiteral("1");
     m_restoreTabs = m_store.setting(QString::fromUtf8(kRestoreTabs), QStringLiteral("1")) ==
                     QStringLiteral("1");
+    m_rememberSqlEditorContents = m_store.setting(QString::fromUtf8(kRememberSqlEditorContents),
+                                                  QStringLiteral("1")) == QStringLiteral("1");
 }
 
 void Settings::store(const QString& key, const QString& value) {
@@ -154,6 +157,19 @@ void Settings::setKeepHistory(bool keep) {
     m_keepHistory = keep;
     store(QString::fromUtf8(kKeepHistory), keep ? QStringLiteral("1") : QStringLiteral("0"));
     emit changed();
+}
+
+void Settings::setRememberSqlEditorContents(bool remember) {
+    if (remember == m_rememberSqlEditorContents) {
+        return;
+    }
+    m_rememberSqlEditorContents = remember;
+    const bool saved = m_store.setSetting(QString::fromUtf8(kRememberSqlEditorContents),
+                                          remember ? QStringLiteral("1") : QStringLiteral("0"));
+    emit changed();
+    if (!saved) {
+        emit editorPersistenceSaveFailed();
+    }
 }
 
 } // namespace bazashi::app

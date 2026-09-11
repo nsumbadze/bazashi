@@ -42,8 +42,9 @@ const char* toString(ResultState state) noexcept {
     return "unknown";
 }
 
-ResultChunk::ResultChunk(int columnCount)
-    : m_columnCount(std::max(0, columnCount)) {}
+ResultChunk::ResultChunk(int columnCount, ResultMemoryReservation reservation)
+    : m_reservation(std::move(reservation)),
+      m_columnCount(std::max(0, columnCount)) {}
 
 void ResultChunk::reserve(int rowCount, std::size_t byteEstimate) {
     if (rowCount > 0 && m_columnCount > 0) {

@@ -37,10 +37,9 @@ public:
     void applyTheme();
 
 private:
-    /// A flat glyph button bound to a command id. Its tooltip carries the
-    /// command's own title and shortcut, so the strip stays legible without
-    /// labels while remaining explainable on hover.
-    QToolButton* addCommandButton(const QString& id, const QString& glyph);
+    /// A button bound to a command id. Its tooltip carries the command's own
+    /// title and shortcut, including when its visible label is just a glyph.
+    QToolButton* addCommandButton(const QString& id, const QString& text);
     void refreshCommandStates();
 
     app::CommandRegistry& m_commands;
@@ -48,7 +47,7 @@ private:
     QLabel* m_name = nullptr;
     QLabel* m_environment = nullptr;
     QLabel* m_target = nullptr;
-    QLabel* m_paletteHint = nullptr;
+    QToolButton* m_paletteButton = nullptr;
     QList<QToolButton*> m_buttons;
     db::ConnectionConfig m_config;
     bool m_hasConnection = false;

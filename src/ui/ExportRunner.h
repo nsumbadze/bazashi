@@ -23,9 +23,6 @@ struct ExportOutcome {
     quint64 rows = 0;
     /// Why it failed. Empty when it did not.
     QString error;
-    /// Something worth saying about a file that was written anyway -- so far,
-    /// only a failure to restrict its permissions.
-    QString warning;
 };
 
 /// Streams a model's loaded rows to a file.
@@ -43,13 +40,17 @@ struct ExportOutcome {
 [[nodiscard]] ExportOutcome
 exportResult(const ResultTableModel& model, const QString& path, const db::ExportOptions& options);
 
+/// Uses an unopened file supplied by the caller. Atomic replacement and
+/// owner-only permissions are enforced before any result bytes are written.
+[[nodiscard]] ExportOutcome
+exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOptions& options);
+
 /// Writes a result to a file as it arrives from the server.
 ///
 /// The other exportResult() writes the rows the grid is holding, which for a
 /// browse tab is one page. This one drives a statement of its own and writes
-/// each chunk as it lands, so "the whole table" costs one chunk of memory
-/// rather than the whole table -- which is the only way it can be offered at
-/// all on a relation with millions of rows.
+/// each chunk as it lands, releasing it after writing. Queued chunks still
+/// count against the sessions' shared memory budget.
 ///
 /// Owns the file until the result finishes. It deletes itself when the export
 /// ends, so a caller that starts one and walks away leaks nothing.
@@ -59,7 +60,15 @@ class StreamingExport : public QObject {
 public:
     StreamingExport(app::Connection& connection,
                     quint64 executionId,
-                    QString path,
+                    const QString& path,
+                    db::ExportOptions options,
+                    QObject* parent = nullptr);
+
+    /// Takes ownership of a non-null, unopened file. The path overload uses
+    /// this same route, including its permission and atomic-write checks.
+    StreamingExport(app::Connection& connection,
+                    quint64 executionId,
+                    std::unique_ptr<QSaveFile> file,
                     db::ExportOptions options,
                     QObject* parent = nullptr);
 
@@ -79,6 +88,7 @@ private:
     db::ExportOptions m_options;
     std::unique_ptr<QSaveFile> m_file;
     std::unique_ptr<db::ResultExporter> m_exporter;
+    bool m_done = false;
 };
 
 /// The selected cells, formatted for the clipboard.

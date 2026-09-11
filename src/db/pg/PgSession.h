@@ -51,7 +51,8 @@ public:
     };
     Q_ENUM(State)
 
-    explicit PgSession(QObject* parent = nullptr);
+    explicit PgSession(QObject* parent = nullptr,
+                       std::shared_ptr<ResultMemoryBudget> memoryBudget = {});
     ~PgSession() override;
 
     PgSession(const PgSession&) = delete;
@@ -177,6 +178,8 @@ private:
         int taggedResults = 0;
         long long affectedRows = -1;
         quint64 rowsDelivered = 0;
+        std::size_t bytesDelivered = 0;
+        bool resultLimitReached = false;
         bool producedRows = false;
         int terminalResults = 0;
         /// The session's transaction state before this execution, which is
@@ -184,12 +187,15 @@ private:
         /// (it is not, inside a transaction that would roll the SET back).
         TransactionState transactionBefore = TransactionState::Unknown;
         bool cancelRequested = false;
+        bool cancelDispatchPending = false;
+        bool statementDrained = false;
         /// The request could not be delivered. The query then runs to
         /// completion, and saying so is more useful than pretending otherwise.
         bool cancelDispatchFailed = false;
         QString cancelDispatchError;
 
         core::Error error;
+        core::Error userStatementError;
     };
 
     void setState(State state);
@@ -225,6 +231,7 @@ private:
     void failExecution(core::Error error, ResultState state);
     void handleTuplesResult(PgResultPtr result);
     void convertPendingRows();
+    void stopForResultLimit(const QString& reason);
     void scheduleContinuation();
     [[nodiscard]] static bool isExecutionResultStatus(int status);
     void continueFlush();
@@ -236,6 +243,7 @@ private:
     void failOpen(core::Error error);
     void teardown();
 
+    std::shared_ptr<ResultMemoryBudget> m_memoryBudget;
     PgConnPtr m_conn;
     ConnectionParameters m_parameters;
     ConnectionConfig m_config;
@@ -255,6 +263,8 @@ private:
 #endif
 
     QTimer m_openDeadline;
+    QTimer m_cancelDeadline;
+    QMetaObject::Connection m_legacyCancelConnection;
 
     Job m_job = Job::None;
     std::optional<Execution> m_execution;

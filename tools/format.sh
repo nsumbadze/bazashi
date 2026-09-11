@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Apply clang-format to every source file, or verify formatting with --check.
-# CI runs the --check form; a failure there means someone skipped this script.
+# CI uses clang-format 18. Set CLANG_FORMAT to the same version when the local
+# default differs: newer formatters can disagree even with the same style file.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,6 +21,8 @@ if ! command -v "$clang_format" >/dev/null 2>&1; then
     echo "error: $clang_format not found; set CLANG_FORMAT to override" >&2
     exit 1
 fi
+
+"$clang_format" --version
 
 if [[ "${1:-}" == "--check" ]]; then
     "$clang_format" --dry-run --Werror "${files[@]}"

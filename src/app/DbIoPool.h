@@ -6,6 +6,8 @@
 #include <memory>
 #include <vector>
 
+#include "db/api/ResultMemory.h"
+
 namespace bazashi::app {
 
 /// The threads that database sessions live on.
@@ -27,6 +29,11 @@ public:
 
     [[nodiscard]] int threadCount() const;
 
+    /// One budget across every connection and queued result delivery.
+    [[nodiscard]] std::shared_ptr<db::ResultMemoryBudget> resultMemoryBudget() const {
+        return m_resultMemoryBudget;
+    }
+
     /// Resizes the pool. Only meaningful before any session has been created;
     /// existing sessions stay pinned to the thread they were given.
     void setThreadCount(int count);
@@ -45,6 +52,8 @@ private:
     void ensureStarted();
 
     std::vector<std::unique_ptr<QThread>> m_threads;
+    std::shared_ptr<db::ResultMemoryBudget> m_resultMemoryBudget =
+        std::make_shared<db::ResultMemoryBudget>();
     int m_requestedCount = 0;
     std::size_t m_next = 0;
 };

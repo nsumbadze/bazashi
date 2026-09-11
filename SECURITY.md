@@ -61,6 +61,9 @@ Guaranteed, and covered by tests that fail if the protection is removed:
   each time — the user chooses which.
 * Every workspace artifact is created readable by its owner only, and a failure
   to secure one is reported rather than ignored.
+* Result exports restrict their temporary file to its owner before writing any
+  rows, then replace the destination atomically. Permission failures or incomplete
+  results leave an existing destination intact.
 * No credential reaches a command line or an environment variable. `pg_dump`
   gets a `PGPASSFILE` created with mode 0600; `ssh` gets no password at all.
 * Extra libpq parameters are allowlisted, so a stored configuration cannot
@@ -75,6 +78,10 @@ none:
 
 * History redaction is best-effort. It removes the password forms it knows
   about; no such filter is complete. History can be turned off and cleared.
+* Remembered SQL editor contents are separate from history and are not redacted.
+  Disable both controls in Preferences to prevent automatic SQL persistence.
+  Disabling editor persistence removes saved tab entries; clearing entries does
+  not securely erase previous journal pages, backups or explicitly saved SQL files.
 * Passwords typed into SQL, kept in `.pgpass`, or captured by third-party
   diagnostics are outside this application's control.
 * Memory wiping is a best-effort reduction of residual copies. It does not

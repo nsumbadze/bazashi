@@ -36,6 +36,8 @@ enum class ErrorKind : std::uint8_t {
     Cancelled,
     /// Local workspace, settings or history storage failed.
     LocalState,
+    /// A local result row or memory budget was reached.
+    ResourceLimit,
     /// The Secret Service refused, was unavailable, or the user dismissed it.
     Secret,
     /// The connection configuration itself is unusable.

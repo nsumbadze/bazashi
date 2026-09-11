@@ -905,6 +905,15 @@ void MainWindow::applySettings() {
     if (m_settings == nullptr) {
         return;
     }
+    // Forget saved editors immediately, including at startup. Waiting until
+    // close would leave their text saved after the user has opted out.
+    if (!m_settings->rememberSqlEditorContents() && m_workspaceUsable &&
+        !m_workspace.replaceTabs({})) {
+        statusBar()->showMessage(
+            tr("Could not remove saved SQL editor contents. Check that the workspace is "
+               "writable and has free space."),
+            20000);
+    }
     switch (m_settings->themeSource()) {
     case app::ThemeSource::System:
         ThemeManager::shared().setThemeName({});
@@ -1680,6 +1689,13 @@ void MainWindow::restoreWorkspace() {
     // live. Everything before this point runs on the defaults.
     m_settings = std::make_unique<app::Settings>(m_workspace);
     connect(m_settings.get(), &app::Settings::changed, this, &MainWindow::applySettings);
+    connect(m_settings.get(), &app::Settings::editorPersistenceSaveFailed, this, [this] {
+        statusBar()->showMessage(
+            tr("Could not save the SQL editor privacy preference. This choice applies only "
+               "to this session and may reset after restarting. Check that the workspace "
+               "is writable and has free space."),
+            20000);
+    });
     applySettings();
 
     const QByteArray geometry = m_workspace.layoutState(QStringLiteral("window.geometry"));
@@ -1698,7 +1714,9 @@ void MainWindow::restoreWorkspace() {
 
     int currentIndex = -1;
     const QList<app::TabState> savedTabs =
-        m_settings->restoreTabs() ? m_workspace.tabs() : QList<app::TabState>{};
+        m_settings->restoreTabs() && m_settings->rememberSqlEditorContents()
+            ? m_workspace.tabs()
+            : QList<app::TabState>{};
     for (const app::TabState& tab : savedTabs) {
         QueryTab* restored = addQueryTab(byId.value(tab.connectionId), tab.sql);
         restored->setCursorPosition(tab.cursorPosition);
@@ -1732,20 +1750,24 @@ bool MainWindow::saveWorkspace() {
     }
 
     QList<app::TabState> tabs;
-    tabs.reserve(m_tabs->count());
-    for (int index = 0; index < m_tabs->count(); ++index) {
-        auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index));
-        if (tab == nullptr) {
-            continue;
+    // Reopening and keeping statement history are separate choices. Editor
+    // text is unredacted, so only this explicit preference permits saving it.
+    if (m_settings != nullptr && m_settings->rememberSqlEditorContents()) {
+        tabs.reserve(m_tabs->count());
+        for (int index = 0; index < m_tabs->count(); ++index) {
+            auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index));
+            if (tab == nullptr) {
+                continue;
+            }
+            tabs.append(app::TabState{.connectionId = tab->connection() != nullptr
+                                                          ? tab->connection()->config().id
+                                                          : QString(),
+                                      .position = index,
+                                      .sql = tab->text(),
+                                      .cursorPosition = tab->cursorPosition(),
+                                      .splitterState = tab->splitterState(),
+                                      .isCurrent = index == m_tabs->currentIndex()});
         }
-        tabs.append(app::TabState{.connectionId = tab->connection() != nullptr
-                                                      ? tab->connection()->config().id
-                                                      : QString(),
-                                  .position = index,
-                                  .sql = tab->text(),
-                                  .cursorPosition = tab->cursorPosition(),
-                                  .splitterState = tab->splitterState(),
-                                  .isCurrent = index == m_tabs->currentIndex()});
     }
     ok = m_workspace.replaceTabs(tabs) && ok;
     return ok;

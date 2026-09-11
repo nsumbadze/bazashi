@@ -3,7 +3,7 @@
 
 #include <QAbstractItemView>
 #include <QCompleter>
-#include <QFontDatabase>
+#include <QEvent>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScrollBar>
@@ -37,11 +37,12 @@ private:
 
 SqlEditor::SqlEditor(QWidget* parent)
     : QPlainTextEdit(parent) {
+    setObjectName(QStringLiteral("sqlEditor"));
     m_lineNumberArea = new LineNumberArea(this);
+    m_lineNumberArea->setObjectName(QStringLiteral("lineNumberArea"));
     m_highlighter = new SqlHighlighter(document());
 
-    setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    setTabStopDistance(fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    setFont(QFont(Typography::shared().monoFamily));
     setLineWrapMode(QPlainTextEdit::NoWrap);
     setPlaceholderText(tr("Write SQL here. Ctrl+Return runs the statement under the cursor."));
 
@@ -63,8 +64,23 @@ SqlEditor::SqlEditor(QWidget* parent)
 }
 
 void SqlEditor::applyTheme() {
+    updateFontMetrics();
     m_highlighter->refreshFormats();
     updateExtraSelections();
+    m_lineNumberArea->update();
+}
+
+void SqlEditor::changeEvent(QEvent* event) {
+    QPlainTextEdit::changeEvent(event);
+    if (m_lineNumberArea != nullptr &&
+        (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)) {
+        updateFontMetrics();
+    }
+}
+
+void SqlEditor::updateFontMetrics() {
+    setTabStopDistance(fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    updateLineNumberAreaWidth();
     m_lineNumberArea->update();
 }
 
@@ -78,6 +94,9 @@ int SqlEditor::lineNumberAreaWidth() const {
 
 void SqlEditor::updateLineNumberAreaWidth() {
     setViewportMargins(lineNumberAreaWidth(), 0, 0, 0);
+    const QRect area = contentsRect();
+    m_lineNumberArea->setGeometry(
+        QRect(area.left(), area.top(), lineNumberAreaWidth(), area.height()));
 }
 
 void SqlEditor::updateLineNumberArea(const QRect& rect, int dy) {
@@ -93,15 +112,14 @@ void SqlEditor::updateLineNumberArea(const QRect& rect, int dy) {
 
 void SqlEditor::resizeEvent(QResizeEvent* event) {
     QPlainTextEdit::resizeEvent(event);
-    const QRect area = contentsRect();
-    m_lineNumberArea->setGeometry(
-        QRect(area.left(), area.top(), lineNumberAreaWidth(), area.height()));
+    updateLineNumberAreaWidth();
 }
 
 void SqlEditor::paintLineNumbers(QPaintEvent* event) {
     const Palette& palette = ThemeManager::shared().palette();
 
     QPainter painter(m_lineNumberArea);
+    painter.setFont(font());
     painter.fillRect(event->rect(), palette.surfaceAlt);
 
     QTextBlock block = firstVisibleBlock();

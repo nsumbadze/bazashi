@@ -73,6 +73,15 @@ plus a prefix-sum row index; locating row *n* is an `upper_bound`. Cells are con
 Column metadata arrives as its own `ResultStarted` event rather than riding on the first
 chunk — otherwise a zero-row result would have nowhere to carry its headers.
 
+`DbIoPool` gives its sessions a shared `ResultMemoryBudget` (256 MiB). Before copying,
+the producer reserves the chunk object, cell array and exact payload size. A move-only
+reservation lives in the chunk and releases the charge when its last consumer lets go,
+including chunks still in Qt's event queue. Ordinary executions also stop at 128 MiB
+or one million delivered rows. Limits produce a `ResourceLimit` error, preserve partial
+rows, cancel further work and drain the connection. Whole-table exports waive only the
+cumulative limits, because they consume and release chunks. libpq buffers, metadata and
+allocator overhead are outside this accounting; it is not an RSS limit.
+
 Logical results are tracked by **terminal status and command tag**, never by counting
 `PGresult` objects: in chunked mode a single statement legitimately produces many
 `PGRES_TUPLES_CHUNK` results followed by one `PGRES_TUPLES_OK`.
@@ -87,7 +96,7 @@ Logical results are tracked by **terminal status and command tag**, never by cou
 | Value longer than `u32` | Rejected explicitly with an error, never truncated |
 | Rows then a fatal error | Rows kept, result state `Partial`, banner plus the error |
 | Rows then cancellation | Rows kept, result state `Cancelled(partial)` |
-| Cell larger than the activation budget | Explicit exception to the budget — otherwise one wide value would deadlock the loop |
+| Cell larger than the activation budget | One row may exceed the work-per-activation budget, but must fit the result and shared storage limits before copying |
 
 ## The reactor
 
@@ -127,14 +136,18 @@ Disconnected
 
 Handled explicitly: cancellable connect; write readiness for `PQflush`; drain to `nullptr`
 after success, error *and* cancellation; **a successful cancel dispatch does not mean the
-query was cancelled** — the main channel must still deliver the terminal result before the
-session is idle; cancel-after-completion and repeated cancel guarded by a monotonic
+query was cancelled** — both dispatch and draining the main channel must finish before
+the session is idle. If dispatch takes longer than ten seconds, close the session to
+prevent a late cancel from reaching subsequent work. Cancel-after-completion and repeated
+cancel are guarded by a monotonic
 execution id, with late results dropped by id rather than by state; connection loss
 mid-query becoming `Failed` with chunks preserved as `Partial`.
 
 On libpq 14–16 the fallback `PQcancel()` is **blocking** — it opens its own connection.
 It runs on `PgBlockingWorker`, never on a reactor thread, holding a `PGcancel` token whose
 lifetime is guaranteed until the call returns.
+Worker cancel jobs use process-wide unique ids, independent of execution ids, so sessions
+sharing a worker cannot consume each other's completion signals.
 
 ## Session hosting
 
@@ -239,10 +252,10 @@ a URI, argv, or the environment.
 ## Commands
 
 Every user-invocable action is one `app::CommandRegistry` entry: id, title, category,
-default shortcut, an enablement predicate and an invocation. The menu bar, the command
-palette and the shortcut are generated from that entry, so a command cannot exist in one
-place and be missing from another — `tests/gui/tst_commandpalette.cpp` fails when the menu
-bar and the registry disagree.
+default shortcut, an enablement predicate and an invocation. The command palette and
+window `QAction` shortcuts are generated from that entry. There is no menu bar;
+`tests/gui/tst_commandpalette.cpp` checks its absence and verifies that every command
+keeps its palette row and action. The header's Commands button invokes the same registry.
 
 Enablement is a predicate, re-asked whenever `contextChanged()` fires (focus, connections,
 tabs, execution state). A stored flag would have to be updated from every site that could
@@ -268,7 +281,8 @@ or KDE.
 
 Live reload watches four paths, not one: the theme directory, the directory it resolves
 to, its `colors.toml`, and **the parent the theme symlink lives in**. Omarchy switches
-theme by replacing `~/.config/omarchy/current/theme`, which modifies `current/` and leaves
+theme by replacing `~/.local/state/omarchy/current/theme` (or the older
+`~/.config/omarchy/current/theme`), which modifies `current/` and leaves
 the old target untouched — watching only the theme directory detects an in-place colour
 edit and misses every actual theme switch. That was a real bug, found by
 `tests/gui/tst_theme.cpp` performing the symlink replacement the way `ln -sfn` does.

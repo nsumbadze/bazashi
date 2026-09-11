@@ -3,12 +3,13 @@
 ## Arch / Omarchy setup
 
 ```sh
-sudo pacman -S --needed base-devel cmake ninja qt6-base postgresql-libs sqlite \
+sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-wayland postgresql-libs sqlite \
                         libsecret clang docker docker-compose git
 ```
 
 Everything else is vendored or part of the toolchain. Qt 6 Widgets, `libpq`, `sqlite3` and
 `libsecret` are the only external runtime dependencies, and `libsecret` is optional.
+`qt6-wayland` supplies the native Wayland platform plugin used on Hyprland.
 
 `libsecret` needs a running Secret Service to be useful. On Omarchy, `gnome-keyring-daemon`
 usually already owns `org.freedesktop.secrets`. Check with:
@@ -39,6 +40,20 @@ Without it that path would only ever run in one CI job, and would rot:
 cmake --preset legacy-cancel && cmake --build --preset legacy-cancel
 BAZASHI_TEST_PG_DSN=... ctest --preset legacy-cancel -L integration
 ```
+
+## Staged installation
+
+For a staged installation without modifying the system:
+
+```sh
+cmake --preset release
+cmake --build --preset release
+cmake --install build/release --prefix "$PWD/build/install"
+```
+
+This stages the executable, desktop metadata and icons. It does not build an Arch
+package or register a launcher system-wide. Package installation/upgrade validation
+remains part of the [release plan](04-roadmap.md).
 
 ## Tests
 

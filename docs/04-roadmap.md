@@ -7,6 +7,43 @@ actually shipped, because a roadmap that only ever describes the future stops be
 An item is **done** when it is reachable from the interface *and* covered by a test that
 fails when it is removed — not when the code exists.
 
+## Next milestone — a dependable Omarchy daily driver
+
+Prioritize predictable memory use, privacy, native desktop behavior and installation
+before another database engine or graphical schema authoring.
+
+Implemented in the daily-driver hardening branch:
+
+* Export files become owner-only before the first byte is written; permission failure
+  and incomplete streaming results preserve the previous destination.
+* Remembered SQL editor contents have an independent off switch. History and editor
+  persistence explain their separate privacy implications.
+* Query results have cumulative row/storage limits and share a live chunk budget across
+  connections and queued delivery. Partial results are explicit; cancel completion and
+  draining both finish before another statement starts.
+* SQL keeps its installed monospace font under the application stylesheet. Commands
+  opens from a mouse-accessible header button as well as the keyboard.
+* System theme discovery supports current Omarchy state paths and older config paths.
+
+Release acceptance, in order:
+
+1. **Compatibility:** run all gates on PostgreSQL 13 and 18, minimum Qt 6.4 and supported
+   compilers; exercise the legacy libpq cancellation path. Local current-toolchain checks
+   do not replace this matrix.
+2. **Desktop:** verify tiled and floating windows, narrow splits, 100%/125%/150% scaling,
+   keyboard and mouse palette use, dialog focus and dismissal, and live light/dark theme
+   switching in Hyprland. Keep actual screenshots and describe which cases were run.
+3. **Installation:** validate the release build, staged desktop file and icon installation,
+   then provide an Arch package with declared Wayland and optional keyring dependencies.
+   Test install, upgrade and removal in a clean environment before publishing it.
+4. **Daily-use trial:** exercise a large schema, several connections, long queries,
+   disconnected servers, locked/unavailable keyring and confidential SQL. Record idle RSS,
+   first rows, cancellation latency and event-loop gaps against the performance budgets.
+5. **Large-query follow-up:** design server-side fetching/backpressure with transaction
+   ownership spelled out. Current chunk caps do not bound libpq buffers or all process RSS.
+
+See [release review](08-release-review.md) for evidence and remaining gaps.
+
 ## Phase 1 — daily driver
 
 *The features that turn "it works" into "I use this every day".*

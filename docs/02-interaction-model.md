@@ -4,7 +4,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ menu bar                                                             │
+│ active connection · target · environment                 Commands    │
 ├────────────────┬─────────────────────────────────────────────────────┤
 │                │ [ query 1 ] [ query 2 ] [ + ]         ← editor tabs  │
 │  connections   ├─────────────────────────────────────────────────────┤
@@ -46,7 +46,9 @@ A tab has at most one in-flight execution. Three cases, three behaviours:
 | Idle | Falls through to the editor (clears selection, exits find, etc.) |
 
 Cancelling is not the same as hiding a result. The session is not idle again until the
-server has produced the terminal result and the connection has been fully drained.
+server has produced the terminal result, the connection has been fully drained, and
+cancel dispatch has finished. Waiting for both channels prevents a late cancel from
+affecting the next statement.
 
 ## Timing, reported honestly
 
@@ -63,7 +65,8 @@ There is no menu bar. What it provided — a list of verbs — the command palet
 enumerates, searches and keeps in step with enablement; what it cost was a row of pixels
 at the top of every window. In its place is one thin header strip carrying the thing a
 menu bar never told you: **which connection the front tab is using**, its target, its
-environment badge when that is staging or production, and the palette's real binding.
+environment badge when that is staging or production, and a clickable Commands button
+showing the palette's real binding.
 
 Discoverability is not traded away to do it. Every command is still a `QAction` owned by
 the window, so its shortcut is live; every command is still a palette row; and
@@ -109,13 +112,13 @@ registry links no Qt GUI, and because the shortcut editor has to persist that ex
 `Ctrl+~` and `Ctrl+T` all open a query console — without two registry entries that drift
 apart.
 
-Menus, context menus, the command palette, and the eventual shortcut editor are all
-generated from this one registry. That is what makes "every command is assignable to a
+Window shortcuts, context actions and the command palette use this one registry.
+That is what makes "every command is assignable to a
 shortcut" true by construction instead of by promise.
 
 `isEnabled()` is re-evaluated whenever the registry emits `contextChanged()`, which fires
 when focus, the active connection, or execution state changes. Without that, actions go
-stale and the menu lies about what is possible.
+stale and the interface lies about what is possible.
 
 ### The commands v0.1 ships
 
@@ -252,10 +255,25 @@ by being easier than choosing.
 | Rows per page | how many rows a browsed table fetches at a time. |
 | Confirm every write | widens confirmations to ordinary writes everywhere. Off by default: a prompt people see constantly is one they stop reading. |
 | Reopen tabs on launch | on by default. |
+| Remember SQL editor contents | on by default, independently of reopening. Turning it off clears saved editor entries and prevents future automatic editor saves. |
+| Record query history | independently controls history, which is redacted before storage on a best-effort basis. |
 
-Changes apply as they are made rather than on an OK button — every one of them is visible
-immediately, so a preview and a commit would be the same thing twice. Close is the only
-button, because there is nothing to cancel.
+For SQL that must not be saved automatically, disable both remembered editor contents
+and history. Clearing stored entries does not securely erase old SQLite journal pages,
+backups or files the user explicitly saved.
+
+Changes apply as they are made rather than on an OK button. Close is the only button,
+because there is nothing to cancel.
+
+### Large results
+
+Query results stop at one million rows or 128 MiB of owned chunk storage per execution.
+Open results and chunks awaiting GUI delivery share a 256 MiB budget. Rows already
+delivered remain visible with an incomplete-result error and a suggested next action.
+Close result tabs, narrow the query, or use whole-table export, which releases chunks
+as it writes. Export still obeys the shared live-memory limit and refuses to publish an
+incomplete output. None of these limits promises that a write with `RETURNING` was
+rolled back; transaction status still comes from PostgreSQL.
 
 ## Production safety in the interface
 
@@ -279,5 +297,6 @@ your Docker Compose stack" is help. This is a struct field, not a convention tha
 ## Keyboard and mouse
 
 Vim-style navigation is optional and additive; it is never the only path to an action.
-Every palette command is reachable from a menu, and a test enumerates the registry to
-prove it. Keyboard support that degrades mouse support is a regression.
+The header's Commands button opens the searchable palette with the mouse; direct and
+context actions cover frequent work. Tests enumerate the registry and exercise the
+button. Keyboard support that degrades mouse support is a regression.

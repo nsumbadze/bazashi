@@ -4,6 +4,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 #include "db/pg/PgBlockingWorker.h"
@@ -21,6 +22,11 @@ namespace {
 /// make no progress at all.
 constexpr int kMaxRowsPerActivation = 2000;
 constexpr std::size_t kMaxBytesPerActivation = 1U << 20U;
+
+quint64 nextCancelId() {
+    static std::atomic<quint64> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
 
 constexpr const char* kReassertReadOnly = "SET default_transaction_read_only = on";
 /// Issued on a read-only connection after *every* statement that leaves the
@@ -50,9 +56,12 @@ constexpr const char* kSetSessionReadOnly = "SET SESSION CHARACTERISTICS AS TRAN
 
 } // namespace
 
-PgSession::PgSession(QObject* parent)
+PgSession::PgSession(QObject* parent, std::shared_ptr<ResultMemoryBudget> memoryBudget)
     : QObject(parent),
-      m_openDeadline(this) {
+      m_memoryBudget(memoryBudget ? std::move(memoryBudget)
+                                  : std::make_shared<ResultMemoryBudget>()),
+      m_openDeadline(this),
+      m_cancelDeadline(this) {
     // Parented to the session on purpose. A QTimer member without a parent
     // keeps the thread affinity of whoever constructed it, and moveToThread
     // moves only children -- so a session created on the GUI thread and moved
@@ -62,6 +71,20 @@ PgSession::PgSession(QObject* parent)
     // tests that ran a session on the main thread, and only there.
     m_openDeadline.setSingleShot(true);
     connect(&m_openDeadline, &QTimer::timeout, this, &PgSession::onConnectDeadline);
+    m_cancelDeadline.setSingleShot(true);
+    m_cancelDeadline.setInterval(10000);
+    connect(&m_cancelDeadline, &QTimer::timeout, this, [this] {
+        if (m_execution && m_execution->cancelDispatchPending) {
+            failExecution(
+                core::Error(core::ErrorKind::Connection,
+                            QStringLiteral("Cancellation did not finish. The connection was "
+                                           "closed to keep a late cancel from affecting another "
+                                           "statement."))
+                    .withNextAction(QStringLiteral("Check the server and reconnect. Any open "
+                                                   "transaction was rolled back on disconnect.")),
+                m_execution->rowsDelivered > 0 ? ResultState::Partial : ResultState::Failed);
+        }
+    });
 }
 
 PgSession::~PgSession() {
@@ -438,7 +461,12 @@ void PgSession::readResults() {
         return;
     }
 
+    int resultsProcessed = 0;
     while (PQisBusy(m_conn.get()) == 0) {
+        if (resultsProcessed++ >= kMaxRowsPerActivation) {
+            scheduleContinuation();
+            return;
+        }
         PgResultPtr result(PQgetResult(m_conn.get()));
         if (!result) {
             // Drained to null. This is the only path that ends a statement, so
@@ -531,6 +559,15 @@ void PgSession::onStatementComplete() {
             return;
         }
 
+        // The main query may have finished before the cancel socket did.
+        // Starting the next statement now would let that late cancel kill it.
+        // Both channels must be finished before setup phases or queued work
+        // can use this session again.
+        if (m_execution->cancelDispatchPending) {
+            m_execution->statementDrained = true;
+            return;
+        }
+
         switch (m_execution->phase) {
         case ExecPhase::ReassertReadOnly:
             if (m_execution->error.isError()) {
@@ -570,6 +607,8 @@ void PgSession::onStatementComplete() {
                                     .arg(m_execution->error.message()))
                         .withNextAction(QStringLiteral(
                             "Roll the transaction back before running anything else."));
+            } else {
+                m_execution->error = std::move(m_execution->userStatementError);
             }
             finishExecution();
             return;
@@ -680,6 +719,8 @@ void PgSession::beginExecutePhase(ExecPhase phase) {
         startStatement(QByteArray(kReassertReadOnly));
         return;
     case ExecPhase::EnforceTransactionReadOnly:
+        m_execution->userStatementError = std::move(m_execution->error);
+        m_execution->error = {};
         startStatement(QByteArray(kEnforceTransactionReadOnly));
         return;
     case ExecPhase::UserStatement:
@@ -797,12 +838,14 @@ void PgSession::handleTuplesResult(PgResultPtr result) {
         }
     }
 
-    m_pendingRows = std::move(result);
-    m_pendingRow = 0;
+    if (!execution.resultLimitReached) {
+        m_pendingRows = std::move(result);
+        m_pendingRow = 0;
+    }
 }
 
 void PgSession::convertPendingRows() {
-    if (!m_pendingRows || !m_execution) {
+    if (!m_pendingRows || !m_execution || m_execution->resultLimitReached) {
         m_pendingRows.reset();
         return;
     }
@@ -810,49 +853,94 @@ void PgSession::convertPendingRows() {
     PGresult* result = m_pendingRows.get();
     const int totalRows = PQntuples(result);
     const int columnCount = PQnfields(result);
+    const ResultLimits limits = m_execution->request.resultLimits;
+    const std::size_t cellBytes = static_cast<std::size_t>(columnCount) * sizeof(Cell);
+    int rows = 0;
+    std::size_t payloadBytes = 0;
+    std::size_t storageBytes = sizeof(ResultChunk);
+    QString limitReason;
 
-    const int remaining = totalRows - m_pendingRow;
-    const int budgetRows = std::min(remaining, kMaxRowsPerActivation);
-
-    auto chunk = std::make_shared<ResultChunk>(columnCount);
-    // Two of the three allocations the budget allows; the third is the chunk
-    // itself. Nothing reallocates while appending.
-    chunk->reserve(budgetRows, kMaxBytesPerActivation / 4);
-
-    int converted = 0;
-    std::size_t bytesConverted = 0;
-
-    while (m_pendingRow < totalRows && converted < kMaxRowsPerActivation) {
-        for (int column = 0; column < columnCount; ++column) {
-            if (PQgetisnull(result, m_pendingRow, column) != 0) {
-                chunk->appendNull();
-                continue;
-            }
-            const int length = PQgetlength(result, m_pendingRow, column);
-            chunk->appendValue(
-                PQgetvalue(result, m_pendingRow, column), length, PQfformat(result, column) == 1);
-            bytesConverted += static_cast<std::size_t>(std::max(0, length));
+    // Inspect lengths before allocating or copying. A wide value must never
+    // be copied first and only then found to exceed the result budget.
+    while (m_pendingRow + rows < totalRows && rows < kMaxRowsPerActivation) {
+        if (limits.maxRows != 0 &&
+            m_execution->rowsDelivered + static_cast<quint64>(rows) >= limits.maxRows) {
+            limitReason = QStringLiteral("Result row limit reached (%1 rows).")
+                              .arg(static_cast<qulonglong>(limits.maxRows));
+            break;
         }
-        ++m_pendingRow;
-        ++converted;
-
-        // Checked after the row, not before a cell: a single value larger than
-        // the whole budget still gets converted, or the loop would never make
-        // progress on a wide row.
-        if (bytesConverted >= kMaxBytesPerActivation) {
+        std::size_t rowPayload = 0;
+        for (int column = 0; column < columnCount; ++column) {
+            rowPayload += static_cast<std::size_t>(
+                std::max(0, PQgetlength(result, m_pendingRow + rows, column)));
+        }
+        const std::size_t nextStorage = storageBytes + cellBytes + rowPayload;
+        if (nextStorage > m_memoryBudget->limitBytes() ||
+            (limits.maxBytes != 0 &&
+             (m_execution->bytesDelivered > limits.maxBytes ||
+              nextStorage > limits.maxBytes - m_execution->bytesDelivered))) {
+            limitReason = QStringLiteral("Result memory limit reached.");
+            break;
+        }
+        storageBytes = nextStorage;
+        payloadBytes += rowPayload;
+        ++rows;
+        // One wide row may exceed the activation budget, but only after
+        // passing both the result and shared live-memory limits above.
+        if (payloadBytes >= kMaxBytesPerActivation) {
             break;
         }
     }
 
-    if (m_pendingRow >= totalRows) {
+    if (rows > 0) {
+        auto reservation = ResultMemoryReservation::acquire(m_memoryBudget, storageBytes);
+        if (!reservation) {
+            stopForResultLimit(QStringLiteral("Memory limit for open results reached."));
+            return;
+        }
+        auto chunk = std::make_shared<ResultChunk>(columnCount, std::move(*reservation));
+        chunk->reserve(rows, payloadBytes);
+        for (int row = 0; row < rows; ++row) {
+            for (int column = 0; column < columnCount; ++column) {
+                if (PQgetisnull(result, m_pendingRow, column) != 0) {
+                    chunk->appendNull();
+                } else {
+                    chunk->appendValue(PQgetvalue(result, m_pendingRow, column),
+                                       PQgetlength(result, m_pendingRow, column),
+                                       PQfformat(result, column) == 1);
+                }
+            }
+            ++m_pendingRow;
+        }
+        m_execution->rowsDelivered += static_cast<quint64>(rows);
+        m_execution->bytesDelivered += storageBytes;
+        emit rowsChunk(m_execution->request.executionId, ResultChunkPtr(std::move(chunk)));
+    }
+
+    if (!limitReason.isEmpty()) {
+        stopForResultLimit(limitReason);
+    } else if (m_pendingRow >= totalRows) {
         m_pendingRows.reset();
         m_pendingRow = 0;
     }
+}
 
-    if (chunk->rowCount() > 0) {
-        m_execution->rowsDelivered += static_cast<quint64>(chunk->rowCount());
-        emit rowsChunk(m_execution->request.executionId, ResultChunkPtr(std::move(chunk)));
+void PgSession::stopForResultLimit(const QString& reason) {
+    if (!m_execution || m_execution->resultLimitReached) {
+        return;
     }
+    m_execution->resultLimitReached = true;
+    m_execution->error =
+        core::Error(core::ErrorKind::ResourceLimit, reason)
+            .withNextAction(QStringLiteral("Close result tabs to free memory, or add a LIMIT or "
+                                           "filter and run again. Use a whole-table export to "
+                                           "write a large table without retaining all its rows."));
+    m_pendingRows.reset();
+    m_pendingRow = 0;
+    // Keep pumping and discard further rows until PQgetResult returns null.
+    // The limit is not a claim that a write was rolled back: transaction state
+    // is still reported from the server, including when cancellation races it.
+    cancel(m_execution->request.executionId);
 }
 
 void PgSession::scheduleContinuation() {
@@ -982,6 +1070,8 @@ void PgSession::cancel(quint64 executionId) {
     }
 
     m_execution->cancelRequested = true;
+    m_execution->cancelDispatchPending = true;
+    m_cancelDeadline.start();
     setState(State::Cancelling);
     dispatchCancel();
 }
@@ -1020,18 +1110,23 @@ void PgSession::dispatchCancel() {
     PgCancelPtr token(PQgetCancel(m_conn.get()));
 
     PgBlockingWorker& worker = PgBlockingWorker::shared();
-    connect(
-        &worker,
-        &PgBlockingWorker::cancelDispatched,
-        this,
-        [this, executionId](quint64 id, bool delivered, const QString& message) {
-            if (id == executionId) {
-                onCancelDispatched(delivered, message);
-            }
-        },
-        Qt::SingleShotConnection);
+    const quint64 cancelId = nextCancelId();
+    m_legacyCancelConnection =
+        connect(&worker,
+                &PgBlockingWorker::cancelDispatched,
+                this,
+                [this, executionId, cancelId](quint64 id, bool delivered, const QString& message) {
+                    if (id == cancelId) {
+                        disconnect(m_legacyCancelConnection);
+                        if (!m_execution || m_execution->request.executionId != executionId ||
+                            !m_execution->cancelDispatchPending) {
+                            return;
+                        }
+                        onCancelDispatched(delivered, message);
+                    }
+                });
 
-    worker.requestCancel(executionId, std::move(token));
+    worker.requestCancel(cancelId, std::move(token));
 #endif
     Q_UNUSED(executionId);
 }
@@ -1077,6 +1172,7 @@ void PgSession::driveCancelPoll() {
 }
 
 void PgSession::onCancelDispatched(bool delivered, const QString& errorMessage) {
+    m_cancelDeadline.stop();
     releaseCancelConnection();
 
     if (m_execution.has_value() && !delivered) {
@@ -1090,9 +1186,18 @@ void PgSession::onCancelDispatched(bool delivered, const QString& errorMessage) 
     if (m_state == State::Cancelling) {
         setState(State::DrainingAfterCancel);
     }
+    if (m_execution) {
+        m_execution->cancelDispatchPending = false;
+        if (m_execution->statementDrained) {
+            m_execution->statementDrained = false;
+            onStatementComplete();
+        }
+    }
 }
 
 void PgSession::releaseCancelConnection() {
+    m_cancelDeadline.stop();
+    disconnect(m_legacyCancelConnection);
     releaseChannel(m_cancel);
 #if BAZASHI_LIBPQ_ASYNC_CANCEL
     m_cancelConn.reset();
@@ -1166,8 +1271,7 @@ void PgSession::close() {
     if (m_execution.has_value() && m_conn && (m_state == State::Closing || m_pump != Pump::None)) {
         PgCancelPtr token(PQgetCancel(m_conn.get()));
         if (token) {
-            PgBlockingWorker::shared().requestCancel(m_execution->request.executionId,
-                                                     std::move(token));
+            PgBlockingWorker::shared().requestCancel(nextCancelId(), std::move(token));
         }
     }
 

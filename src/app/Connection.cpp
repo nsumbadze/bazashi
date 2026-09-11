@@ -54,7 +54,7 @@ Connection::~Connection() {
 }
 
 db::pg::PgSession* Connection::createSession(QThread* thread, bool isQuerySession) {
-    auto* session = new db::pg::PgSession;
+    auto* session = new db::pg::PgSession(nullptr, DbIoPool::shared().resultMemoryBudget());
     if (thread != nullptr) {
         session->moveToThread(thread);
     }
@@ -264,7 +264,9 @@ quint64 Connection::execute(const QString& sql, const core::QuerySourceSpan& spa
     return executionId;
 }
 
-quint64 Connection::executeBound(const QString& sql, QList<std::optional<QByteArray>> parameters) {
+quint64 Connection::executeBound(const QString& sql,
+                                 QList<std::optional<QByteArray>> parameters,
+                                 db::ResultLimits resultLimits) {
     core::QuerySourceSpan span;
     span.submittedText = sql;
     span.editorLengthUtf16 = static_cast<int>(sql.size());
@@ -274,6 +276,7 @@ quint64 Connection::executeBound(const QString& sql, QList<std::optional<QByteAr
     request.sql = sql.toUtf8();
     request.span = span;
     request.parameters = std::move(parameters);
+    request.resultLimits = resultLimits;
 
     m_queue.push_back(Pending{.request = std::move(request), .queuedAtNs = nowNs()});
     const quint64 executionId = m_queue.back().request.executionId;

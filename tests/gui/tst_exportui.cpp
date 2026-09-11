@@ -14,16 +14,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <memory>
 
+#include "app/Connection.h"
 #include "support/TestSupport.h"
 #include "ui/ExportDialog.h"
 #include "ui/ExportRunner.h"
 #include "ui/ResultTableModel.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace bazashi;
@@ -58,6 +61,57 @@ QString contentsOf(const QString& path) {
     return QString::fromUtf8(file.readAll());
 }
 
+struct FileObservation {
+    int writeCalls = 0;
+    qint64 bytesWritten = 0;
+    bool everyWriteWasPrivate = true;
+    bool refusePermissions = false;
+    bool failAfterHeader = false;
+};
+
+/// A real QSaveFile: observe the kernel descriptor at every write, and inject
+/// failures at the same virtual boundary a filesystem error would reach.
+class ObservedSaveFile : public QSaveFile {
+public:
+    ObservedSaveFile(const QString& path, FileObservation& observation)
+        : QSaveFile(path),
+          m_observation(observation) {}
+
+    bool setPermissions(Permissions permissions) override {
+        if (m_observation.refusePermissions) {
+            setErrorString(QStringLiteral("test filesystem refused chmod"));
+            return false;
+        }
+        return QSaveFile::setPermissions(permissions);
+    }
+
+protected:
+    qint64 writeData(const char* data, qint64 length) override {
+        struct stat status = {};
+        m_observation.everyWriteWasPrivate &=
+            ::fstat(handle(), &status) == 0 && (status.st_mode & 0777) == 0600;
+        ++m_observation.writeCalls;
+        if (m_observation.failAfterHeader && m_observation.writeCalls > 1) {
+            setErrorString(QStringLiteral("test filesystem is full"));
+            return -1;
+        }
+        const qint64 written = QSaveFile::writeData(data, length);
+        if (written > 0) {
+            m_observation.bytesWritten += written;
+        }
+        return written;
+    }
+
+private:
+    FileObservation& m_observation;
+};
+
+void addExportPaths() {
+    QTest::addColumn<bool>("streaming");
+    QTest::newRow("loaded rows") << false;
+    QTest::newRow("streamed rows") << true;
+}
+
 } // namespace
 
 class TestExportUi : public QObject {
@@ -71,6 +125,14 @@ private slots:
 
     void everyLoadedChunkReachesTheFile();
     void theFileIsReadableByItsOwnerOnly();
+    void anOverwriteIsPrivateBeforeTheFirstByte_data();
+    void anOverwriteIsPrivateBeforeTheFirstByte();
+    void permissionFailurePreservesTheGoodFile_data();
+    void permissionFailurePreservesTheGoodFile();
+    void aFailedWritePreservesTheGoodFile_data();
+    void aFailedWritePreservesTheGoodFile();
+    void anIncompleteStreamPreservesTheGoodFile_data();
+    void anIncompleteStreamPreservesTheGoodFile();
     void aFailedExportLeavesTheGoodFileAlone();
     void aFailureIsReportedRatherThanReturningSuccess();
 
@@ -82,6 +144,11 @@ private slots:
     void copyingAsInsertQuotesValuesAndNames();
 
 private:
+    static void createPublicFile(const QString& path);
+    static void runObservedExport(bool streaming,
+                                  const QString& path,
+                                  FileObservation& observation,
+                                  bool expectSuccess);
     /// A three-row, two-chunk result. Chunks are separate on purpose: the
     /// export walks a list of them, and a writer that only handled the first
     /// would pass every single-chunk test.
@@ -166,6 +233,160 @@ void TestExportUi::theFileIsReadableByItsOwnerOnly() {
              qPrintable(QStringLiteral("permissions were %1")
                             .arg(static_cast<int>(permissions.toInt()), 4, 16, QLatin1Char('0'))));
     QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
+}
+
+void TestExportUi::createPublicFile(const QString& path) {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write("previous export\n") > 0);
+    file.close();
+    QVERIFY(QFile::setPermissions(path,
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                      QFileDevice::ReadGroup | QFileDevice::ReadOther));
+}
+
+void TestExportUi::runObservedExport(bool streaming,
+                                     const QString& path,
+                                     FileObservation& observation,
+                                     bool expectSuccess) {
+    auto file = std::make_unique<ObservedSaveFile>(path, observation);
+    // Even a caller-supplied QSaveFile must not permit direct writes.
+    file->setDirectWriteFallback(true);
+    if (!streaming) {
+        ui::ResultTableModel model;
+        fill(model);
+        const auto result = ui::exportResult(model, *file, db::ExportOptions{});
+        QCOMPARE(result.ok, expectSuccess);
+        QCOMPARE(result.error.isEmpty(), expectSuccess);
+        QVERIFY(!file->directWriteFallback());
+        return;
+    }
+
+    app::Connection connection(db::ConnectionConfig{});
+    auto* writer = new ui::StreamingExport(connection, 17, std::move(file), db::ExportOptions{});
+    QSignalSpy finished(writer, &ui::StreamingExport::finished);
+    QSignalSpy failed(writer, &ui::StreamingExport::failed);
+    emit connection.resultStarted(18, columns());
+    QCOMPARE(observation.writeCalls, 0);
+    emit connection.resultStarted(17, columns());
+    emit connection.rowsChunk(17, chunkOf({{QStringLiteral("1"), QStringLiteral("one")}}));
+    // The old, intentionally public file still contains only the old data
+    // until a complete export replaces it atomically.
+    QCOMPARE(contentsOf(path), QStringLiteral("previous export\n"));
+    emit connection.resultFinished(18, db::CommandSummary{});
+    QCOMPARE(finished.count(), 0);
+    emit connection.resultFinished(17, db::CommandSummary{});
+    QCOMPARE(finished.count(), expectSuccess ? 1 : 0);
+    QCOMPARE(failed.count(), expectSuccess ? 0 : 1);
+    if (!expectSuccess) {
+        QVERIFY(!failed.at(0).at(0).toString().isEmpty());
+    }
+
+    // Deferred deletion leaves a short window for queued/duplicate results.
+    // A completed writer must never report a second terminal outcome.
+    emit connection.resultStarted(17, columns());
+    emit connection.rowsChunk(17, chunkOf({{QStringLiteral("2"), QStringLiteral("two")}}));
+    emit connection.resultFinished(17, db::CommandSummary{});
+    QCOMPARE(finished.count(), expectSuccess ? 1 : 0);
+    QCOMPARE(failed.count(), expectSuccess ? 0 : 1);
+    QCoreApplication::sendPostedEvents(writer, QEvent::DeferredDelete);
+}
+
+void TestExportUi::anOverwriteIsPrivateBeforeTheFirstByte_data() {
+    addExportPaths();
+}
+
+void TestExportUi::anOverwriteIsPrivateBeforeTheFirstByte() {
+    QFETCH(bool, streaming);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("existing.csv"));
+    createPublicFile(path);
+
+    FileObservation observation;
+    runObservedExport(streaming, path, observation, true);
+    QVERIFY(observation.bytesWritten > 0);
+    QVERIFY2(observation.everyWriteWasPrivate,
+             "the temporary file must already be 0600 before the first export byte");
+    QCOMPARE(contentsOf(path),
+             streaming ? QStringLiteral("id,name\n1,one\n")
+                       : QStringLiteral("id,name\n1,one\n2,two\n3,\n"));
+    struct stat status = {};
+    QCOMPARE(::stat(QFile::encodeName(path).constData(), &status), 0);
+    QCOMPARE(status.st_mode & 0777, mode_t{0600});
+}
+
+void TestExportUi::permissionFailurePreservesTheGoodFile_data() {
+    addExportPaths();
+}
+
+void TestExportUi::permissionFailurePreservesTheGoodFile() {
+    QFETCH(bool, streaming);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("existing.csv"));
+    createPublicFile(path);
+
+    FileObservation observation;
+    observation.refusePermissions = true;
+    runObservedExport(streaming, path, observation, false);
+    QCOMPARE(observation.writeCalls, 0);
+    QCOMPARE(contentsOf(path), QStringLiteral("previous export\n"));
+    struct stat status = {};
+    QCOMPARE(::stat(QFile::encodeName(path).constData(), &status), 0);
+    QCOMPARE(status.st_mode & 0777, mode_t{0644});
+}
+
+void TestExportUi::aFailedWritePreservesTheGoodFile_data() {
+    addExportPaths();
+}
+
+void TestExportUi::aFailedWritePreservesTheGoodFile() {
+    QFETCH(bool, streaming);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("existing.csv"));
+    createPublicFile(path);
+
+    FileObservation observation;
+    observation.failAfterHeader = true;
+    runObservedExport(streaming, path, observation, false);
+    QVERIFY(observation.bytesWritten > 0);
+    QVERIFY(observation.writeCalls > 1);
+    QCOMPARE(contentsOf(path), QStringLiteral("previous export\n"));
+}
+
+void TestExportUi::anIncompleteStreamPreservesTheGoodFile_data() {
+    QTest::addColumn<db::ResultState>("state");
+    QTest::newRow("partial") << db::ResultState::Partial;
+    QTest::newRow("cancelled") << db::ResultState::Cancelled;
+    QTest::newRow("failed") << db::ResultState::Failed;
+}
+
+void TestExportUi::anIncompleteStreamPreservesTheGoodFile() {
+    QFETCH(db::ResultState, state);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("existing.csv"));
+    createPublicFile(path);
+
+    app::Connection connection(db::ConnectionConfig{});
+    auto* writer = new ui::StreamingExport(connection, 17, path, db::ExportOptions{});
+    QSignalSpy finished(writer, &ui::StreamingExport::finished);
+    QSignalSpy failed(writer, &ui::StreamingExport::failed);
+    emit connection.resultStarted(17, columns());
+    emit connection.rowsChunk(17, chunkOf({{QStringLiteral("1"), QStringLiteral("one")}}));
+    db::CommandSummary summary;
+    summary.state = state;
+    // A non-complete state is sufficient: a missing error message must never
+    // make a partial table look like a successfully completed export.
+    QVERIFY(!summary.error.isError());
+    emit connection.resultFinished(17, summary);
+    QCOMPARE(finished.count(), 0);
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(!failed.at(0).at(0).toString().isEmpty());
+    QCOMPARE(contentsOf(path), QStringLiteral("previous export\n"));
+    QCoreApplication::sendPostedEvents(writer, QEvent::DeferredDelete);
 }
 
 void TestExportUi::aFailedExportLeavesTheGoodFileAlone() {

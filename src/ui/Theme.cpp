@@ -216,13 +216,19 @@ std::optional<Palette> ThemeManager::builtInPalette(const QString& name) {
 }
 
 QString ThemeManager::omarchyThemeDirectory() {
-    // XDG_CONFIG_HOME, not a hardcoded ~/.config -- tests redirect it, and so
-    // do people with unusual setups.
+    // Current Omarchy stores generated theme state in XDG_STATE_HOME. Keep
+    // the config location for installations predating that move.
+    QString stateHome = qEnvironmentVariable("XDG_STATE_HOME");
+    if (stateHome.isEmpty()) {
+        stateHome = QDir::homePath() + QStringLiteral("/.local/state");
+    }
+    const QString current = stateHome + QStringLiteral("/omarchy/current/theme");
     QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (configHome.isEmpty()) {
         configHome = QDir::homePath() + QStringLiteral("/.config");
     }
-    return configHome + QStringLiteral("/omarchy/current/theme");
+    const QString legacy = configHome + QStringLiteral("/omarchy/current/theme");
+    return QFileInfo::exists(current) || !QFileInfo::exists(legacy) ? current : legacy;
 }
 
 bool ThemeManager::parseOmarchyColors(const QString& path, Palette& palette) {
@@ -789,6 +795,9 @@ QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
     background: ${inputBackground}; color: ${foreground}; border: 1px solid ${strongBorder}; padding: 4px 6px;
     selection-background-color: ${selectionBackground}; selection-color: ${selectionForeground};
 }
+/* The application-wide QWidget rule overrides setFont(), so the editor's
+   resolved monospace family must be selected here as well. */
+QPlainTextEdit#sqlEditor { font-family: "${monoFamily}"; }
 QLineEdit:hover, QSpinBox:hover, QComboBox:hover { border: 1px solid ${accent}; }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
     border: 1px solid ${accent};

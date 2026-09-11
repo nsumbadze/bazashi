@@ -64,6 +64,7 @@ EmptyState::EmptyState(const QString& title, const QString& explanation, QWidget
     m_hintHolder = hintHolder;
 
     m_layout = new QVBoxLayout(this);
+    m_layout->setSpacing(0);
     auto* layout = m_layout;
     layout->addStretch(3);
     layout->addWidget(m_mark);
@@ -79,6 +80,7 @@ EmptyState::EmptyState(const QString& title, const QString& explanation, QWidget
     layout->addWidget(hintHolder, 0, Qt::AlignHCenter);
     layout->addStretch(4);
 
+    connect(&ThemeManager::shared(), &ThemeManager::themeChanged, this, &EmptyState::applyTheme);
     applyTheme();
 }
 
@@ -114,11 +116,13 @@ void EmptyState::addHint(const QKeySequence& shortcut, const QString& descriptio
 
 void EmptyState::setCompact(bool compact) {
     m_compact = compact;
+    m_title->setAlignment(compact ? Qt::AlignLeft : Qt::AlignCenter);
+    m_explanation->setAlignment(compact ? Qt::AlignLeft : Qt::AlignCenter);
     if (compact) {
         m_mark->setVisible(false);
         // Sits under the panel title rather than floating in the middle of a
         // column that is mostly empty by definition.
-        m_layout->setContentsMargins(0, 26, 0, 0);
+        m_layout->setContentsMargins(kHorizontalMargin, 12, kHorizontalMargin, 0);
         m_layout->setStretch(0, 0);
     }
     applyTheme();
@@ -168,7 +172,9 @@ void EmptyState::applyTheme() {
         hint.description->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
     }
 
-    setStyleSheet(QStringLiteral("background: %1;").arg(palette.background.name()));
+    // Inherit the panel's surface. A background declaration here also reaches
+    // the child labels, producing solid blocks when the panel changes theme.
+    setStyleSheet(QStringLiteral("background: transparent;"));
 }
 
 } // namespace bazashi::ui

@@ -13,7 +13,7 @@
 
 namespace bazashi::test {
 
-/// Redirects XDG_CONFIG_HOME and XDG_DATA_HOME into a temporary directory for
+/// Redirects XDG_CONFIG_HOME, XDG_DATA_HOME and XDG_STATE_HOME into a temporary directory for
 /// the lifetime of the object, and restores them afterwards.
 ///
 /// This is not politeness. Workspace tests create, migrate, corrupt and delete
@@ -35,6 +35,7 @@ private:
     std::unique_ptr<QTemporaryDir> m_dir;
     std::optional<QString> m_previousConfigHome;
     std::optional<QString> m_previousDataHome;
+    std::optional<QString> m_previousStateHome;
 };
 
 /// The DSN the integration suite should use, from BAZASHI_TEST_PG_DSN.

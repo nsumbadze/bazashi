@@ -16,6 +16,50 @@ fails randomly gets disabled by the third person who sees it, and then it protec
 | Payload copies across the thread boundary | 0 | pointer identity between emitted and received chunk |
 | `QWidget`s per cell | 0 | widget count stays bounded while row count is large |
 
+## Enforced result storage limits
+
+Ordinary executions stop at **1,000,000 rows or 128 MiB** of owned chunk storage.
+Sessions hosted by the application's `DbIoPool` share **256 MiB** across retained
+results and chunks awaiting delivery. The accounting includes chunk objects, cell
+arrays (including NULL cells) and raw payload. Reservations happen before copying
+and are released only when the final chunk reference is gone.
+
+These are storage limits, **not an RSS ceiling**. libpq's current `PGresult`, its
+network buffers, metadata, allocator overhead and other application state are not
+included. An unusually wide server value can therefore consume substantial memory
+before bazashi refuses to copy it. Server-side fetching and backpressure remain
+separate work.
+
+A limit reports an incomplete result, preserves rows already shown and cancels and
+drains the execution. Whole-table export removes the cumulative row/byte limit,
+releasing chunks as it writes; the shared live-memory limit remains active. It can
+fail if queued chunks exhaust that budget and never commits an incomplete output.
+
+`tst_resultmemory` checks shared reservations, concurrent producers and release by
+the last consumer. `tst_resultlimits` exercises row/byte limits, wide rows, NULL
+storage, multiple sessions, streaming and transaction state against PostgreSQL.
+
+## Hardening checkpoint — 2026-09-10
+
+Debug CI preset, Qt 6.11.2, libpq/PostgreSQL 18.6, isolated local server and offscreen
+platform. These measurements include the headless rehearsal (no session bus or font
+configuration), so they are not a direct comparison with the earlier desktop run.
+
+| Measurement | Recorded |
+|---|---|
+| One open connection, idle | 59 MB process RSS; +2 MB over an empty window |
+| Ten console open/close rounds | 61 MB, from 59 MB |
+| Empty-window construction | 36 ms; +1 MB |
+| 200,000 rows, 100 chunks | 1,924 ms |
+| First rows painted | 86 ms |
+| Worst event-loop gap | 81 ms |
+| RSS delta for the large result | 85 MB; peak process RSS 140 MB |
+
+Local evidence is in `build/review/` (ignored build artifacts). The native Hyprland
+check used a tiled window at 125% scale; it was a visual/interaction check, not the
+source of these performance measurements. Full release acceptance is tracked in
+the [roadmap](04-roadmap.md).
+
 ## Measured on 2026-08-27
 
 Reference numbers from `ctest -L perf` on a 16-thread developer machine against the

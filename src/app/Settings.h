@@ -70,6 +70,14 @@ public:
 
     /// Restore the previous session's tabs on launch.
     [[nodiscard]] bool restoreTabs() const noexcept { return m_restoreTabs; }
+    void setRestoreTabs(bool restore);
+
+    /// Persist SQL editor contents as written. Independent of reopening tabs
+    /// and of statement history; switching this off forgets saved editor tabs.
+    [[nodiscard]] bool rememberSqlEditorContents() const noexcept {
+        return m_rememberSqlEditorContents;
+    }
+    void setRememberSqlEditorContents(bool remember);
 
     /// Whether statements are kept in the history at all.
     ///
@@ -77,7 +85,6 @@ public:
     /// deliberately incomplete, so anyone who cannot accept "these known forms
     /// are removed" has to be able to say no rather than trust it.
     [[nodiscard]] bool keepHistory() const noexcept { return m_keepHistory; }
-    void setRestoreTabs(bool restore);
     void setKeepHistory(bool keep);
 
     /// Lowest and highest values the interface should offer.
@@ -92,6 +99,10 @@ signals:
     /// mean a new signal nobody connects to.
     void changed();
 
+    /// This session honors the choice, but restarting may lose it. A privacy
+    /// preference must not silently revert after a failed workspace write.
+    void editorPersistenceSaveFailed();
+
 private:
     void store(const QString& key, const QString& value);
 
@@ -103,6 +114,7 @@ private:
     int m_browsePageSize = 200;
     bool m_confirmEveryWrite = false;
     bool m_restoreTabs = true;
+    bool m_rememberSqlEditorContents = true;
     bool m_keepHistory = true;
 };
 

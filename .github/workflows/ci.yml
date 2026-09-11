@@ -20,9 +20,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install clang-format
-        run: sudo apt-get update && sudo apt-get install -y clang-format
+      - name: Install clang-format 18
+        run: sudo apt-get update && sudo apt-get install -y clang-format-18
       - name: Check formatting
+        env:
+          CLANG_FORMAT: clang-format-18
         run: ./tools/format.sh --check
       # Runs in the cheapest job on purpose. A Qt API newer than the supported
       # minimum otherwise surfaces four minutes into a full build, one API at

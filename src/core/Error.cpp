@@ -17,6 +17,8 @@ const char* toString(ErrorKind kind) noexcept {
         return "cancelled";
     case ErrorKind::LocalState:
         return "local-state";
+    case ErrorKind::ResourceLimit:
+        return "resource-limit";
     case ErrorKind::Secret:
         return "secret";
     case ErrorKind::Config:

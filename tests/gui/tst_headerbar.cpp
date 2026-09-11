@@ -51,7 +51,8 @@ private slots:
     void withNoConnectionItSaysSo();
     void itNamesTheConnectionAndItsTarget();
     void onlyStagingAndProductionGetABadge();
-    void thePaletteHintNamesTheRealBinding();
+    void theCommandsButtonNamesTheRealBinding();
+    void theCommandsButtonInvokesTheRegistryAndHonoursItsGate();
     void itsButtonsInvokeRegistryCommandsAndFollowTheirEnablement();
 };
 
@@ -102,29 +103,64 @@ void TestHeaderBar::onlyStagingAndProductionGetABadge() {
     QVERIFY(!visibleLabelTexts(header).contains(QStringLiteral("PRODUCTION")));
 }
 
-void TestHeaderBar::thePaletteHintNamesTheRealBinding() {
-    // This hint is what replaced the menu bar's discoverability. A hint naming
-    // a shortcut that is not the shortcut would be worse than none.
+void TestHeaderBar::theCommandsButtonNamesTheRealBinding() {
+    // Deliberately differs from the application's default, so a hardcoded
+    // shortcut cannot pass by coincidence.
     app::CommandRegistry commands;
     commands.add(app::Command{.id = QStringLiteral("view.commandPalette"),
                               .title = QStringLiteral("Command palette"),
                               .category = app::CommandCategory::View,
-                              .defaultShortcut = QStringLiteral("Ctrl+Shift+P"),
+                              .defaultShortcut = QStringLiteral("Ctrl+Alt+K"),
                               .alternateShortcuts = {},
                               .isEnabled = {},
                               .invoke = [] {}});
 
     ui::HeaderBar header(commands);
     const QString expected =
-        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P).toString(QKeySequence::NativeText);
+        QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K).toString(QKeySequence::NativeText);
 
-    bool found = false;
-    for (const QString& text : visibleLabelTexts(header)) {
-        if (text.contains(expected)) {
-            found = true;
-        }
-    }
-    QVERIFY2(found, qPrintable(expected));
+    const auto* button = header.findChild<QToolButton*>(QStringLiteral("headerPaletteButton"));
+    QVERIFY(button != nullptr);
+    QVERIFY(button->text().contains(QStringLiteral("Commands")));
+    QVERIFY2(button->text().contains(expected), qPrintable(button->text()));
+    QVERIFY(button->toolTip().contains(expected));
+    QCOMPARE(button->accessibleName(), QStringLiteral("Command palette"));
+}
+
+void TestHeaderBar::theCommandsButtonInvokesTheRegistryAndHonoursItsGate() {
+    app::CommandRegistry commands;
+    int invoked = 0;
+    bool allowed = true;
+    QVERIFY(commands.add(app::Command{.id = QStringLiteral("view.commandPalette"),
+                                      .title = QStringLiteral("Command palette"),
+                                      .category = app::CommandCategory::View,
+                                      .defaultShortcut = QStringLiteral("Ctrl+Shift+P"),
+                                      .alternateShortcuts = {},
+                                      .isEnabled = [&allowed] { return allowed; },
+                                      .invoke = [&invoked] { ++invoked; }}));
+    ui::HeaderBar header(commands);
+    header.show();
+    auto* button = header.findChild<QToolButton*>(QStringLiteral("headerPaletteButton"));
+    QVERIFY(button != nullptr);
+    QVERIFY(button->isEnabled());
+    QTest::mouseClick(button, Qt::LeftButton);
+    QCOMPARE(invoked, 1);
+
+    // The registry must also recheck at invocation, even if the last context
+    // notification has not yet refreshed the button's appearance.
+    allowed = false;
+    QTest::mouseClick(button, Qt::LeftButton);
+    QCOMPARE(invoked, 1);
+    commands.contextChanged();
+    QVERIFY(!button->isEnabled());
+    QTest::mouseClick(button, Qt::LeftButton);
+    QCOMPARE(invoked, 1);
+
+    allowed = true;
+    commands.contextChanged();
+    QVERIFY(button->isEnabled());
+    QTest::mouseClick(button, Qt::LeftButton);
+    QCOMPARE(invoked, 2);
 }
 
 void TestHeaderBar::itsButtonsInvokeRegistryCommandsAndFollowTheirEnablement() {
