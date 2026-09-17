@@ -211,8 +211,18 @@ void TableTab::buildFilterBar(QVBoxLayout* layout) {
 void TableTab::rebuildFilterBar() {
     // Rebuilt rather than reconciled: there are never more than a handful of
     // chips, and a diff against the previous set is a cache to get wrong.
+    //
+    // deleteLater, never delete. A chip is removed by its own close button,
+    // which reaches here through refresh() while Qt is still inside that
+    // button's click -- and deleting the button under it is a use-after-free
+    // that the button's own code walks straight into on the way back out.
     while (QLayoutItem* item = m_chips->takeAt(0)) {
-        delete item->widget();
+        if (QWidget* widget = item->widget()) {
+            // Taken out of the layout but still a child of the bar, so it
+            // would otherwise sit where it was until the event loop caught up.
+            widget->hide();
+            widget->deleteLater();
+        }
         delete item;
     }
 

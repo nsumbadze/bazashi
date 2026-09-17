@@ -17,6 +17,7 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QTreeView>
 
 #include "../integration/PgTestFixture.h"
@@ -46,6 +47,7 @@ private slots:
     void typingAgainInAColumnCorrectsItsFilterRatherThanAddingASecond();
     void aDirectionIsChosenByNameRatherThanByClickingUntilItIsRight();
     void theRowsAndTheColumnWidthsSurviveARefresh();
+    void aFilterChipTakesItsOwnFilterOff();
     void aFilterNarrowsTheRowsAndTheTotal();
     void filteringReturnsToTheFirstPage();
     void pagingWalksTheTableAndStopsAtTheEnds();
@@ -543,6 +545,34 @@ void TestBrowse::theRowsAndTheColumnWidthsSurviveARefresh() {
     QVERIFY(settle(tab, refreshed, 2));
     QCOMPARE(grid->columnWidth(1), 275);
     QVERIFY(tab->rowsLoaded() > 0);
+}
+
+void TestBrowse::aFilterChipTakesItsOwnFilterOff() {
+    // The chip's close button removes the chip, which means the bar is rebuilt
+    // while Qt is still inside that button's click. Deleting it there rather
+    // than deferring is a use-after-free, and the crash is on the way *out* of
+    // the click -- so the assertion that matters is that this test finishes.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+
+    tab->setColumnFilter(db::ColumnFilter{.column = QStringLiteral("country"),
+                                          .op = db::FilterOperator::Equals,
+                                          .value = QStringLiteral("PL")});
+    QVERIFY(settle(tab, refreshed, 2));
+
+    auto* close = tab->findChild<QToolButton*>(QStringLiteral("filterChipClose"));
+    QVERIFY2(close != nullptr, "an active filter should be shown as a chip you can take off");
+    close->click();
+
+    QVERIFY(tab->query().filters.isEmpty());
+    QVERIFY(settle(tab, refreshed, 3));
+    QVERIFY(tab->findChild<QToolButton*>(QStringLiteral("filterChipClose")) == nullptr);
 }
 
 void TestBrowse::aFilterNarrowsTheRowsAndTheTotal() {
