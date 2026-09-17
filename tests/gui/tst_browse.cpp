@@ -45,6 +45,7 @@ private slots:
     void theColumnMenuFiltersTheColumnItWasOpenedOn();
     void typingAgainInAColumnCorrectsItsFilterRatherThanAddingASecond();
     void aDirectionIsChosenByNameRatherThanByClickingUntilItIsRight();
+    void theRowsAndTheColumnWidthsSurviveARefresh();
     void aFilterNarrowsTheRowsAndTheTotal();
     void filteringReturnsToTheFirstPage();
     void pagingWalksTheTableAndStopsAtTheEnds();
@@ -513,6 +514,35 @@ void TestBrowse::aDirectionIsChosenByNameRatherThanByClickingUntilItIsRight() {
     tab->clearSort();
     QVERIFY(tab->query().sort.isEmpty());
     QVERIFY(settle(tab, refreshed, 4));
+}
+
+void TestBrowse::theRowsAndTheColumnWidthsSurviveARefresh() {
+    // Sorting used to empty the grid the instant the statement went out and
+    // refit every column when the rows came back: a flash on a fast
+    // connection, an empty window on a slow one, and a column the user had
+    // widened snapping back to its measured width either way.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+    QVERIFY(tab->rowsLoaded() > 0);
+
+    auto* grid = tab->findChild<QTableView*>();
+    QVERIFY(grid != nullptr);
+    grid->setColumnWidth(1, 275);
+
+    tab->setSort(QStringLiteral("id"), db::SortDirection::Descending);
+
+    // In flight, not settled. This is the assertion the fix exists for.
+    QVERIFY2(tab->rowsLoaded() > 0, "the grid was emptied while the next page was still loading");
+
+    QVERIFY(settle(tab, refreshed, 2));
+    QCOMPARE(grid->columnWidth(1), 275);
+    QVERIFY(tab->rowsLoaded() > 0);
 }
 
 void TestBrowse::aFilterNarrowsTheRowsAndTheTotal() {

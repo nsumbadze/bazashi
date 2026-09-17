@@ -134,6 +134,9 @@ private:
     void rebuildFilterBar();
     /// Puts the arrow and the funnels on the header sections.
     void updateHeaderMarks();
+    /// Swaps the incoming page in, once. Called on the first chunk and again
+    /// at the end for a result that had no rows.
+    void swapInResult();
     void onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns);
     void onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk);
     void onResultFinished(quint64 id, const db::CommandSummary& summary);
@@ -169,6 +172,15 @@ private:
     QList<app::ForeignKeyInfo> m_foreignKeys;
     QList<db::ResultChunkPtr> m_foreignKeyChunks;
     QString m_countText;
+
+    /// The incoming result's columns, held until there is something to show.
+    ///
+    /// The grid used to be emptied the instant a refresh went out, so every
+    /// sort and every filter blanked the table and then repainted it -- a
+    /// flash on a fast connection and an empty window on a slow one. The rows
+    /// on screen are the last true answer until the next one arrives.
+    QList<db::ColumnMeta> m_incomingColumns;
+    bool m_swapped = false;
 
     QLabel* m_title = nullptr;
     QLabel* m_paging = nullptr;

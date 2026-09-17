@@ -14,6 +14,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QToolButton>
@@ -486,8 +487,11 @@ void TableTab::refresh() {
         return;
     }
 
-    m_model->clear();
-    m_grid->resetFitState();
+    // The rows on screen are the last true answer, so they stay until the
+    // next one arrives -- see swapInResult(). Emptying the model here is what
+    // made every sort and every filter blank the table and repaint it.
+    m_incomingColumns.clear();
+    m_swapped = false;
 
     // Asked for by description. The connection composes the SQL, because the
     // quoting and paging syntax are engine specific and this is the interface.
@@ -527,6 +531,39 @@ int TableTab::selectedRowCount() const {
         rows.insert(index.row());
     }
     return static_cast<int>(rows.size());
+}
+
+void TableTab::swapInResult() {
+    if (m_swapped) {
+        return;
+    }
+    m_swapped = true;
+
+    // Same columns means the same table in another order or with fewer rows,
+    // so the widths the user dragged are still the right widths and the
+    // column they scrolled to is still the column they were looking at.
+    // Re-fitting there is the other half of the flicker.
+    QStringList incoming;
+    incoming.reserve(m_incomingColumns.size());
+    for (const db::ColumnMeta& column : m_incomingColumns) {
+        incoming.append(column.name);
+    }
+    QStringList current;
+    current.reserve(m_model->columns().size());
+    for (const db::ColumnMeta& column : m_model->columns()) {
+        current.append(column.name);
+    }
+    const bool sameShape = !incoming.isEmpty() && incoming == current;
+
+    const int horizontal = m_grid->horizontalScrollBar()->value();
+    if (!sameShape) {
+        m_grid->resetFitState();
+    }
+    m_model->beginResult(m_incomingColumns);
+    if (sameShape) {
+        m_grid->horizontalScrollBar()->setValue(horizontal);
+    }
+    updateHeaderMarks();
 }
 
 void TableTab::showCellMenu(const QPoint& position) {
@@ -604,8 +641,9 @@ void TableTab::onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns)
     if (id != m_pageExecution) {
         return;
     }
-    m_model->beginResult(columns);
-    updateHeaderMarks();
+    // Held, not applied. The grid still shows the previous page until there is
+    // something to replace it with.
+    m_incomingColumns = columns;
 }
 
 void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
@@ -629,6 +667,7 @@ void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
     if (id != m_pageExecution) {
         return;
     }
+    swapInResult();
     m_model->appendChunk(chunk);
     m_grid->fitColumnsOnce();
 }
@@ -683,6 +722,10 @@ void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
         return;
     }
     m_pageExecution = 0;
+    // A page with no rows at all never reached swapInResult() through a chunk,
+    // and "your filter matched nothing" has to empty the grid rather than
+    // leave the previous rows sitting under it.
+    swapInResult();
     m_model->endResult(summary);
 
     if (summary.error.isError()) {
