@@ -3,6 +3,7 @@
 add_library(bazashi_ui STATIC
     AppStyle.cpp
     MainWindow.cpp
+    ColumnMenu.cpp
     CommandPalette.cpp
     ConnectionDialog.cpp
     ConnectionManager.cpp

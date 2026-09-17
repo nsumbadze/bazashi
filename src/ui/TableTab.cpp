@@ -10,7 +10,6 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
 #include <QPlainTextEdit>
@@ -20,12 +19,12 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
-#include <array>
-
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
+#include "ui/ColumnMenu.h"
 #include "ui/DialogRunner.h"
 #include "ui/ExportRunner.h"
+#include "ui/GridHeader.h"
 #include "ui/PlainText.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -33,24 +32,6 @@
 
 namespace bazashi::ui {
 namespace {
-
-/// The operators offered, in the order they are offered. Equality first
-/// because it is what people reach for; the two null tests last because they
-/// are the ones that take no value.
-constexpr std::array<db::FilterOperator, 12> kOperators = {
-    db::FilterOperator::Equals,
-    db::FilterOperator::NotEquals,
-    db::FilterOperator::Contains,
-    db::FilterOperator::StartsWith,
-    db::FilterOperator::OneOf,
-    db::FilterOperator::NotOneOf,
-    db::FilterOperator::LessThan,
-    db::FilterOperator::LessOrEqual,
-    db::FilterOperator::GreaterThan,
-    db::FilterOperator::GreaterOrEqual,
-    db::FilterOperator::IsNull,
-    db::FilterOperator::IsNotNull,
-};
 
 QString describe(const db::ColumnFilter& filter) {
     const QString op = QString::fromUtf8(db::toString(filter.op));
@@ -120,14 +101,13 @@ TableTab::TableTab(app::Connection* connection,
     m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_grid, &QWidget::customContextMenuRequested, this, &TableTab::showCellMenu);
 
-    // Clicking a header sorts on the server, because the view only holds one
-    // page: sorting the rows in front of the user would order that page and
-    // silently claim to have ordered the table.
-    connect(m_grid->horizontalHeader(), &QHeaderView::sectionClicked, this, [this](int section) {
-        if (section >= 0 && section < m_model->columns().size()) {
-            toggleSort(m_model->columns().at(section).name);
-        }
-    });
+    // Clicking a header opens that column's menu. Both questions anyone has
+    // about a column -- which rows, and in what order -- are asked there, of
+    // the column they are pointing at. Sorting happens on the server either
+    // way, because the view holds one page: ordering the rows in front of the
+    // user would order that page and silently claim to have ordered the table.
+    connect(
+        m_grid->horizontalHeader(), &QHeaderView::sectionClicked, this, &TableTab::openColumnMenu);
 
     m_status = new QLabel(this);
     makePlain(m_status);
@@ -190,75 +170,200 @@ TableTab::TableTab(app::Connection* connection,
 }
 
 void TableTab::buildFilterBar(QVBoxLayout* layout) {
-    m_filterColumn = new QComboBox(this);
-    m_filterColumn->setMinimumWidth(150);
-    m_filterColumn->setToolTip(tr("Column to filter on"));
-
-    m_filterOperator = new QComboBox(this);
-    for (const db::FilterOperator op : kOperators) {
-        m_filterOperator->addItem(QString::fromUtf8(db::toString(op)), static_cast<int>(op));
-    }
-
-    m_filterValue = new QLineEdit(this);
-    m_filterValue->setPlaceholderText(tr("value"));
-
-    m_filterApply = new QPushButton(tr("Filter"), this);
-    m_filterClear = new QPushButton(tr("Clear"), this);
-    m_activeFilters = new QLabel(this);
-    makePlain(m_activeFilters);
-    m_activeFilters->setObjectName(QStringLiteral("browseFilters"));
-
-    // A value box for an operator that takes no value is a box that does
-    // nothing, so it goes away rather than sitting there ignored.
-    connect(m_filterOperator, &QComboBox::currentIndexChanged, this, [this](int) {
-        const auto op = static_cast<db::FilterOperator>(m_filterOperator->currentData().toInt());
-        m_filterValue->setEnabled(db::takesValue(op));
-        if (!db::takesValue(op)) {
-            m_filterValue->clear();
-        }
-        // The box holds a list for these, so it says so. Every element is
-        // bound separately, which is why a comma in the box cannot become a
-        // comma in the statement.
-        const bool list = op == db::FilterOperator::OneOf || op == db::FilterOperator::NotOneOf;
-        m_filterValue->setPlaceholderText(list ? tr("value, value, \"with, comma\"") : tr("value"));
-    });
-
-    connect(m_filterApply, &QPushButton::clicked, this, &TableTab::applyPendingFilter);
-    connect(m_filterValue, &QLineEdit::returnPressed, this, &TableTab::applyPendingFilter);
-    connect(m_filterClear, &QPushButton::clicked, this, &TableTab::clearFilters);
-
     // A named widget rather than a bare layout: without a background of its
     // own the row of controls floats over the grid with nothing marking it as
     // a toolbar, which is most of why the window reads as one flat expanse.
-    auto* filterRow = new QWidget(this);
-    filterRow->setObjectName(QStringLiteral("browseFilterBar"));
-    auto* bar = new QHBoxLayout(filterRow);
-    bar->setContentsMargins(10, 6, 8, 6);
+    m_filterBar = new QWidget(this);
+    m_filterBar->setObjectName(QStringLiteral("browseFilterBar"));
+
+    m_filterClear = new QPushButton(tr("Clear all"), m_filterBar);
+    m_filterClear->setObjectName(QStringLiteral("filterClearAll"));
+    m_filterClear->setAutoDefault(false);
+    connect(m_filterClear, &QPushButton::clicked, this, [this] {
+        const bool hadSort = !m_query.sort.isEmpty();
+        m_query.sort.clear();
+        if (m_query.filters.isEmpty() && !hadSort) {
+            return;
+        }
+        m_query.filters.clear();
+        m_query.offset = 0;
+        refresh();
+    });
+
+    auto* bar = new QHBoxLayout(m_filterBar);
+    bar->setContentsMargins(10, 5, 8, 5);
     bar->setSpacing(6);
-    bar->addWidget(m_filterColumn);
-    bar->addWidget(m_filterOperator);
-    bar->addWidget(m_filterValue, 1);
-    bar->addWidget(m_filterApply);
+    m_chips = new QHBoxLayout;
+    m_chips->setContentsMargins(0, 0, 0, 0);
+    m_chips->setSpacing(6);
+    bar->addLayout(m_chips);
+    bar->addStretch(1);
     bar->addWidget(m_filterClear);
-    layout->addWidget(filterRow);
-    layout->addWidget(m_activeFilters);
+
+    // Hidden until something is on. A bar that permanently reads "no filters"
+    // is a row of chrome that never says anything, and the grid wants the
+    // pixels more than the reassurance.
+    m_filterBar->hide();
+    layout->addWidget(m_filterBar);
 }
 
-void TableTab::applyPendingFilter() {
-    if (m_filterColumn->currentText().isEmpty()) {
+void TableTab::rebuildFilterBar() {
+    // Rebuilt rather than reconciled: there are never more than a handful of
+    // chips, and a diff against the previous set is a cache to get wrong.
+    while (QLayoutItem* item = m_chips->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+
+    const auto addChip = [this](const QString& text, const QString& tip) {
+        auto* chip = new QWidget(m_filterBar);
+        chip->setObjectName(QStringLiteral("filterChip"));
+
+        auto* label = new QLabel(text, chip);
+        makePlain(label);
+        label->setObjectName(QStringLiteral("filterChipText"));
+
+        auto* remove = new QToolButton(chip);
+        remove->setObjectName(QStringLiteral("filterChipClose"));
+        remove->setText(QStringLiteral("✕"));
+        remove->setAutoRaise(true);
+        remove->setToolTip(tip);
+
+        auto* row = new QHBoxLayout(chip);
+        row->setContentsMargins(8, 1, 3, 1);
+        row->setSpacing(5);
+        row->addWidget(label);
+        row->addWidget(remove);
+        m_chips->addWidget(chip);
+        return remove;
+    };
+
+    for (int index = 0; index < m_query.filters.size(); ++index) {
+        QToolButton* remove =
+            addChip(describe(m_query.filters.at(index)), tr("Remove this filter"));
+        connect(remove, &QToolButton::clicked, this, [this, index] {
+            if (index >= m_query.filters.size()) {
+                return;
+            }
+            m_query.filters.removeAt(index);
+            m_query.offset = 0;
+            refresh();
+        });
+    }
+
+    if (!m_query.sort.isEmpty()) {
+        const db::ColumnSort& sort = m_query.sort.first();
+        QToolButton* remove =
+            addChip(tr("sorted by %1 %2")
+                        .arg(sort.column,
+                             sort.direction == db::SortDirection::Ascending ? QStringLiteral("↑")
+                                                                            : QStringLiteral("↓")),
+                    tr("Back to the server's own order"));
+        connect(remove, &QToolButton::clicked, this, &TableTab::clearSort);
+    }
+
+    const bool anything = !m_query.filters.isEmpty() || !m_query.sort.isEmpty();
+    m_filterClear->setVisible(m_query.filters.size() + m_query.sort.size() > 1);
+    m_filterBar->setVisible(anything);
+}
+
+void TableTab::updateHeaderMarks() {
+    GridHeader* header = m_grid->columnHeader();
+    if (header == nullptr) {
         return;
     }
-    addFilter(db::ColumnFilter{
-        .column = m_filterColumn->currentText(),
-        .op = static_cast<db::FilterOperator>(m_filterOperator->currentData().toInt()),
-        .value = m_filterValue->text()});
-    m_filterValue->clear();
+
+    QSet<int> filtered;
+    int sorted = -1;
+    db::SortDirection direction = db::SortDirection::Ascending;
+
+    const QList<db::ColumnMeta>& columns = m_model->columns();
+    for (int section = 0; section < columns.size(); ++section) {
+        const QString& name = columns.at(section).name;
+        for (const db::ColumnFilter& filter : m_query.filters) {
+            if (filter.column == name) {
+                filtered.insert(section);
+                break;
+            }
+        }
+        if (!m_query.sort.isEmpty() && m_query.sort.first().column == name) {
+            sorted = section;
+            direction = m_query.sort.first().direction;
+        }
+    }
+
+    header->setFilteredColumns(filtered);
+    header->setSortedColumn(sorted, direction);
+}
+
+ColumnMenu* TableTab::columnMenu() {
+    if (m_columnMenu == nullptr) {
+        m_columnMenu = new ColumnMenu(this);
+        connect(m_columnMenu, &ColumnMenu::filterRequested, this, &TableTab::setColumnFilter);
+        connect(m_columnMenu, &ColumnMenu::filterCleared, this, &TableTab::clearColumnFilter);
+        connect(m_columnMenu, &ColumnMenu::sortRequested, this, &TableTab::setSort);
+        connect(m_columnMenu, &ColumnMenu::sortCleared, this, &TableTab::clearSort);
+    }
+    return m_columnMenu;
+}
+
+void TableTab::openColumnMenu(int section) {
+    if (section < 0 || section >= m_model->columns().size()) {
+        return;
+    }
+    const db::ColumnMeta& column = m_model->columns().at(section);
+
+    ColumnMenu::State state;
+    state.column = column.name;
+    state.kind = db::columnKind(column.typeOid);
+    for (const db::ColumnFilter& filter : m_query.filters) {
+        if (filter.column == column.name) {
+            state.hasFilter = true;
+            state.filter = filter;
+            break;
+        }
+    }
+    if (!m_query.sort.isEmpty() && m_query.sort.first().column == column.name) {
+        state.hasSort = true;
+        state.sort = m_query.sort.first().direction;
+    }
+
+    // Under the section it belongs to, so the panel and the column it is about
+    // are the same place on the screen.
+    QHeaderView* header = m_grid->horizontalHeader();
+    const int left = header->sectionViewportPosition(section);
+    columnMenu()->popUp(state, header->mapToGlobal(QPoint(left, header->height())));
 }
 
 void TableTab::addFilter(const db::ColumnFilter& filter) {
     m_query.filters.append(filter);
     // Back to the first page: staying on page 4 of a result that no longer has
     // four pages shows an empty grid and looks like the filter matched nothing.
+    m_query.offset = 0;
+    refresh();
+}
+
+void TableTab::setColumnFilter(const db::ColumnFilter& filter) {
+    for (db::ColumnFilter& existing : m_query.filters) {
+        if (existing.column == filter.column) {
+            if (existing.op == filter.op && existing.value == filter.value) {
+                return;
+            }
+            existing = filter;
+            m_query.offset = 0;
+            refresh();
+            return;
+        }
+    }
+    addFilter(filter);
+}
+
+void TableTab::clearColumnFilter(const QString& column) {
+    const qsizetype removed = m_query.filters.removeIf(
+        [&column](const db::ColumnFilter& filter) { return filter.column == column; });
+    if (removed == 0) {
+        return;
+    }
     m_query.offset = 0;
     refresh();
 }
@@ -289,6 +394,29 @@ void TableTab::toggleSort(const QString& column) {
         m_query.sort = {
             db::ColumnSort{.column = column, .direction = db::SortDirection::Ascending}};
     }
+    refresh();
+}
+
+void TableTab::setSort(const QString& column, db::SortDirection direction) {
+    if (column.isEmpty()) {
+        return;
+    }
+    if (!m_query.sort.isEmpty() && m_query.sort.first().column == column &&
+        m_query.sort.first().direction == direction) {
+        return;
+    }
+    m_query.sort = {db::ColumnSort{.column = column, .direction = direction}};
+    // Not back to the first page: the rows are the same rows in another order,
+    // and a re-sort that also teleports you to the top of a table you were
+    // three pages into loses your place for no reason.
+    refresh();
+}
+
+void TableTab::clearSort() {
+    if (m_query.sort.isEmpty()) {
+        return;
+    }
+    m_query.sort.clear();
     refresh();
 }
 
@@ -434,7 +562,7 @@ void TableTab::showCellMenu(const QPoint& position) {
     QAction* filterHere = menu.addAction(tr("Filter this column to this value"));
     filterHere->setEnabled(!isNull);
     connect(filterHere, &QAction::triggered, this, [this, column, value] {
-        addFilter(
+        setColumnFilter(
             db::ColumnFilter{.column = column, .op = db::FilterOperator::Equals, .value = value});
     });
 
@@ -477,7 +605,7 @@ void TableTab::onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns)
         return;
     }
     m_model->beginResult(columns);
-    refreshColumnChoices();
+    updateHeaderMarks();
 }
 
 void TableTab::onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk) {
@@ -577,18 +705,6 @@ void TableTab::announceIfSettled() {
     }
 }
 
-void TableTab::refreshColumnChoices() {
-    const QString previous = m_filterColumn->currentText();
-    m_filterColumn->clear();
-    for (const db::ColumnMeta& column : m_model->columns()) {
-        m_filterColumn->addItem(column.name);
-    }
-    const int index = m_filterColumn->findText(previous);
-    if (index >= 0) {
-        m_filterColumn->setCurrentIndex(index);
-    }
-}
-
 int TableTab::rowsLoaded() const {
     return m_model->rowCount();
 }
@@ -613,14 +729,8 @@ void TableTab::updatePagingLabel() {
     m_previous->setEnabled(m_query.offset > 0);
     m_next->setEnabled(m_totalRows < 0 || m_query.offset + m_query.limit < m_totalRows);
 
-    QStringList active;
-    active.reserve(m_query.filters.size());
-    for (const db::ColumnFilter& filter : m_query.filters) {
-        active.append(describe(filter));
-    }
-    m_activeFilters->setText(active.isEmpty() ? QString() : active.join(QStringLiteral("  ·  ")));
-    m_activeFilters->setVisible(!active.isEmpty());
-    m_filterClear->setEnabled(!m_query.filters.isEmpty());
+    rebuildFilterBar();
+    updateHeaderMarks();
 }
 
 int TableTab::pendingEditCount() const {
@@ -728,20 +838,37 @@ void TableTab::applyTheme() {
     const Palette& palette = ThemeManager::shared().palette();
     const Typography& type = Typography::shared();
 
-    setStyleSheet(QStringLiteral("QLabel#browseTitle { color: %1; font-family: \"%4\"; "
-                                 "font-weight: 600; }"
-                                 "QLabel#browsePaging { color: %2; font-family: \"%4\"; }"
-                                 "QLabel#browseStatus { color: %2; background: %3; "
-                                 "border-top: 1px solid %5; padding: 4px 10px; }"
-                                 "QLabel#browseFilters { color: %6; background: %3; "
-                                 "padding: 4px 10px; font-family: \"%4\"; }")
-                      .arg(palette.foreground.name(),
-                           palette.muted.name(),
-                           palette.surface.name(),
-                           type.monoFamily,
-                           palette.border.name(),
-                           palette.accent.name()));
+    setStyleSheet(
+        QStringLiteral("QLabel#browseTitle { color: %1; font-family: \"%4\"; font-weight: 600; }"
+                       "QLabel#browsePaging { color: %2; font-family: \"%4\"; }"
+                       "QLabel#browseStatus { color: %2; background: %3; "
+                       "border-top: 1px solid %5; padding: 4px 10px; }"
+                       // A chip is a filter you can see and take off again. Outlined in
+                       // the accent rather than filled with it: a row of filled blocks
+                       // above the grid competes with the data for the eye, and the
+                       // colour is there to say "this is why you are seeing these rows",
+                       // not to be the loudest thing in the window.
+                       "QWidget#filterChip { background: %7; border: 1px solid %6; }"
+                       "QLabel#filterChipText { color: %6; background: transparent; "
+                       "font-family: \"%4\"; }"
+                       "QToolButton#filterChipClose { background: transparent; color: %2; "
+                       "border: none; padding: 0 2px; }"
+                       "QToolButton#filterChipClose:hover { color: %8; }"
+                       "QPushButton#filterClearAll { background: transparent; color: %2; "
+                       "border: none; padding: 3px 8px; }"
+                       "QPushButton#filterClearAll:hover { color: %8; }")
+            .arg(palette.foreground.name(),
+                 palette.muted.name(),
+                 palette.surface.name(),
+                 type.monoFamily,
+                 palette.border.name(),
+                 palette.accent.name(),
+                 palette.surfaceAlt.name(),
+                 palette.error.name()));
     m_grid->applyTheme();
+    if (m_columnMenu != nullptr) {
+        m_columnMenu->applyTheme();
+    }
 }
 
 } // namespace bazashi::ui
