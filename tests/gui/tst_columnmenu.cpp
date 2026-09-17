@@ -51,23 +51,6 @@ QPushButton* sortRow(const ColumnMenu& menu, int index) {
 constexpr int kHeaderWidth = 200;
 constexpr int kHeaderHeight = 24;
 
-/// One header, painted.
-///
-/// Deliberately not "count the pixels that are exactly the accent". The arrow
-/// and the funnel are small antialiased shapes, so whether any single pixel
-/// lands on the exact colour is a property of the raster engine: counting them
-/// passed on Qt 6.11 and found nothing at all on the 6.4 CI runs. What the
-/// mark has to do is change the picture, and comparing two renders asks that
-/// without asking anything about how the shape is drawn.
-QImage paintHeader(QWidget& header) {
-    QImage image(kHeaderWidth, kHeaderHeight, QImage::Format_ARGB32);
-    image.fill(ThemeManager::shared().palette().background);
-    QPainter painter(&image);
-    header.render(&painter, QPoint(0, 0), QRegion(0, 0, kHeaderWidth, kHeaderHeight));
-    painter.end();
-    return image;
-}
-
 /// Pixels where two renders of the same header disagree, within `columns`.
 int pixelsChanged(const QImage& before, const QImage& after, const QRect& region) {
     int count = 0;
@@ -94,11 +77,34 @@ int pixelsDifferingFromBackground(const QImage& image) {
     return count;
 }
 
-GridHeader* headerOver(QStandardItemModel& model, QObject* parent) {
-    auto* header = new GridHeader(qobject_cast<QWidget*>(parent));
+/// A header that will paint one section on demand.
+///
+/// The marks are checked by calling `paintSection` directly, the way
+/// tst_schematreedelegate calls the delegate's `paint`, rather than by
+/// rendering the widget. Rendering a QHeaderView that has never been shown
+/// draws its sections on Qt 6.11 and draws none of them on the 6.4 the CI runs
+/// -- so the tests painted an empty strip there and reported, accurately and
+/// uselessly, that no mark had appeared.
+class Sections : public GridHeader {
+public:
+    using GridHeader::GridHeader;
+    using GridHeader::paintSection;
+};
+
+Sections* headerOver(QStandardItemModel& model, QObject* parent) {
+    auto* header = new Sections(qobject_cast<QWidget*>(parent));
     header->setModel(&model);
     header->resize(2 * kHeaderWidth, kHeaderHeight);
     return header;
+}
+
+QImage paintOneSection(Sections& header, int index) {
+    QImage image(kHeaderWidth, kHeaderHeight, QImage::Format_ARGB32);
+    image.fill(ThemeManager::shared().palette().background);
+    QPainter painter(&image);
+    header.paintSection(&painter, QRect(0, 0, kHeaderWidth, kHeaderHeight), index);
+    painter.end();
+    return image;
 }
 
 } // namespace
@@ -258,30 +264,24 @@ void TestColumnMenu::eachDirectionIsAskedForByName() {
 void TestColumnMenu::aSortedSectionIsMarkedAndAnUnsortedOneIsNot() {
     QStandardItemModel model(1, 2);
     model.setHorizontalHeaderLabels({QStringLiteral("id"), QStringLiteral("migration")});
-    GridHeader* header = headerOver(model, &m_parent);
+    auto* header = headerOver(model, &m_parent);
 
-    const QImage plain = paintHeader(*header);
-    // Without this, a header that rendered nothing at all would report "no
+    const QImage plain = paintOneSection(*header, 0);
+    // Without this, a section that painted nothing at all would report "no
     // mark appeared" and send the next person looking at the drawing code.
-    QVERIFY2(pixelsDifferingFromBackground(plain) > 0, "the header painted nothing to compare");
+    QVERIFY2(pixelsDifferingFromBackground(plain) > 0, "the section painted nothing to compare");
 
     header->setSortedColumn(0, db::SortDirection::Descending);
-    const QImage marked = paintHeader(*header);
-
-    const QRect sorted(0, 0, header->sectionSize(0), kHeaderHeight);
-    QVERIFY2(pixelsChanged(plain, marked, sorted) > 10,
+    const QRect whole(0, 0, kHeaderWidth, kHeaderHeight);
+    QVERIFY2(pixelsChanged(plain, paintOneSection(*header, 0), whole) > 10,
              "the sorted section looks exactly as it did before");
 
     // And only that one. A mark on every section says nothing about which
     // column the rows are in the order of.
-    const QRect other(
-        header->sectionSize(0), 0, kHeaderWidth - header->sectionSize(0) - 1, kHeaderHeight);
-    if (other.width() > 0) {
-        QCOMPARE(pixelsChanged(plain, marked, other), 0);
-    }
-
+    const QImage unsorted = paintOneSection(*header, 1);
     header->setSortedColumn(-1, db::SortDirection::Ascending);
-    QCOMPARE(paintHeader(*header), plain);
+    QCOMPARE(paintOneSection(*header, 1), unsorted);
+    QCOMPARE(paintOneSection(*header, 0), plain);
 }
 
 void TestColumnMenu::aFilteredSectionIsMarkedAsWell() {
@@ -289,18 +289,18 @@ void TestColumnMenu::aFilteredSectionIsMarkedAsWell() {
     // to believe a table has eight rows in it.
     QStandardItemModel model(1, 2);
     model.setHorizontalHeaderLabels({QStringLiteral("id"), QStringLiteral("migration")});
-    GridHeader* header = headerOver(model, &m_parent);
+    auto* header = headerOver(model, &m_parent);
 
-    const QImage plain = paintHeader(*header);
-    QVERIFY2(pixelsDifferingFromBackground(plain) > 0, "the header painted nothing to compare");
+    const QImage plain = paintOneSection(*header, 0);
+    QVERIFY2(pixelsDifferingFromBackground(plain) > 0, "the section painted nothing to compare");
 
     header->setFilteredColumns({0});
-    const QRect filtered(0, 0, header->sectionSize(0), kHeaderHeight);
-    QVERIFY2(pixelsChanged(plain, paintHeader(*header), filtered) > 10,
+    const QRect whole(0, 0, kHeaderWidth, kHeaderHeight);
+    QVERIFY2(pixelsChanged(plain, paintOneSection(*header, 0), whole) > 10,
              "the filtered section looks exactly as it did before");
 
     header->setFilteredColumns({});
-    QCOMPARE(paintHeader(*header), plain);
+    QCOMPARE(paintOneSection(*header, 0), plain);
 }
 
 void TestColumnMenu::theHeaderLeavesRoomForItsMarks() {
