@@ -92,6 +92,10 @@ bazashi_add_test(NAME tst_schematreedelegate LABEL gui
 # No database: the menu is handed the column's state and reports what the user
 # asked for, and the header is handed the marks. What needs a server is in
 # tst_browse.
+bazashi_add_test(NAME tst_resultgrid LABEL gui
+    SOURCES tst_resultgrid.cpp
+    LIBS bazashi_ui bazashi_db bazashi_core)
+
 bazashi_add_test(NAME tst_columnmenu LABEL gui
     SOURCES tst_columnmenu.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)

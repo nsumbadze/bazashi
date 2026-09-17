@@ -619,11 +619,6 @@ QString ThemeManager::styleSheetFor(const Palette& palette, int fontPointSizeOve
     // the table looks striped.
     const QColor stripe = mix(p.background, p.foreground, dark ? 0.06 : 0.05);
 
-    // Selection, everywhere, is the accent washed over whatever is underneath
-    // rather than a flat block of one colour. A block hides the alternating
-    // rows it covers and, on a themed palette, is usually the one grey nobody
-    // chose. rgba() lets the stylesheet do the same thing the tree delegate
-    // does by hand, so the two agree.
     const auto wash = [](const QColor& colour, int alpha) {
         return QStringLiteral("rgba(%1, %2, %3, %4)")
             .arg(colour.red())
@@ -631,7 +626,24 @@ QString ThemeManager::styleSheetFor(const Palette& palette, int fontPointSizeOve
             .arg(colour.blue())
             .arg(alpha);
     };
-    const QString selectionWash = wash(p.accent, 70);
+
+    // Selection is the accent mixed towards the background -- mixed here, and
+    // handed to the sheet as one opaque colour.
+    //
+    // It used to be `rgba(accent, 70)`, on the reasoning that a translucent
+    // fill keeps the alternating rows underneath visible. What a translucent
+    // fill actually does is composite against whatever is beneath it, and
+    // what is beneath it is the same fill from the last repaint: a selected
+    // cell is 27% accent once, 47% twice, and in a window that repaints while
+    // the pointer crosses it, the accent flat out. A selected column came out
+    // as a block of the brightest colour in the palette with the text -- which
+    // is correctly `${foreground}` -- washed into it. An opaque fill covers
+    // what is under it and converges on nothing.
+    //
+    // Hover keeps its rgba: it lasts as long as the pointer is on a row, not
+    // until the user selects something else, and `QToolButton#tabClose` needs
+    // a fill that sits on the tab bar rather than on the window background.
+    const QString selectionWash = hex(mix(p.background, p.accent, dark ? 0.30 : 0.22));
     const QString hoverWash = wash(p.accent, 22);
 
     // The subcontrols a stylesheet can only fill with an image. Styling
