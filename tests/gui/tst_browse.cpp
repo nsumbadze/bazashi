@@ -246,11 +246,20 @@ db::CommandSummary TestBrowse::run(app::Connection& connection, const QString& s
     core::QuerySourceSpan span;
     span.submittedText = sql;
     span.editorLengthUtf16 = static_cast<int>(sql.size());
-    connection.execute(sql, span);
-    if (!test::waitForCount(finished, 1, 20000)) {
+    const quint64 id = connection.execute(sql, span);
+
+    // By id, not "the first result". A connection emits resultFinished for its
+    // own catalog queries -- the schema tree's and the completion catalog's --
+    // as well as for user statements, so waiting for the first one is asserting
+    // that nothing else in the application is busy. It is not: this returned as
+    // soon as a catalog query landed, which let the structure test read the
+    // catalog before its CREATE INDEX had run and see one index where it had
+    // just made two.
+    const int index = test::waitForResult(finished, id, 20000);
+    if (index < 0) {
         return {};
     }
-    return finished.at(0).at(1).value<db::CommandSummary>();
+    return finished.at(index).at(1).value<db::CommandSummary>();
 }
 
 void TestBrowse::theStructureViewShowsIndexesAndConstraints() {
