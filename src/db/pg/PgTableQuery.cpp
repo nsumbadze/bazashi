@@ -57,14 +57,22 @@ QString filterClause(const ColumnFilter& filter, QList<std::optional<QByteArray>
         return QStringLiteral("%1::text = %2").arg(column, bind(filter.value));
     case FilterOperator::NotEquals:
         return QStringLiteral("%1::text <> %2").arg(column, bind(filter.value));
+    // No cast, unlike the equality pair above. `<` and `>` are questions about
+    // *order*, and text order is not the column's order: `"id"::text < '100'`
+    // excludes 20 and includes 1000, which is a filter quietly answering a
+    // different question. The parameter is sent untyped, so the server infers
+    // it from the column and compares the way the column compares. A value
+    // that is not of the column's type is an error the user is told about,
+    // which is the honest outcome -- the text cast made it a wrong answer
+    // instead.
     case FilterOperator::LessThan:
-        return QStringLiteral("%1::text < %2").arg(column, bind(filter.value));
+        return QStringLiteral("%1 < %2").arg(column, bind(filter.value));
     case FilterOperator::LessOrEqual:
-        return QStringLiteral("%1::text <= %2").arg(column, bind(filter.value));
+        return QStringLiteral("%1 <= %2").arg(column, bind(filter.value));
     case FilterOperator::GreaterThan:
-        return QStringLiteral("%1::text > %2").arg(column, bind(filter.value));
+        return QStringLiteral("%1 > %2").arg(column, bind(filter.value));
     case FilterOperator::GreaterOrEqual:
-        return QStringLiteral("%1::text >= %2").arg(column, bind(filter.value));
+        return QStringLiteral("%1 >= %2").arg(column, bind(filter.value));
     case FilterOperator::Contains:
         parameters.append(likePattern(filter.value, true).toUtf8());
         return QStringLiteral("%1::text ILIKE $%2 ESCAPE '\\'").arg(column).arg(parameters.size());

@@ -44,6 +44,7 @@ private slots:
     void aValueThatLooksLikeSqlIsStillJustAValue();
     void operatorsThatTakeNoValueBindNothing();
     void wildcardsBelongToTheValueNotTheUser();
+    void orderingComparisonsUseTheColumnsOwnOrderNotTextOrder();
     void sortingIsAppliedInTheOrderGiven();
     void limitAndOffsetAreClamped();
     void theCountIgnoresSortingAndPagingButKeepsFilters();
@@ -171,6 +172,37 @@ void TestTableQuery::wildcardsBelongToTheValueNotTheUser() {
                                        .op = FilterOperator::StartsWith,
                                        .value = QStringLiteral("user1")});
     QCOMPARE(parameterAt(selectPage(prefix), 0), QStringLiteral("user1%"));
+}
+
+void TestTableQuery::orderingComparisonsUseTheColumnsOwnOrderNotTextOrder() {
+    // `"id"::text < '100'` excludes 20 and includes 1000. Equality survives a
+    // cast to text and ordering does not, so the four comparison operators
+    // leave the column alone and let the server infer the parameter's type
+    // from it -- which is the only way `< 100` on an integer column means what
+    // the person typing it meant.
+    for (const FilterOperator op : {FilterOperator::LessThan,
+                                    FilterOperator::LessOrEqual,
+                                    FilterOperator::GreaterThan,
+                                    FilterOperator::GreaterOrEqual}) {
+        TableQuery query = customers();
+        query.filters.append(
+            ColumnFilter{.column = QStringLiteral("id"), .op = op, .value = QStringLiteral("100")});
+
+        const BoundStatement statement = selectPage(query);
+        QVERIFY2(!statement.sql.contains(QStringLiteral("::text")), qPrintable(statement.sql));
+        QVERIFY2(statement.sql.contains(QStringLiteral("\"id\"")), qPrintable(statement.sql));
+        // Still bound: dropping the cast does not drop the parameter.
+        QCOMPARE(statement.parameters.size(), 1);
+        QCOMPARE(parameterAt(statement, 0), QStringLiteral("100"));
+    }
+
+    // Equality keeps its cast, deliberately: a filter box holds text, and
+    // `id = $1` would fail on everything the user has half-typed.
+    TableQuery equality = customers();
+    equality.filters.append(ColumnFilter{.column = QStringLiteral("id"),
+                                         .op = FilterOperator::Equals,
+                                         .value = QStringLiteral("100")});
+    QVERIFY(selectPage(equality).sql.contains(QStringLiteral("::text")));
 }
 
 void TestTableQuery::sortingIsAppliedInTheOrderGiven() {
