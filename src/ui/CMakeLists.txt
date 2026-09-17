@@ -11,6 +11,7 @@ add_library(bazashi_ui STATIC
     DatabasePicker.cpp
     DialogRunner.cpp
     EmptyState.cpp
+    GridHeader.cpp
     HeaderBar.cpp
     DumpDialog.cpp
     ExportDialog.cpp

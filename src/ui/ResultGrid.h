@@ -5,6 +5,8 @@
 
 namespace bazashi::ui {
 
+class GridHeader;
+
 /// The result grid.
 ///
 /// Deliberately thin: a QTableView over a QAbstractTableModel is already
@@ -25,7 +27,12 @@ public:
 
     void resetFitState();
 
+    /// The column header, for the marks a browse view puts on it. A console
+    /// result leaves them alone -- nothing there is sorted or filtered by us.
+    [[nodiscard]] GridHeader* columnHeader() const noexcept { return m_header; }
+
 private:
+    GridHeader* m_header = nullptr;
     bool m_fitted = false;
 };
 
