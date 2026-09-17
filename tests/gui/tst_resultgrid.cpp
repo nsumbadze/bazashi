@@ -18,6 +18,7 @@
 #include <QApplication>
 #include <QImage>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QStandardItemModel>
 #include <QTest>
 
@@ -112,6 +113,7 @@ class TestResultGrid : public QObject {
 private slots:
     void init();
 
+    void noFillAViewLeavesOnTheScreenIsTranslucent();
     void theSelectionColourDoesNotDependOnWhatIsUnderneathIt();
     void aSelectedColumnIsNeverABlockOfTheAccent();
     void aSelectedCellIsStillVisiblySelected();
@@ -125,6 +127,45 @@ void TestResultGrid::init() {
     // Pinned so the machine's own theme does not decide what this asserts.
     ThemeManager::shared().setForcedPalette(std::nullopt);
     ThemeManager::shared().setThemeName(QStringLiteral(":hackerman"));
+}
+
+void TestResultGrid::noFillAViewLeavesOnTheScreenIsTranslucent() {
+    // The whole class of defect in one assertion, rather than the two cases
+    // that happened to be reported.
+    //
+    // A translucent fill on an item view composites with whatever is beneath
+    // it, and on the next repaint that is itself. Anything a view *keeps* on
+    // the screen -- a selected row, a hovered row, a hovered selected row --
+    // therefore climbs towards the colour it is made of until it gets there.
+    // Selection did this first; hover then did it again on top of the fix.
+    //
+    // A button's hover is not covered and should not be: it lasts a moment
+    // and has to sit on whatever strip the button is on.
+    static const QRegularExpression fill(
+        QStringLiteral("(QTableView|QTreeView|QListView)::(item|branch)[^,{]*\\{([^}]*)\\}"));
+
+    for (const Palette& palette : {ThemeManager::builtInHackerman(),
+                                   ThemeManager::builtInOsakaJade(),
+                                   ThemeManager::builtInDark(),
+                                   ThemeManager::builtInLight()}) {
+        const QString sheet = ThemeManager::styleSheetFor(palette);
+        QRegularExpressionMatchIterator rules = fill.globalMatch(sheet);
+        int checked = 0;
+        while (rules.hasNext()) {
+            const QRegularExpressionMatch rule = rules.next();
+            const QString body = rule.captured(3);
+            if (!body.contains(QStringLiteral("background"))) {
+                continue;
+            }
+            ++checked;
+            QVERIFY2(!body.contains(QStringLiteral("rgba(")),
+                     qPrintable(QStringLiteral("translucent fill in `%1`").arg(rule.captured(0))));
+        }
+        QVERIFY2(checked >= 4,
+                 qPrintable(QStringLiteral("only %1 item-view fills found; the pattern has "
+                                           "stopped matching the sheet it is meant to check")
+                                .arg(checked)));
+    }
 }
 
 void TestResultGrid::theSelectionColourDoesNotDependOnWhatIsUnderneathIt() {

@@ -640,10 +640,19 @@ QString ThemeManager::styleSheetFor(const Palette& palette, int fontPointSizeOve
     // is correctly `${foreground}` -- washed into it. An opaque fill covers
     // what is under it and converges on nothing.
     //
-    // Hover keeps its rgba: it lasts as long as the pointer is on a row, not
-    // until the user selects something else, and `QToolButton#tabClose` needs
-    // a fill that sits on the tab bar rather than on the window background.
+    // Hover in a view is opaque for the same reason, and it has to be: a
+    // translucent hover over an opaque selection composites with it on every
+    // repaint, so hovering a selected row walked it back up to the accent --
+    // the same defect, one layer higher. A selected row that is also hovered
+    // therefore gets a colour of its own rather than one fill over another.
+    //
+    // `hoverWash` stays translucent for `QToolButton#tabClose`, which sits on
+    // the tab bar rather than on the window background: an opaque fill mixed
+    // towards the background would be a dark patch on a lighter strip. It is
+    // a button, so it is hovered for a moment and never left that way.
     const QString selectionWash = hex(mix(p.background, p.accent, dark ? 0.30 : 0.22));
+    const QString selectionHoverFill = hex(mix(p.background, p.accent, dark ? 0.38 : 0.29));
+    const QString hoverFill = hex(mix(p.background, p.accent, dark ? 0.12 : 0.09));
     const QString hoverWash = wash(p.accent, 22);
 
     // The subcontrols a stylesheet can only fill with an image. Styling
@@ -777,7 +786,9 @@ QWidget#sidebarPanel QTreeView::branch:selected { background: transparent; }
 /* Every other list: the same accent wash the grid and the sidebar use, so
    "this row is selected" looks like one thing across the application. */
 QTreeView::item:selected, QListView::item:selected { background: ${selectionWash}; color: ${foreground}; }
-QTreeView::item:hover, QListView::item:hover { background: ${hoverWash}; }
+QTreeView::item:hover, QListView::item:hover { background: ${hoverFill}; }
+QTreeView::item:selected:hover,
+QListView::item:selected:hover { background: ${selectionHoverFill}; color: ${foreground}; }
 QTreeView::branch:selected { background: ${selectionWash}; }
 
 /* No ::indicator rule for item views, on purpose. Adding one hands the whole
@@ -786,7 +797,8 @@ QTreeView::branch:selected { background: ${selectionWash}; }
    an unchecked one as a crossed box. AppStyle draws
    PE_IndicatorItemViewItemCheck instead, so both states come from one place. */
 QTableView::item:selected { background: ${selectionWash}; color: ${foreground}; }
-QTableView::item:hover { background: ${hoverWash}; }
+QTableView::item:hover { background: ${hoverFill}; }
+QTableView::item:selected:hover { background: ${selectionHoverFill}; color: ${foreground}; }
 QTableView { font-family: "${monoFamily}"; gridline-color: ${border}; }
 /* The corner above the row numbers is a button, and an unstyled one shows up
    as a pale rectangle in the middle of a dark grid. */
@@ -918,6 +930,8 @@ QStatusBar::item { border: none; }
                              {QStringLiteral("buttonBackground"), hex(buttonBackground)},
                              {QStringLiteral("stripe"), hex(stripe)},
                              {QStringLiteral("selectionWash"), selectionWash},
+                             {QStringLiteral("selectionHoverFill"), selectionHoverFill},
+                             {QStringLiteral("hoverFill"), hoverFill},
                              {QStringLiteral("hoverWash"), hoverWash},
                              {QStringLiteral("scrollHandle"), hex(scrollHandle)},
                              {QStringLiteral("error"), hex(p.error)}}) +
