@@ -115,11 +115,18 @@ void GridHeader::leaveEvent(QEvent* event) {
     setHovered(-1);
 }
 
+GridHeader::Marks GridHeader::marksFor(int section) const noexcept {
+    return Marks{.sorted = section >= 0 && section == m_sortedColumn,
+                 .ascending = m_direction == db::SortDirection::Ascending,
+                 .filtered = m_filtered.contains(section)};
+}
+
 void GridHeader::paintSection(QPainter* painter, const QRect& rect, int logicalIndex) const {
     QHeaderView::paintSection(painter, rect, logicalIndex);
 
-    const bool sorted = logicalIndex == m_sortedColumn;
-    const bool filtered = m_filtered.contains(logicalIndex);
+    const Marks marks = marksFor(logicalIndex);
+    const bool sorted = marks.sorted;
+    const bool filtered = marks.filtered;
     const bool hovered = logicalIndex == m_hovered;
     if (!sorted && !filtered && !hovered) {
         return;
@@ -137,7 +144,7 @@ void GridHeader::paintSection(QPainter* painter, const QRect& rect, int logicalI
     const QRectF inner(rect.right() - 23.0, rect.top(), 11.0, rect.height());
 
     if (sorted) {
-        paintArrow(painter, outer, m_direction == db::SortDirection::Ascending, palette.accent);
+        paintArrow(painter, outer, marks.ascending, palette.accent);
     } else if (hovered) {
         paintChevron(painter, outer, palette.muted);
     }

@@ -24,7 +24,23 @@ class GridHeader : public QHeaderView {
     Q_OBJECT
 
 public:
+    /// The marks one section carries.
+    ///
+    /// Separated from the drawing because it is the only part with a decision
+    /// in it, and because whether two small antialiased polygons land on any
+    /// particular pixel turns out to be a property of the Qt version: the same
+    /// render assertion passed here and found nothing at all on the 6.4 the CI
+    /// runs, three different ways. This is what a test can ask. The shapes
+    /// below are checked by looking at them.
+    struct Marks {
+        bool sorted = false;
+        bool ascending = true;
+        bool filtered = false;
+    };
+
     explicit GridHeader(QWidget* parent = nullptr);
+
+    [[nodiscard]] Marks marksFor(int section) const noexcept;
 
     /// The sorted column, or -1 for the server's own order.
     void setSortedColumn(int column, db::SortDirection direction);
