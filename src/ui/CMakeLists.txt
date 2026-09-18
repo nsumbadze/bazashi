@@ -3,6 +3,7 @@
 add_library(bazashi_ui STATIC
     AppStyle.cpp
     MainWindow.cpp
+    ColumnMenu.cpp
     CommandPalette.cpp
     ConnectionDialog.cpp
     ConnectionManager.cpp
@@ -11,6 +12,7 @@ add_library(bazashi_ui STATIC
     DatabasePicker.cpp
     DialogRunner.cpp
     EmptyState.cpp
+    GridHeader.cpp
     HeaderBar.cpp
     DumpDialog.cpp
     ExportDialog.cpp

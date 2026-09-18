@@ -4,6 +4,7 @@
 
 add_library(bazashi_db STATIC
     api/Capabilities.cpp
+    api/ColumnKind.cpp
     api/ConnectionConfig.cpp
     api/ResultChunk.cpp
     api/ResultMemory.cpp

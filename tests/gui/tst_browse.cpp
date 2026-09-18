@@ -8,22 +8,27 @@
 // no longer exists and reporting a total that belongs to a different filter.
 
 #include <QApplication>
+#include <QComboBox>
 #include <QFile>
+#include <QHeaderView>
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QTreeView>
 
 #include "../integration/PgTestFixture.h"
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
 #include "support/TestSupport.h"
+#include "ui/ColumnMenu.h"
 #include "ui/ExportRunner.h"
 #include "ui/MainWindow.h"
 #include "ui/QueryTab.h"
+#include "ui/ResultTableModel.h"
 #include "ui/Sidebar.h"
 #include "ui/StructureDialog.h"
 #include "ui/TableTab.h"
@@ -38,6 +43,11 @@ private slots:
 
     void aTableOpensWithItsFirstPage();
     void clickingAColumnSortsOnTheServerAndThirdClickClears();
+    void theColumnMenuFiltersTheColumnItWasOpenedOn();
+    void typingAgainInAColumnCorrectsItsFilterRatherThanAddingASecond();
+    void aDirectionIsChosenByNameRatherThanByClickingUntilItIsRight();
+    void theRowsAndTheColumnWidthsSurviveARefresh();
+    void aFilterChipTakesItsOwnFilterOff();
     void aFilterNarrowsTheRowsAndTheTotal();
     void filteringReturnsToTheFirstPage();
     void pagingWalksTheTableAndStopsAtTheEnds();
@@ -236,11 +246,20 @@ db::CommandSummary TestBrowse::run(app::Connection& connection, const QString& s
     core::QuerySourceSpan span;
     span.submittedText = sql;
     span.editorLengthUtf16 = static_cast<int>(sql.size());
-    connection.execute(sql, span);
-    if (!test::waitForCount(finished, 1, 20000)) {
+    const quint64 id = connection.execute(sql, span);
+
+    // By id, not "the first result". A connection emits resultFinished for its
+    // own catalog queries -- the schema tree's and the completion catalog's --
+    // as well as for user statements, so waiting for the first one is asserting
+    // that nothing else in the application is busy. It is not: this returned as
+    // soon as a catalog query landed, which let the structure test read the
+    // catalog before its CREATE INDEX had run and see one index where it had
+    // just made two.
+    const int index = test::waitForResult(finished, id, 20000);
+    if (index < 0) {
         return {};
     }
-    return finished.at(0).at(1).value<db::CommandSummary>();
+    return finished.at(index).at(1).value<db::CommandSummary>();
 }
 
 void TestBrowse::theStructureViewShowsIndexesAndConstraints() {
@@ -403,6 +422,166 @@ void TestBrowse::clickingAColumnSortsOnTheServerAndThirdClickClears() {
     // supersede each other -- a refresh that has been replaced correctly never
     // announces itself -- so "three clicks means three refreshes" is false.
     QTRY_VERIFY_WITH_TIMEOUT(tab->rowsLoaded() > 0 && tab->totalRows() >= 0, 20000);
+}
+
+void TestBrowse::theColumnMenuFiltersTheColumnItWasOpenedOn() {
+    // The whole point of moving the filter onto the header: you type into the
+    // column you are pointing at, instead of picking it out of a combo box
+    // that says nothing about where you are looking.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+
+    int email = -1;
+    for (int section = 0; section < tab->resultModel()->columns().size(); ++section) {
+        if (tab->resultModel()->columns().at(section).name == QStringLiteral("email")) {
+            email = section;
+            break;
+        }
+    }
+    QVERIFY(email >= 0);
+
+    tab->openColumnMenu(email);
+    ui::ColumnMenu* menu = tab->columnMenu();
+    QVERIFY(menu != nullptr);
+    menu->valueField()->setText(QStringLiteral("user1"));
+    QTest::keyClick(menu->valueField(), Qt::Key_Return);
+
+    QCOMPARE(tab->query().filters.size(), 1);
+    QCOMPARE(tab->query().filters.first().column, QStringLiteral("email"));
+    QCOMPARE(tab->query().filters.first().value, QStringLiteral("user1"));
+    QVERIFY(settle(tab, refreshed, 2));
+    QVERIFY2(tab->totalRows() > 0, "the filter matched nothing, so it proves nothing");
+}
+
+void TestBrowse::typingAgainInAColumnCorrectsItsFilterRatherThanAddingASecond() {
+    // `email contains a AND email contains b` is not what anybody means by
+    // changing their mind about what they were searching for.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+
+    tab->setColumnFilter(db::ColumnFilter{.column = QStringLiteral("email"),
+                                          .op = db::FilterOperator::Contains,
+                                          .value = QStringLiteral("user1")});
+    QCOMPARE(tab->query().filters.size(), 1);
+
+    tab->setColumnFilter(db::ColumnFilter{.column = QStringLiteral("email"),
+                                          .op = db::FilterOperator::Contains,
+                                          .value = QStringLiteral("user2")});
+    QCOMPARE(tab->query().filters.size(), 1);
+    QCOMPARE(tab->query().filters.first().value, QStringLiteral("user2"));
+
+    // Another column is another filter, though: two columns narrowing the same
+    // page is the one case where AND is what was meant.
+    tab->setColumnFilter(db::ColumnFilter{.column = QStringLiteral("country"),
+                                          .op = db::FilterOperator::Equals,
+                                          .value = QStringLiteral("PL")});
+    QCOMPARE(tab->query().filters.size(), 2);
+
+    tab->clearColumnFilter(QStringLiteral("email"));
+    QCOMPARE(tab->query().filters.size(), 1);
+    QCOMPARE(tab->query().filters.first().column, QStringLiteral("country"));
+    QTRY_VERIFY_WITH_TIMEOUT(tab->totalRows() >= 0, 20000);
+}
+
+void TestBrowse::aDirectionIsChosenByNameRatherThanByClickingUntilItIsRight() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+
+    // Descending first, which the click cycle could only reach by going
+    // through ascending and a whole extra round trip to the server.
+    tab->setSort(QStringLiteral("id"), db::SortDirection::Descending);
+    QCOMPARE(tab->query().sort.size(), 1);
+    QCOMPARE(tab->query().sort.first().direction, db::SortDirection::Descending);
+    QVERIFY(settle(tab, refreshed, 2));
+
+    // Asking for the same direction again is not a reason to re-run: the
+    // answer on screen is already that answer.
+    const int before = refreshed.size();
+    tab->setSort(QStringLiteral("id"), db::SortDirection::Descending);
+    QCOMPARE(refreshed.size(), before);
+
+    tab->setSort(QStringLiteral("id"), db::SortDirection::Ascending);
+    QVERIFY(settle(tab, refreshed, 3));
+    QCOMPARE(tab->query().sort.first().direction, db::SortDirection::Ascending);
+
+    tab->clearSort();
+    QVERIFY(tab->query().sort.isEmpty());
+    QVERIFY(settle(tab, refreshed, 4));
+}
+
+void TestBrowse::theRowsAndTheColumnWidthsSurviveARefresh() {
+    // Sorting used to empty the grid the instant the statement went out and
+    // refit every column when the rows came back: a flash on a fast
+    // connection, an empty window on a slow one, and a column the user had
+    // widened snapping back to its measured width either way.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+    QVERIFY(tab->rowsLoaded() > 0);
+
+    auto* grid = tab->findChild<QTableView*>();
+    QVERIFY(grid != nullptr);
+    grid->setColumnWidth(1, 275);
+
+    tab->setSort(QStringLiteral("id"), db::SortDirection::Descending);
+
+    // In flight, not settled. This is the assertion the fix exists for.
+    QVERIFY2(tab->rowsLoaded() > 0, "the grid was emptied while the next page was still loading");
+
+    QVERIFY(settle(tab, refreshed, 2));
+    QCOMPARE(grid->columnWidth(1), 275);
+    QVERIFY(tab->rowsLoaded() > 0);
+}
+
+void TestBrowse::aFilterChipTakesItsOwnFilterOff() {
+    // The chip's close button removes the chip, which means the bar is rebuilt
+    // while Qt is still inside that button's click. Deleting it there rather
+    // than deferring is a use-after-free, and the crash is on the way *out* of
+    // the click -- so the assertion that matters is that this test finishes.
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+
+    tab->setColumnFilter(db::ColumnFilter{.column = QStringLiteral("country"),
+                                          .op = db::FilterOperator::Equals,
+                                          .value = QStringLiteral("PL")});
+    QVERIFY(settle(tab, refreshed, 2));
+
+    auto* close = tab->findChild<QToolButton*>(QStringLiteral("filterChipClose"));
+    QVERIFY2(close != nullptr, "an active filter should be shown as a chip you can take off");
+    close->click();
+
+    QVERIFY(tab->query().filters.isEmpty());
+    QVERIFY(settle(tab, refreshed, 3));
+    QVERIFY(tab->findChild<QToolButton*>(QStringLiteral("filterChipClose")) == nullptr);
 }
 
 void TestBrowse::aFilterNarrowsTheRowsAndTheTotal() {

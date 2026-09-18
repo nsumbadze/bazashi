@@ -4,6 +4,7 @@
 #include <QHeaderView>
 #include <QScrollBar>
 
+#include "ui/GridHeader.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -17,6 +18,11 @@ ResultGrid::ResultGrid(QWidget* parent)
     setWordWrap(false);
     setShowGrid(true);
     setCornerButtonEnabled(false);
+
+    // Its own header, because a browse view has to mark the sorted column and
+    // the filtered ones and the stylesheet cannot draw either.
+    m_header = new GridHeader(this);
+    setHorizontalHeader(m_header);
 
     // Uniform row heights let the view calculate scroll geometry without
     // measuring every row -- the difference between instant and unusable on a

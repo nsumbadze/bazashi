@@ -9,8 +9,8 @@
 #include "db/api/TableQuery.h"
 
 class QComboBox;
+class QHBoxLayout;
 class QLabel;
-class QLineEdit;
 class QPushButton;
 class QToolButton;
 class QVBoxLayout;
@@ -21,6 +21,7 @@ class Connection;
 
 namespace bazashi::ui {
 
+class ColumnMenu;
 class ResultGrid;
 class ResultTableModel;
 
@@ -55,10 +56,28 @@ public:
     /// Sorting by a column, replacing whatever sort was there. Clicking the
     /// same column again reverses it, and a third click clears it -- returning
     /// to the server's own order rather than leaving no way back.
+    ///
+    /// Kept for the keyboard and for callers that want the cycle; the column
+    /// menu names the two directions instead, because "click until it is the
+    /// way round you wanted" is a guess dressed up as an interaction.
     void toggleSort(const QString& column);
 
+    /// Orders by one column in a direction the user named.
+    void setSort(const QString& column, db::SortDirection direction);
+    void clearSort();
+
     void addFilter(const db::ColumnFilter& filter);
+    /// Replaces this column's filter, or adds one if it had none. Typing a new
+    /// value into a column's box is a correction, not a second AND on the same
+    /// column -- which is how `id = 3 AND id = 4` gets built by accident.
+    void setColumnFilter(const db::ColumnFilter& filter);
+    void clearColumnFilter(const QString& column);
     void clearFilters();
+
+    /// Opens the header menu for a column, the way clicking the header does.
+    /// Exposed so tests drive the same path the click does.
+    void openColumnMenu(int section);
+    [[nodiscard]] ColumnMenu* columnMenu();
 
     void nextPage();
     void previousPage();
@@ -111,10 +130,16 @@ signals:
 
 private:
     void buildFilterBar(QVBoxLayout* layout);
+    /// Redraws the chips for the filters and the sort that are actually on.
+    void rebuildFilterBar();
+    /// Puts the arrow and the funnels on the header sections.
+    void updateHeaderMarks();
+    /// Swaps the incoming page in, once. Called on the first chunk and again
+    /// at the end for a result that had no rows.
+    void swapInResult();
     void onResultStarted(quint64 id, const QList<db::ColumnMeta>& columns);
     void onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk);
     void onResultFinished(quint64 id, const db::CommandSummary& summary);
-    void applyPendingFilter();
     void showCellMenu(const QPoint& position);
     /// Distinct rows touched by the selection, for the menu's wording.
     [[nodiscard]] int selectedRowCount() const;
@@ -128,7 +153,6 @@ private:
     /// The largest table this offers to load in one page. Above it, "All" is
     /// an offer to hang the application -- see docs/07-performance-budgets.md.
     static constexpr qint64 kAllRowsCeiling = 200000;
-    void refreshColumnChoices();
 
     app::Connection* m_connection = nullptr;
     db::TableQuery m_query;
@@ -149,17 +173,24 @@ private:
     QList<db::ResultChunkPtr> m_foreignKeyChunks;
     QString m_countText;
 
+    /// The incoming result's columns, held until there is something to show.
+    ///
+    /// The grid used to be emptied the instant a refresh went out, so every
+    /// sort and every filter blanked the table and then repainted it -- a
+    /// flash on a fast connection and an empty window on a slow one. The rows
+    /// on screen are the last true answer until the next one arrives.
+    QList<db::ColumnMeta> m_incomingColumns;
+    bool m_swapped = false;
+
     QLabel* m_title = nullptr;
     QLabel* m_paging = nullptr;
     QComboBox* m_pageSize = nullptr;
     QToolButton* m_previous = nullptr;
     QToolButton* m_next = nullptr;
-    QComboBox* m_filterColumn = nullptr;
-    QComboBox* m_filterOperator = nullptr;
-    QLineEdit* m_filterValue = nullptr;
-    QPushButton* m_filterApply = nullptr;
-    QLabel* m_activeFilters = nullptr;
+    QWidget* m_filterBar = nullptr;
+    QHBoxLayout* m_chips = nullptr;
     QPushButton* m_filterClear = nullptr;
+    ColumnMenu* m_columnMenu = nullptr;
     ResultGrid* m_grid = nullptr;
     ResultTableModel* m_model = nullptr;
     QLabel* m_status = nullptr;
