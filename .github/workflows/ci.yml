@@ -13,15 +13,6 @@ concurrency:
 
 env:
   DEBIAN_FRONTEND: noninteractive
-  # CMake initialises CMAKE_<LANG>_COMPILER_LAUNCHER from these, so the presets
-  # stay as they are and a local build is unaffected.
-  CMAKE_C_COMPILER_LAUNCHER: ccache
-  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-  CCACHE_MAXSIZE: 500M
-  # The compiler is reinstalled from apt on every run, so its mtime is new
-  # every time and the default check would call it a different compiler and
-  # miss on everything. Hash the binary instead.
-  CCACHE_COMPILERCHECK: content
 
 jobs:
   format:
@@ -49,6 +40,17 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CCACHE_SLUG: build-${{ matrix.name }}
+      # Only in the jobs that install ccache. Set for the whole workflow, this
+      # reached clang-tidy -- which configures CMake but never builds, and so
+      # has no reason to install ccache -- and broke its configure step with
+      # "ccache: not found" before a single check ran.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_MAXSIZE: 500M
+      # The compiler is reinstalled from apt on every run, so its mtime is new
+      # every time and the default check would call it a different compiler and
+      # miss on everything. Hash the binary instead.
+      CCACHE_COMPILERCHECK: content
     strategy:
       fail-fast: false
       matrix:
@@ -102,6 +104,17 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CCACHE_SLUG: integration-libpq${{ matrix.libpq }}
+      # Only in the jobs that install ccache. Set for the whole workflow, this
+      # reached clang-tidy -- which configures CMake but never builds, and so
+      # has no reason to install ccache -- and broke its configure step with
+      # "ccache: not found" before a single check ran.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_MAXSIZE: 500M
+      # The compiler is reinstalled from apt on every run, so its mtime is new
+      # every time and the default check would call it a different compiler and
+      # miss on everything. Hash the binary instead.
+      CCACHE_COMPILERCHECK: content
     strategy:
       fail-fast: false
       matrix:
@@ -188,6 +201,17 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CCACHE_SLUG: legacy-cancel
+      # Only in the jobs that install ccache. Set for the whole workflow, this
+      # reached clang-tidy -- which configures CMake but never builds, and so
+      # has no reason to install ccache -- and broke its configure step with
+      # "ccache: not found" before a single check ran.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_MAXSIZE: 500M
+      # The compiler is reinstalled from apt on every run, so its mtime is new
+      # every time and the default check would call it a different compiler and
+      # miss on everything. Hash the binary instead.
+      CCACHE_COMPILERCHECK: content
     services:
       postgres:
         image: postgres:18-alpine
@@ -239,6 +263,17 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CCACHE_SLUG: packaging
+      # Only in the jobs that install ccache. Set for the whole workflow, this
+      # reached clang-tidy -- which configures CMake but never builds, and so
+      # has no reason to install ccache -- and broke its configure step with
+      # "ccache: not found" before a single check ran.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_MAXSIZE: 500M
+      # The compiler is reinstalled from apt on every run, so its mtime is new
+      # every time and the default check would call it a different compiler and
+      # miss on everything. Hash the binary instead.
+      CCACHE_COMPILERCHECK: content
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
