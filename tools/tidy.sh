@@ -54,8 +54,45 @@ PY
 
 # Generated moc sources are not ours to lint.
 mapfile -t files < <(find src -type f -name '*.cpp' | sort)
+total=${#files[@]}
 
-echo "clang-tidy over ${#files[@]} files (build: $build_dir, ${BAZASHI_TIDY_JOBS:-$(nproc)} jobs)"
+# One shard of the file list, for splitting the run across CI jobs.
+#
+# `BAZASHI_TIDY_SHARD=2/4` takes every fourth file starting at the second. The
+# files are sorted, so the split is the same on every machine, and every file
+# lands in exactly one shard -- a sharding scheme that can drop a file is a
+# gate that reports clean because it looked at nothing.
+#
+# Round-robin rather than contiguous blocks: the slow files are the big Qt ones
+# and they sit together alphabetically, so contiguous blocks would give one
+# shard most of the work.
+shard="${BAZASHI_TIDY_SHARD:-1/1}"
+if [[ ! "$shard" =~ ^([0-9]+)/([0-9]+)$ ]]; then
+    echo "error: BAZASHI_TIDY_SHARD must look like 2/4, got '$shard'" >&2
+    exit 1
+fi
+shard_index="${BASH_REMATCH[1]}"
+shard_count="${BASH_REMATCH[2]}"
+if (( shard_index < 1 || shard_count < 1 || shard_index > shard_count )); then
+    echo "error: shard $shard is not a shard of anything" >&2
+    exit 1
+fi
+
+if (( shard_count > 1 )); then
+    mapfile -t files < <(
+        for i in "${!files[@]}"; do
+            if (( i % shard_count == shard_index - 1 )); then
+                printf '%s\n' "${files[$i]}"
+            fi
+        done
+    )
+    if [[ ${#files[@]} -eq 0 ]]; then
+        echo "error: shard $shard of $total files is empty" >&2
+        exit 1
+    fi
+fi
+
+echo "clang-tidy over ${#files[@]} of $total files (shard $shard, build: $build_dir, ${BAZASHI_TIDY_JOBS:-$(nproc)} jobs)"
 
 # clang-tidy exits 0 for any check not listed in WarningsAsErrors, so its exit
 # code alone would report success while printing warnings. Count them.

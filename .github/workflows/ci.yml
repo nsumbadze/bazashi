@@ -13,6 +13,15 @@ concurrency:
 
 env:
   DEBIAN_FRONTEND: noninteractive
+  # CMake initialises CMAKE_<LANG>_COMPILER_LAUNCHER from these, so the presets
+  # stay as they are and a local build is unaffected.
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_MAXSIZE: 500M
+  # The compiler is reinstalled from apt on every run, so its mtime is new
+  # every time and the default check would call it a different compiler and
+  # miss on everything. Hash the binary instead.
+  CCACHE_COMPILERCHECK: content
 
 jobs:
   format:
@@ -38,6 +47,8 @@ jobs:
   build:
     name: build (${{ matrix.name }})
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_SLUG: build-${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,8 +66,14 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake qt6-base-dev \
+          sudo apt-get install -y ninja-build cmake ccache qt6-base-dev \
             libpq-dev libsqlite3-dev libsecret-1-dev pkg-config ${{ matrix.packages }}
+      - name: Cache the compiler's output
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CCACHE_SLUG }}-
       - name: Configure
         env:
           CC: ${{ matrix.cc }}
@@ -83,6 +100,8 @@ jobs:
   integration:
     name: integration (libpq ${{ matrix.libpq }} → PG ${{ matrix.server }})
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_SLUG: integration-libpq${{ matrix.libpq }}
     strategy:
       fail-fast: false
       matrix:
@@ -108,8 +127,15 @@ jobs:
       - name: Install base dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake qt6-base-dev \
+          sudo apt-get install -y ninja-build cmake ccache qt6-base-dev \
             libsqlite3-dev libsecret-1-dev pkg-config postgresql-client
+
+      - name: Cache the compiler's output
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CCACHE_SLUG }}-
 
       - name: Install libpq ${{ matrix.libpq }}
         run: |
@@ -160,6 +186,8 @@ jobs:
   legacy-cancel:
     name: legacy cancel path
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_SLUG: legacy-cancel
     services:
       postgres:
         image: postgres:18-alpine
@@ -179,8 +207,15 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake qt6-base-dev \
+          sudo apt-get install -y ninja-build cmake ccache qt6-base-dev \
             libpq-dev libsqlite3-dev libsecret-1-dev pkg-config postgresql-client
+
+      - name: Cache the compiler's output
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CCACHE_SLUG }}-
       - name: Seed the test database
         env:
           PGPASSWORD: bazashi
@@ -202,13 +237,22 @@ jobs:
   packaging:
     name: packaging
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_SLUG: packaging
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake qt6-base-dev libpq-dev \
+          sudo apt-get install -y ninja-build cmake ccache qt6-base-dev libpq-dev \
             libsqlite3-dev libsecret-1-dev pkg-config desktop-file-utils appstream
+
+      - name: Cache the compiler's output
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CCACHE_SLUG }}-
       - name: Configure
         run: cmake --preset ci
       - name: Build
