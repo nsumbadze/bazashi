@@ -15,6 +15,7 @@
 
 #include "app/SecretStore.h"
 #include "ui/ConnectionIcons.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -117,6 +118,11 @@ ConnectionDialog::ConnectionDialog(QWidget* parent)
     m_testResult = new QLabel(this);
     m_testResult->setWordWrap(true);
     m_testResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // This label shows a failed connection's message, which is partly the
+    // server's own text. Qt::AutoText would render markup in it, and an
+    // <img src="http://elsewhere/x"> in a server's error is an outbound
+    // request from this machine to a host the server chose.
+    makePlain(m_testResult);
 
     auto* form = new QFormLayout;
     form->addRow(tr("Name"), m_name);
@@ -422,14 +428,18 @@ void ConnectionDialog::showTestInProgress() {
     const Palette& palette = ThemeManager::shared().palette();
     m_testButton->setEnabled(false);
     m_testResult->setText(tr("Connecting…"));
+    m_testResult->setToolTip(QString());
     m_testResult->setVisible(true);
     m_testResult->setStyleSheet(QStringLiteral("color: %1;").arg(palette.muted.name()));
 }
 
-void ConnectionDialog::showTestResult(bool success, const QString& message) {
+void ConnectionDialog::showTestResult(bool success, const QString& message, const QString& detail) {
     const Palette& palette = ThemeManager::shared().palette();
     m_testButton->setEnabled(true);
     m_testResult->setText(message);
+    // Tooltips are always rich text, so the server's own words are escaped on
+    // the way in; the label itself was made plain when it was built.
+    m_testResult->setToolTip(detail.isEmpty() ? QString() : escapeForTooltip(detail));
     m_testResult->setVisible(true);
     m_testResult->setStyleSheet(
         QStringLiteral("color: %1;").arg(success ? palette.success.name() : palette.error.name()));

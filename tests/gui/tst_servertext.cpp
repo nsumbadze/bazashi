@@ -16,6 +16,7 @@
 #include <QTextDocumentFragment>
 
 #include "support/TestSupport.h"
+#include "ui/ConnectionDialog.h"
 #include "ui/PlainText.h"
 #include "ui/StatusStrip.h"
 
@@ -38,6 +39,7 @@ private slots:
     void escapingLeavesNothingThatLooksLikeATag();
     void aPlainLabelShowsMarkupRatherThanObeyingIt();
     void theStatusStripDoesNotObeyAServersError();
+    void theConnectionTestResultDoesNotObeyAServersError();
 };
 
 void TestServerText::qtWouldTreatAServerStringAsMarkup() {
@@ -102,6 +104,30 @@ void TestServerText::theStatusStripDoesNotObeyAServersError() {
         return;
     }
     QFAIL("the error never reached a label, so this checked nothing");
+}
+
+void TestServerText::theConnectionTestResultDoesNotObeyAServersError() {
+    // "Test connection" is the one place a person deliberately points this
+    // client at a server they have not connected to before, and the result
+    // label is where that server's refusal lands. It also carries libpq's own
+    // sentence as a tooltip, and tooltips are rich text unconditionally.
+    ui::ConnectionDialog dialog;
+    dialog.showTestResult(false, hostile(), hostile());
+
+    const QList<QLabel*> labels = dialog.findChildren<QLabel*>();
+    for (const QLabel* label : labels) {
+        if (!label->text().contains(QStringLiteral("attacker.example"))) {
+            continue;
+        }
+        QVERIFY2(label->textFormat() == Qt::PlainText,
+                 "a label showing a failed connection must not interpret it as markup");
+        QVERIFY2(!label->toolTip().contains(QLatin1Char('<')),
+                 qPrintable(QStringLiteral("the tooltip kept a tag: %1").arg(label->toolTip())));
+        QVERIFY2(label->toolTip().contains(QStringLiteral("attacker.example")),
+                 "the server's own words were dropped rather than escaped");
+        return;
+    }
+    QFAIL("the message never reached a label, so this checked nothing");
 }
 
 int main(int argc, char** argv) {
