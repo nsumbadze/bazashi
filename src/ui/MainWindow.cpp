@@ -164,11 +164,21 @@ MainWindow::MainWindow(QWidget* parent)
                                 QMessageBox box(this);
                                 box.setIcon(QMessageBox::Warning);
                                 box.setWindowTitle(tr("Could not connect"));
+                                // Plain text because the detail below is the
+                                // server's own words, and a rogue server that
+                                // can put markup on screen can make this
+                                // client fetch a URL it chose.
+                                box.setTextFormat(Qt::PlainText);
                                 box.setText(error.message());
                                 // The next action is part of the error, not an
                                 // afterthought: an error that does not say what
                                 // to do is half an error.
                                 box.setInformativeText(error.nextAction());
+                                // And libpq's own sentence behind "Show
+                                // Details", because the diagnosis above is our
+                                // reading of it and a bug report needs the
+                                // original.
+                                box.setDetailedText(error.detail());
                                 box.exec();
                             });
                 } else {
@@ -1585,7 +1595,11 @@ void MainWindow::testConnection(const db::ConnectionConfig& config, const QStrin
                 if (!error.nextAction().isEmpty()) {
                     message += QStringLiteral("\n") + error.nextAction();
                 }
-                m_dialog->showTestResult(false, message);
+                // Testing a connection is where a person is actively changing
+                // host, user and database, so the server's own sentence stays
+                // one hover away rather than being lost behind our reading of
+                // it.
+                m_dialog->showTestResult(false, message, error.detail());
             });
 
     m_dialog->showTestInProgress();
