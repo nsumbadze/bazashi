@@ -1211,13 +1211,22 @@ void PgSession::onConnectDeadline() {
         return;
     }
     const double seconds = static_cast<double>(m_config.connectTimeout.count()) / 1000.0;
-    failOpen(core::Error(core::ErrorKind::Connection,
-                         QStringLiteral("Connecting to %1 timed out after %2 s.")
-                             .arg(m_config.displayTarget())
-                             .arg(seconds, 0, 'g', 3))
-                 .withNextAction(QStringLiteral(
-                     "Check that the server is reachable, or raise the connect timeout. "
-                     "A server behind a firewall usually needs an SSH tunnel.")));
+    const QString message = QStringLiteral("Connecting to %1 timed out after %2 s.")
+                                .arg(m_config.displayTarget())
+                                .arg(seconds, 0, 'g', 3);
+
+    // Our own deadline, but the same failure a user experiences as "it just sat
+    // there", so it gets the same advice as libpq's own timeout rather than a
+    // second opinion written in a different voice. The message keeps how long
+    // we waited, which the shared text cannot know.
+    ConnectTarget target;
+    target.host = m_config.host;
+    target.port = m_config.port;
+    target.user = m_config.user;
+    target.database = m_config.database;
+
+    failOpen(core::Error(core::ErrorKind::Connection, message)
+                 .withNextAction(diagnoseConnectFailure(message, target).nextAction));
 }
 
 void PgSession::failOpen(core::Error error) {

@@ -21,68 +21,53 @@ QString tidyLibpqMessage(const char* raw) {
     return message.isEmpty() ? QStringLiteral("Unknown libpq error.") : message;
 }
 
+QString textOrEmpty(const char* value) {
+    return value != nullptr ? QString::fromUtf8(value) : QString();
+}
+
+/// The technical account, for a details pane and for bug reports.
+///
+/// libpq's own sentence, plus the phase of the connection it failed in. When
+/// nothing recognised the message the summary already *is* that sentence, so
+/// repeating it here would only make the dialog say the same thing twice.
+QString technicalDetail(const QString& libpqMessage,
+                        const ConnectDiagnosis& diagnosis,
+                        const QString& whileDoing) {
+    if (diagnosis.failure == ConnectFailure::Unknown) {
+        return whileDoing;
+    }
+    if (whileDoing.isEmpty()) {
+        return libpqMessage;
+    }
+    return QStringLiteral("%1 (%2)").arg(libpqMessage, whileDoing);
+}
+
 } // namespace
 
-QString suggestConnectionNextAction(const QString& libpqMessage, const QString& host, int port) {
-    const QString target = QStringLiteral("%1:%2").arg(host, QString::number(port));
+ConnectTarget targetFromConnection(PGconn* conn) {
+    ConnectTarget target;
+    if (conn == nullptr) {
+        return target;
+    }
 
-    if (libpqMessage.contains(QLatin1String("Connection refused"), Qt::CaseInsensitive)) {
-        return QStringLiteral("Nothing is listening on %1. Check the port, or start the server "
-                              "(for a Docker Compose stack: docker compose up -d).")
-            .arg(target);
-    }
-    if (libpqMessage.contains(QLatin1String("could not translate host name"),
-                              Qt::CaseInsensitive) ||
-        libpqMessage.contains(QLatin1String("Name or service not known"), Qt::CaseInsensitive)) {
-        return QStringLiteral("The host name \"%1\" did not resolve. Check it for typos, "
-                              "or use an IP address.")
-            .arg(host);
-    }
-    if (libpqMessage.contains(QLatin1String("password authentication failed"),
-                              Qt::CaseInsensitive)) {
-        return QStringLiteral("Check the user name and password. If the password is stored "
-                              "in your keyring, re-enter it to replace the stored value.");
-    }
-    if (libpqMessage.contains(QLatin1String("no password supplied"), Qt::CaseInsensitive)) {
-        return QStringLiteral("This server requires a password. Enter one, or add an entry "
-                              "to ~/.pgpass.");
-    }
-    if (libpqMessage.contains(QLatin1String("does not exist"), Qt::CaseInsensitive)) {
-        return QStringLiteral("Check the database and user names; the server rejected one "
-                              "of them as unknown.");
-    }
-    if (libpqMessage.contains(QLatin1String("SSL"), Qt::CaseSensitive) ||
-        libpqMessage.contains(QLatin1String("certificate"), Qt::CaseInsensitive)) {
-        return QStringLiteral("TLS negotiation failed. Try a different SSL mode, or check "
-                              "the server certificate.");
-    }
-    if (libpqMessage.contains(QLatin1String("timeout"), Qt::CaseInsensitive) ||
-        libpqMessage.contains(QLatin1String("timed out"), Qt::CaseInsensitive)) {
-        return QStringLiteral("The server at %1 did not answer in time. It may be behind a "
-                              "firewall, or an SSH tunnel may be needed.")
-            .arg(target);
-    }
-    return QStringLiteral("Check the host, port, database and credentials for %1.").arg(target);
+    target.host = textOrEmpty(PQhost(conn));
+    target.user = textOrEmpty(PQuser(conn));
+    target.database = textOrEmpty(PQdb(conn));
+    target.port = textOrEmpty(PQport(conn)).toInt();
+    return target;
 }
 
 core::Error errorFromConnection(PGconn* conn, const QString& whileDoing) {
-    const QString message = tidyLibpqMessage(conn != nullptr ? PQerrorMessage(conn) : nullptr);
-
-    QString host;
-    int port = 0;
-    if (conn != nullptr) {
-        const char* hostValue = PQhost(conn);
-        const char* portValue = PQport(conn);
-        host = hostValue != nullptr ? QString::fromUtf8(hostValue) : QString();
-        port = portValue != nullptr ? QString::fromUtf8(portValue).toInt() : 0;
-    }
+    const QString libpqMessage = tidyLibpqMessage(conn != nullptr ? PQerrorMessage(conn) : nullptr);
+    const ConnectDiagnosis diagnosis =
+        diagnoseConnectFailure(libpqMessage, targetFromConnection(conn));
 
     // No SQLSTATE is set here on purpose. A connection that never reached a
     // backend has no SQLSTATE, and manufacturing one would make the status
     // strip claim a precision the failure does not have.
-    return core::Error(core::ErrorKind::Connection, message)
-        .withDetail(whileDoing)
-        .withNextAction(suggestConnectionNextAction(message, host, port));
+    return core::Error(core::ErrorKind::Connection, diagnosis.summary)
+        .withDetail(technicalDetail(libpqMessage, diagnosis, whileDoing))
+        .withNextAction(diagnosis.nextAction);
 }
 
 core::Error errorFromResult(const PGresult* result, const core::QuerySourceSpan* span) {
