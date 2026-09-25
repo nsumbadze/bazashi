@@ -10,6 +10,7 @@
 
 #include "PgTestFixture.h"
 #include "core/Error.h"
+#include "db/pg/PgConnectDiagnosis.h"
 #include "db/pg/PgSession.h"
 #include "support/TestSupport.h"
 
@@ -25,6 +26,8 @@ private slots:
     void refusedConnectionReportsNoSqlStateButANextAction();
     void unknownHostIsReportedClearly();
     void wrongPasswordIsReportedClearly();
+    void aMissingDatabaseIsNamedRatherThanBlamedOnTheCredentials();
+    void aMissingRoleSendsTheUserToTheUserName();
     void ourOwnDeadlineFiresBecauseLibpqIgnoresConnectTimeout();
     void closingMidConnectIsSafeAndSilent();
     void openingAnAlreadyOpenSessionIsRejected();
@@ -95,6 +98,13 @@ void TestPgConnect::refusedConnectionReportsNoSqlStateButANextAction() {
     QVERIFY2(error.sqlState().isEmpty(), qPrintable(error.sqlState()));
     QVERIFY(!error.message().isEmpty());
     QVERIFY2(!error.nextAction().isEmpty(), "every error must say what to do next");
+    // "Could not connect" is not a diagnosis. libpq's own sentence is kept as
+    // the detail, and it is what the classifier reads, so this asserts the
+    // whole path from the socket to the words on screen.
+    QCOMPARE(db::pg::classifyConnectFailure(error.detail()),
+             db::pg::ConnectFailure::ConnectionRefused);
+    QVERIFY2(error.message().contains(QStringLiteral("Nothing is listening")),
+             qPrintable(error.message()));
     QCOMPARE(session.state(), PgSession::State::Failed);
 }
 
@@ -111,6 +121,8 @@ void TestPgConnect::unknownHostIsReportedClearly() {
     const auto error = failed.at(0).at(0).value<core::Error>();
     QCOMPARE(error.kind(), core::ErrorKind::Connection);
     QVERIFY(!error.nextAction().isEmpty());
+    QCOMPARE(db::pg::classifyConnectFailure(error.detail()), db::pg::ConnectFailure::HostNotFound);
+    QVERIFY2(error.message().contains(config.host), qPrintable(error.message()));
 }
 
 void TestPgConnect::wrongPasswordIsReportedClearly() {
@@ -129,7 +141,63 @@ void TestPgConnect::wrongPasswordIsReportedClearly() {
         const auto error = failed.at(0).at(0).value<core::Error>();
         QCOMPARE(error.kind(), core::ErrorKind::Connection);
         QVERIFY(!error.nextAction().isEmpty());
+        QCOMPARE(db::pg::classifyConnectFailure(error.detail()),
+                 db::pg::ConnectFailure::PasswordRejected);
+        // The user is named, because a password failure and a misspelled user
+        // name are the same message from the server and the person reading it
+        // has to be told that.
+        QVERIFY2(error.message().contains(test::configFromDsn().user), qPrintable(error.message()));
+        QVERIFY(error.nextAction().contains(QStringLiteral("user name")));
     }
+}
+
+void TestPgConnect::aMissingDatabaseIsNamedRatherThanBlamedOnTheCredentials() {
+    // This one the server answers after authentication succeeded, so a client
+    // that says "check your credentials" here is sending the user to look at
+    // the one thing that was demonstrably fine.
+    db::ConnectionConfig config = test::configFromDsn();
+    config.database = QStringLiteral("bazashi_no_such_database");
+
+    PgSession session;
+    QSignalSpy failed(&session, &PgSession::openFailed);
+
+    session.open(config, test::passwordFromDsn());
+    QVERIFY(test::waitForCount(failed, 1));
+
+    const auto error = failed.at(0).at(0).value<core::Error>();
+    QCOMPARE(error.kind(), core::ErrorKind::Connection);
+    QCOMPARE(db::pg::classifyConnectFailure(error.detail()),
+             db::pg::ConnectFailure::DatabaseNotFound);
+    QVERIFY2(error.message().contains(config.database), qPrintable(error.message()));
+    QVERIFY2(!error.nextAction().contains(QStringLiteral("password"), Qt::CaseInsensitive),
+             qPrintable(error.nextAction()));
+}
+
+void TestPgConnect::aMissingRoleSendsTheUserToTheUserName() {
+    // PostgreSQL does not distinguish a nonexistent role from a wrong password
+    // on the wire when password authentication is in use -- the DETAIL naming
+    // the role stays in the server log. Whichever of the two the fixture
+    // produces, the advice has to mention the user name, or this is ten
+    // minutes spent retyping a password that was never the problem.
+    db::ConnectionConfig config = test::configFromDsn();
+    config.user = QStringLiteral("bazashi_no_such_role");
+
+    PgSession session;
+    QSignalSpy failed(&session, &PgSession::openFailed);
+
+    session.open(config, test::passwordFromDsn());
+    QVERIFY(test::waitForCount(failed, 1));
+
+    const auto error = failed.at(0).at(0).value<core::Error>();
+    QCOMPARE(error.kind(), core::ErrorKind::Connection);
+
+    const db::pg::ConnectFailure cause = db::pg::classifyConnectFailure(error.detail());
+    QVERIFY2(cause == db::pg::ConnectFailure::PasswordRejected ||
+                 cause == db::pg::ConnectFailure::RoleNotFound,
+             db::pg::toString(cause));
+    QVERIFY2(error.message().contains(config.user), qPrintable(error.message()));
+    QVERIFY2(error.nextAction().contains(QStringLiteral("user name")),
+             qPrintable(error.nextAction()));
 }
 
 void TestPgConnect::ourOwnDeadlineFiresBecauseLibpqIgnoresConnectTimeout() {

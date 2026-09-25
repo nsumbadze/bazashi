@@ -5,6 +5,7 @@
 
 #include "core/Error.h"
 #include "core/QuerySourceSpan.h"
+#include "db/pg/PgConnectDiagnosis.h"
 
 namespace bazashi::db::pg {
 
@@ -17,12 +18,23 @@ inline constexpr const char* kAdminShutdown = "57P01";
 inline constexpr const char* kConnectionFailure = "08006";
 } // namespace sqlstate
 
+/// What libpq will say about `conn`: the host, port, user and database it
+/// actually tried, read back from the connection rather than from the saved
+/// configuration. An empty field means libpq had none, not that the caller
+/// should substitute its own guess.
+[[nodiscard]] ConnectTarget targetFromConnection(PGconn* conn);
+
 /// Builds an Error from a failed connection.
 ///
 /// Connection failures usually carry no SQLSTATE at all: DNS resolution,
 /// refused sockets and TLS setup never reach a PostgreSQL backend to produce
 /// one. The Error therefore leaves sqlState empty rather than inventing a code,
 /// and the UI is written to expect that.
+///
+/// The message the user sees is the diagnosis -- which of the twenty ways a
+/// connection fails this was, named in our words. libpq's own sentence is not
+/// thrown away: it becomes the Error's detail, so a bug report and a
+/// `\connect` at a terminal still agree about what the server said.
 [[nodiscard]] core::Error errorFromConnection(PGconn* conn, const QString& whileDoing);
 
 /// Builds an Error from a failed PGresult, carrying SQLSTATE, detail and hint.
@@ -37,11 +49,5 @@ inline constexpr const char* kConnectionFailure = "08006";
 /// True when a result's SQLSTATE says the server cancelled the query, which is
 /// the only evidence that a cancel request actually took effect.
 [[nodiscard]] bool isQueryCanceled(const PGresult* result);
-
-/// Suggests what the user should try next for a connection-level failure.
-/// Derived from the libpq message, because that is the only information there
-/// is when no SQLSTATE was produced.
-[[nodiscard]] QString
-suggestConnectionNextAction(const QString& libpqMessage, const QString& host, int port);
 
 } // namespace bazashi::db::pg

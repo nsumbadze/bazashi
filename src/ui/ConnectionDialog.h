@@ -35,7 +35,7 @@ signals:
     void testRequested(bazashi::db::ConnectionConfig config, QString password);
 
 public slots:
-    void showTestResult(bool success, const QString& message);
+    void showTestResult(bool success, const QString& message, const QString& detail = QString());
     void showTestInProgress();
 
 private:

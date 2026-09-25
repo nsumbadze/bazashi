@@ -14,6 +14,7 @@ add_library(bazashi_db STATIC
     api/TableQuery.cpp
     api/TransactionState.cpp
     pg/PgBlockingWorker.cpp
+    pg/PgConnectDiagnosis.cpp
     pg/PgError.cpp
     pg/PgIdentifier.cpp
     pg/PgIntrospect.cpp
