@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/QueryTab.h"
 
-#include <QClipboard>
-#include <QGuiApplication>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -14,7 +12,6 @@
 #include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
 #include "core/sql/Formatter.h"
-#include "ui/ExportRunner.h"
 #include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -307,29 +304,8 @@ void QueryTab::setCompletionCatalog(const app::CompletionCatalog& catalog) {
 }
 
 void QueryTab::showResultMenu(const QPoint& position) {
-    const QModelIndex index = m_grid->indexAt(position);
     QMenu menu(this);
-
-    QAction* copy = menu.addAction(tr("Copy value"));
-    copy->setEnabled(index.isValid());
-    if (index.isValid()) {
-        const QString value = index.data(Qt::DisplayRole).toString();
-        const bool isNull = index.data(ResultTableModel::kIsNullRole).toBool();
-        connect(copy, &QAction::triggered, this, [value, isNull] {
-            // A NULL copies as nothing rather than as the word NULL, which
-            // would paste into a query as an identifier.
-            QGuiApplication::clipboard()->setText(isNull ? QString() : value);
-        });
-    }
-
-    const QModelIndexList selected = m_grid->selectionModel()->selectedIndexes();
-    if (selected.size() > 1) {
-        QAction* asRows =
-            menu.addAction(tr("Copy %n cell(s)", nullptr, static_cast<int>(selected.size())));
-        connect(asRows, &QAction::triggered, this, [this, selected] {
-            QGuiApplication::clipboard()->setText(copySelection(*m_model, selected, {}, true));
-        });
-    }
+    m_grid->addCopyActions(menu);
 
     menu.addSeparator();
     QAction* exportResult = menu.addAction(tr("Export result\u2026"));

@@ -98,7 +98,7 @@ private:
 /// now. Whole rows when whole rows are selected, otherwise exactly the
 /// rectangle the user picked.
 ///
-/// `qualifiedTable` empty means CSV; supplied means INSERT statements.
+/// `qualifiedTable` empty means tab-separated text; supplied means INSERT statements.
 [[nodiscard]] QString copySelection(const ResultTableModel& model,
                                     const QModelIndexList& selected,
                                     const QString& qualifiedTable,

@@ -2,8 +2,10 @@
 #include "ui/ResultGrid.h"
 
 #include <QHeaderView>
+#include <QMouseEvent>
 #include <QScrollBar>
 
+#include "ui/ClipboardCommands.h"
 #include "ui/GridHeader.h"
 #include "ui/Theme.h"
 
@@ -34,6 +36,29 @@ ResultGrid::ResultGrid(QWidget* parent)
 
     setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+}
+
+void ResultGrid::setClipboardCommands(ClipboardCommands* commands, const QString& qualifiedTable) {
+    m_clipboard = commands;
+    m_qualifiedTable = qualifiedTable;
+}
+
+void ResultGrid::addCopyActions(QMenu& menu) {
+    if (m_clipboard != nullptr) {
+        m_clipboard->addCopyActions(menu, this);
+    }
+}
+
+void ResultGrid::mousePressEvent(QMouseEvent* event) {
+    const QModelIndex index = indexAt(event->position().toPoint());
+    if (event->button() == Qt::RightButton && index.isValid() &&
+        selectionModel()->isSelected(index)) {
+        setFocus(Qt::MouseFocusReason);
+        selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+        event->accept();
+        return;
+    }
+    QTableView::mousePressEvent(event);
 }
 
 void ResultGrid::applyTheme() {

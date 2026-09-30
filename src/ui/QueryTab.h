@@ -53,6 +53,7 @@ public:
     void restoreSplitterState(const QByteArray& state);
 
     void applyTheme();
+    [[nodiscard]] ResultGrid* resultGrid() const noexcept { return m_grid; }
 
     /// From preferences: widen confirmations to every write. Pushed in rather
     /// than read from a singleton, so a tab has no opinion about where the
