@@ -205,6 +205,17 @@ the wrong thing about where they are.
 Filter values are **bound**, never escaped into the SQL, and `%` and `_` in a search term
 are escaped so they mean themselves rather than becoming wildcards nobody asked for.
 
+In the query console, Ctrl+C / Ctrl+V copy and paste SQL; Super+C / Super+V
+work too. Pasting replaces the selected text and is one undoable edit. In a
+result grid, Ctrl+C or Super+C copies all selected cells in display order as
+tab-separated text, without column headers. NULL copies as an empty field.
+Right-click keeps a selection when the clicked cell belongs to it, and puts
+copying that selection first. The menu distinguishes whole rows from selected
+cells and offers **Copy with column headers** separately. **Copy current cell**
+copies only the cell under the pointer. Browse results also offer **Copy as
+INSERT** when each selected row contains the same selected columns. Exporting
+a loaded page exports the page, not only the selection.
+
 Right-clicking a cell offers to filter that column to that value, to copy it, and — when
 the column carries a **single-column** foreign key — to open the referenced row. A NULL
 references nothing, so the jump is not offered for one. A composite key is not offered

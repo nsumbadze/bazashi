@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QStandardItemModel>
 #include <QStyle>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
@@ -31,6 +32,7 @@
 #include "support/TestSupport.h"
 #include "ui/AppStyle.h"
 #include "ui/EmptyState.h"
+#include "ui/ResultGrid.h"
 #include "ui/Sidebar.h"
 #include "ui/SqlEditor.h"
 #include "ui/StyleAssets.h"
@@ -84,7 +86,84 @@ private slots:
     void editorMetricsFollowDirectFontChanges();
     void sidebarEmptyStateFollowsThemeChangesWithoutLabelBlocks();
     void aTickedRowInAListShowsATickNotACross();
+    void gridSelectionStaysSubtleAfterRepainting_data();
+    void gridSelectionStaysSubtleAfterRepainting();
 };
+
+void TestTheme::gridSelectionStaysSubtleAfterRepainting_data() {
+    QTest::addColumn<QString>("theme");
+    QTest::addColumn<bool>("bulk");
+    for (const QString& theme :
+         {QStringLiteral(":hackerman"), QStringLiteral(":osaka-jade"), QStringLiteral("light")}) {
+        QTest::newRow(qPrintable(theme + QStringLiteral(" single"))) << theme << false;
+        QTest::newRow(qPrintable(theme + QStringLiteral(" bulk"))) << theme << true;
+    }
+}
+
+void TestTheme::gridSelectionStaysSubtleAfterRepainting() {
+    QFETCH(QString, theme);
+    QFETCH(bool, bulk);
+    auto& manager = ThemeManager::shared();
+    manager.setThemeName(theme == QStringLiteral("light") ? QStringLiteral(":hackerman") : theme);
+    manager.setForcedPalette(theme == QStringLiteral("light") ? std::optional(false)
+                                                              : std::nullopt);
+    manager.apply(); // The real application palette, style and application-wide sheet.
+    const Palette palette = manager.palette();
+    QStandardItemModel model(12, 3);
+    for (int row = 0; row < model.rowCount(); ++row) {
+        model.setData(model.index(row, 0), QStringLiteral("Selected value"));
+    }
+    ResultGrid grid;
+    grid.setModel(&model);
+    grid.applyTheme(); // Includes the grid's own stylesheet, just like a real tab.
+    grid.resize(640, 430);
+    grid.setColumnWidth(0, 220);
+    grid.show();
+    grid.activateWindow();
+    grid.setFocus();
+    grid.setCurrentIndex(model.index(0, 0));
+    if (bulk) {
+        grid.selectAll();
+    }
+    QApplication::processEvents();
+    const QPoint sample = grid.visualRect(model.index(0, 0)).topRight() + QPoint(-12, 8);
+    QColor first;
+    for (int pass = 0; pass < 12; ++pass) {
+        if (pass == 3) {
+            QTest::mouseMove(grid.viewport(), sample);
+        } else if (pass == 6) {
+            grid.clearFocus();
+        }
+        grid.viewport()->repaint();
+        const QImage image = grid.viewport()->grab().toImage();
+        const qreal scale = image.devicePixelRatio();
+        const QColor selected =
+            image.pixelColor(qRound(sample.x() * scale), qRound(sample.y() * scale));
+        // A selected background stays near the canvas, not the full bright accent.
+        const auto distance = [](const QColor& a, const QColor& b) {
+            return qMax(qAbs(a.red() - b.red()),
+                        qMax(qAbs(a.green() - b.green()), qAbs(a.blue() - b.blue())));
+        };
+        QVERIFY2(distance(selected, palette.background) < 90,
+                 qPrintable(QStringLiteral("selection became %1 on %2, repaint %3")
+                                .arg(selected.name(), palette.background.name())
+                                .arg(pass)));
+        QVERIFY(distance(selected, palette.background) > 10);
+        if (bulk) {
+            const QPoint alternate = grid.visualRect(model.index(1, 0)).topRight() + QPoint(-12, 8);
+            const QColor alternateColour =
+                image.pixelColor(qRound(alternate.x() * scale), qRound(alternate.y() * scale));
+            QVERIFY(alternateColour != selected);
+            QVERIFY(distance(alternateColour, palette.background) < 90);
+        }
+        if (pass == 0) {
+            first = selected;
+        } else {
+            QCOMPARE(selected, first);
+        }
+    }
+    manager.setForcedPalette(std::nullopt);
+}
 
 void TestTheme::sidebarEmptyStateFollowsThemeChangesWithoutLabelBlocks() {
     auto& manager = ThemeManager::shared();
