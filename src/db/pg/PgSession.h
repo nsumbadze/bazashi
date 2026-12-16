@@ -17,9 +17,12 @@
 #include "db/api/ConnectionConfig.h"
 #include "db/api/QueryEvents.h"
 #include "db/api/ResultChunk.h"
+#include "db/api/ScriptRun.h"
 #include "db/pg/PgRaii.h"
 
 namespace bazashi::db::pg {
+
+struct PgScriptState;
 
 /// One PostgreSQL connection, driven entirely by socket readiness.
 ///
@@ -91,6 +94,21 @@ public slots:
     /// connection, and the session is not idle until it does.
     void cancel(quint64 executionId);
 
+    /// Starts running a script: BEGIN, then statements as appendScriptStatements
+    /// delivers them, through a libpq pipeline, then COMMIT or ROLLBACK. Rejected
+    /// unless the session is idle. See docs/adr/0014.
+    ///
+    /// Input is pulled, not pushed: the session emits scriptWantsInput when its
+    /// queue runs low, and the reader answers each one with a batch or with
+    /// endScriptInput. That is what keeps a 50 MB file from being read into
+    /// memory ahead of the network.
+    void runScript(bazashi::db::ScriptRunRequest request);
+    void appendScriptStatements(quint64 runId, bazashi::db::ScriptStatements statements);
+    void endScriptInput(quint64 runId);
+    /// Stops the run and rolls it back. Ignored once COMMIT has been sent: a
+    /// cancel racing a commit could only make its outcome harder to know.
+    void cancelScript(quint64 runId);
+
 signals:
     void opened(bazashi::db::Capabilities capabilities);
 
@@ -117,11 +135,18 @@ signals:
     void lost(bazashi::core::Error error);
     void stateChanged(bazashi::db::pg::PgSession::State state);
 
+    /// The run's queue is low: send one batch, or endScriptInput.
+    void scriptWantsInput(quint64 runId);
+    /// At most ten a second, and once more just before scriptFinished.
+    void scriptProgress(quint64 runId, bazashi::db::ScriptProgress progress);
+    /// Exactly once per runScript, including one that was refused.
+    void scriptFinished(quint64 runId, bazashi::db::ScriptSummary summary);
+
 private:
     /// What the statement pump is currently working for. Setup statements and
     /// user statements share the pump but end differently, and inferring which
     /// from the public State would tangle the two.
-    enum class Job : std::uint8_t { None, Setup, Execute };
+    enum class Job : std::uint8_t { None, Setup, Execute, Script };
 
     /// The steps one execute() goes through. A read-only session re-asserts its
     /// GUC first, and any session that finds itself in a transaction afterwards
@@ -239,6 +264,26 @@ private:
     void onStatementResult(const PGresult* result);
     void onStatementComplete();
 
+    // Script runs; PgSessionScript.cpp.
+    void scriptPump();
+    [[nodiscard]] bool scriptReadResults(bool& yielded);
+    void scriptOnResult(PgResultPtr result);
+    void scriptCollectRows(const core::sql::ScriptStatement& statement, const PGresult* result);
+    void scriptStatementDone(const core::sql::ScriptStatement& statement, const PGresult* result);
+    void scriptOnSync();
+    void scriptSendMore();
+    [[nodiscard]] bool scriptSend(const QByteArray& sql, int kind);
+    [[nodiscard]] bool scriptSync();
+    void scriptMaybeEnd();
+    void scriptSelectRowMode();
+    void scriptRequestServerCancel();
+    void scriptEmitProgress();
+    void scriptFinish(bool connectionUsable);
+    /// Never pass a reference into the run itself: it is destroyed mid-call.
+    void scriptAbandon(const core::Error& error);
+    [[nodiscard]] ScriptSummary scriptSummary(ScriptOutcome outcome) const;
+    [[nodiscard]] ScriptOutcome scriptSettledOutcome() const;
+
     void onConnectDeadline();
     void failOpen(core::Error error);
     void teardown();
@@ -264,10 +309,13 @@ private:
 
     QTimer m_openDeadline;
     QTimer m_cancelDeadline;
+    /// Batches a script run's progress to ten reports a second.
+    QTimer m_scriptTick;
     QMetaObject::Connection m_legacyCancelConnection;
 
     Job m_job = Job::None;
     std::optional<Execution> m_execution;
+    std::unique_ptr<PgScriptState> m_script;
 
     /// A tuples result that has been fetched from libpq but not yet fully
     /// converted. Retaining it across continuations is what allows the reactor
