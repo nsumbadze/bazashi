@@ -33,6 +33,7 @@ private slots:
     void progressIsReportedPerChunk();
     void cancellingStopsBetweenChunks();
     void anUnreadableDeviceIsAReadError();
+    void everyRefusalReadsAsASentenceWithItsLine();
 };
 
 void TestScriptCheck::countsStatementsAndBytes() {
@@ -134,6 +135,22 @@ void TestScriptCheck::anUnreadableDeviceIsAReadError() {
     const ScriptCheck check = checkScript(buffer);
     QVERIFY(!check.ok());
     QVERIFY(!check.readError.isEmpty());
+}
+
+void TestScriptCheck::everyRefusalReadsAsASentenceWithItsLine() {
+    using Reason = ScriptRefusal::Reason;
+    for (const Reason reason : {Reason::TransactionControl,
+                                Reason::MetaCommand,
+                                Reason::Unterminated,
+                                Reason::StatementTooLarge,
+                                Reason::NeedsOwnTransaction,
+                                Reason::NulByte}) {
+        const bazashi::core::Error error =
+            refusalError(ScriptRefusal{.reason = reason, .line = 4711, .what = "WHAT"});
+        QCOMPARE(error.kind(), bazashi::core::ErrorKind::Input);
+        QVERIFY2(error.message().contains(QStringLiteral("4711")), qPrintable(error.message()));
+        QVERIFY(!error.nextAction().isEmpty());
+    }
 }
 
 QTEST_GUILESS_MAIN(TestScriptCheck)

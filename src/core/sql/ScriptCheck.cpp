@@ -23,6 +23,44 @@ void account(ScriptCheck& check, const ScriptStatement& statement, bool countKin
 
 } // namespace
 
+Error refusalError(const ScriptRefusal& refusal) {
+    const QString line = QString::number(refusal.line);
+    const QString what = QString::fromUtf8(refusal.what);
+    QString message;
+    QString next;
+    switch (refusal.reason) {
+    case ScriptRefusal::Reason::TransactionControl:
+        message = QStringLiteral("Line %1: %2 would end the transaction the script runs in.")
+                      .arg(line, what);
+        next = QStringLiteral("Remove it. bazashi runs the whole file as one transaction and "
+                              "commits or rolls back itself.");
+        break;
+    case ScriptRefusal::Reason::MetaCommand:
+        message = QStringLiteral("Line %1: %2 is a psql command, not SQL.").arg(line, what);
+        next = QStringLiteral("Remove it, or run the file with psql.");
+        break;
+    case ScriptRefusal::Reason::Unterminated:
+        message = QStringLiteral("Line %1: %2 is never closed.").arg(line, what);
+        next = QStringLiteral("Close it, or look for a stray quote above it.");
+        break;
+    case ScriptRefusal::Reason::StatementTooLarge:
+        message = QStringLiteral("Line %1: a statement is larger than bazashi will send at once.")
+                      .arg(line);
+        next = QStringLiteral("This usually means a quote opened on that line and never closed.");
+        break;
+    case ScriptRefusal::Reason::NeedsOwnTransaction:
+        message = QStringLiteral("Line %1: %2 cannot run inside a transaction.").arg(line, what);
+        next = QStringLiteral("Run it on its own, outside the script.");
+        break;
+    case ScriptRefusal::Reason::NulByte:
+        message = QStringLiteral("Line %1 contains a NUL byte.").arg(line);
+        next = QStringLiteral("Remove it. PostgreSQL text cannot contain one, and the statement "
+                              "would be cut off at it.");
+        break;
+    }
+    return Error(ErrorKind::Input, message).withNextAction(next);
+}
+
 ScriptCheck checkScript(QIODevice& device,
                         const ScriptCheckOptions& options,
                         const std::function<void(qint64)>& progress,

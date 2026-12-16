@@ -212,6 +212,16 @@ void Connection::open(const QString& password) {
     }
 }
 
+std::optional<db::ConnectionConfig> Connection::sessionTarget() const {
+    if (!m_open) {
+        return std::nullopt;
+    }
+    if (m_tunnel) {
+        return SshTunnel::throughTunnel(m_config, m_tunnel->localPort());
+    }
+    return m_config;
+}
+
 void Connection::close() {
     m_queue.clear();
     m_metadataQueue.clear();

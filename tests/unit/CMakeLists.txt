@@ -120,3 +120,7 @@ bazashi_add_test(NAME tst_sshtunnel LABEL unit
 bazashi_add_test(NAME tst_scriptcheck LABEL unit
     SOURCES tst_scriptcheck.cpp
     LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_scriptrun LABEL unit
+    SOURCES tst_scriptrun.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)

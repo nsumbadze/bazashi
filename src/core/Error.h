@@ -42,6 +42,9 @@ enum class ErrorKind : std::uint8_t {
     Secret,
     /// The connection configuration itself is unusable.
     Config,
+    /// A file or text the user supplied cannot be used as it is: a script
+    /// with a COMMIT in it, a CSV with a ragged line.
+    Input,
     /// A bug in bazashi.
     Internal,
 };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QMetaType>
 #include <QString>
 
 #include <array>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <optional>
 
+#include "core/Error.h"
 #include "core/sql/Classifier.h"
 #include "core/sql/ScriptSplitter.h"
 
@@ -51,6 +53,9 @@ struct ScriptCheck {
     }
 };
 
+/// The refusal in words, naming its line, with what to do about it.
+[[nodiscard]] Error refusalError(const ScriptRefusal& refusal);
+
 /// Reads `device` to its end through a ScriptSplitter: the refusals a run
 /// would hit, found before anything is sent. Memory is one chunk plus the
 /// largest statement, whatever the file's size.
@@ -63,3 +68,5 @@ struct ScriptCheck {
                                       const std::atomic<bool>* cancel = nullptr);
 
 } // namespace bazashi::core::sql
+
+Q_DECLARE_METATYPE(bazashi::core::sql::ScriptCheck)
