@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/sql/ScriptSplitter.h"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -45,6 +46,23 @@ constexpr unsigned char upper(unsigned char c) {
 }
 
 } // namespace
+
+qint64 lineOfPosition(const ScriptStatement& statement, int characterPosition) {
+    qint64 line = statement.firstLine;
+    int characters = 0;
+    const qsizetype size = statement.text.size();
+    for (qsizetype i = 0; i < size; ++i) {
+        const auto byte = static_cast<unsigned char>(statement.text.at(i));
+        // A continuation byte belongs to the character already counted.
+        if ((byte & 0xC0U) != 0x80U && ++characters >= characterPosition) {
+            break;
+        }
+        if (byte == '\n') {
+            ++line;
+        }
+    }
+    return line;
+}
 
 void ScriptSplitter::feed(QByteArrayView bytes) {
     if (m_finished || m_refusal) {
@@ -406,8 +424,19 @@ void ScriptSplitter::close(qsizetype index) {
     while (!m_current.isEmpty() && isSpace(static_cast<unsigned char>(m_current.back()))) {
         m_current.chop(1);
     }
+    if (const qsizetype nul = m_current.indexOf('\0'); nul >= 0) {
+        const auto newlines = std::count(m_current.cbegin(), m_current.cbegin() + nul, '\n');
+        refuse(ScriptRefusal::Reason::NulByte,
+               m_statementLine + static_cast<qint64>(newlines),
+               QByteArrayLiteral("NUL"));
+        return;
+    }
     if (std::optional<QByteArray> verb = transactionControlVerb()) {
         refuse(ScriptRefusal::Reason::TransactionControl, m_statementLine, *std::move(verb));
+        return;
+    }
+    if (std::optional<QByteArray> verb = ownTransactionVerb()) {
+        refuse(ScriptRefusal::Reason::NeedsOwnTransaction, m_statementLine, *std::move(verb));
         return;
     }
     m_ready.push_back(ScriptStatement{.text = std::exchange(m_current, QByteArray()),
@@ -545,6 +574,48 @@ std::optional<QByteArray> ScriptSplitter::transactionControlVerb() const {
         if (!toSavepoint) {
             return QByteArrayLiteral("ROLLBACK");
         }
+    }
+    return std::nullopt;
+}
+
+// Statements PostgreSQL refuses inside a transaction block, in the forms that
+// can be recognised from the leading words. A parenthesised option list moves
+// the words out of reach -- `REINDEX (VERBOSE) TABLE CONCURRENTLY t` is missed
+// -- and the server still refuses those when they are reached.
+std::optional<QByteArray> ScriptSplitter::ownTransactionVerb() const {
+    if (tokenIs(0, "VACUUM")) {
+        return QByteArrayLiteral("VACUUM");
+    }
+    if (tokenIs(0, "CREATE") &&
+        ((tokenIs(1, "INDEX") && tokenIs(2, "CONCURRENTLY")) ||
+         (tokenIs(1, "UNIQUE") && tokenIs(2, "INDEX") && tokenIs(3, "CONCURRENTLY")))) {
+        return QByteArrayLiteral("CREATE INDEX CONCURRENTLY");
+    }
+    if (tokenIs(0, "DROP") && tokenIs(1, "INDEX") && tokenIs(2, "CONCURRENTLY")) {
+        return QByteArrayLiteral("DROP INDEX CONCURRENTLY");
+    }
+    if (tokenIs(0, "REINDEX")) {
+        if (tokenIs(2, "CONCURRENTLY")) {
+            return QByteArrayLiteral("REINDEX CONCURRENTLY");
+        }
+        for (const char* scope : {"SCHEMA", "DATABASE", "SYSTEM"}) {
+            if (tokenIs(1, scope)) {
+                return QByteArrayLiteral("REINDEX ") + scope;
+            }
+        }
+    }
+    for (const char* verb : {"CREATE", "DROP"}) {
+        for (const char* object : {"DATABASE", "TABLESPACE"}) {
+            if (tokenIs(0, verb) && tokenIs(1, object)) {
+                return QByteArray(verb) + ' ' + object;
+            }
+        }
+    }
+    if (tokenIs(0, "ALTER") && tokenIs(1, "SYSTEM")) {
+        return QByteArrayLiteral("ALTER SYSTEM");
+    }
+    if (tokenIs(0, "DISCARD") && tokenIs(1, "ALL")) {
+        return QByteArrayLiteral("DISCARD ALL");
     }
     return std::nullopt;
 }

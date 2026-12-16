@@ -37,6 +37,10 @@ bazashi_add_test(NAME tst_scriptsplitter LABEL unit
     SOURCES tst_scriptsplitter.cpp
     LIBS bazashi_core)
 
+bazashi_add_test(NAME tst_scriptlog LABEL unit
+    SOURCES tst_scriptlog.cpp
+    LIBS bazashi_core)
+
 bazashi_add_test(NAME tst_pgidentifier LABEL unit
     SOURCES tst_pgidentifier.cpp
     LIBS bazashi_db bazashi_core)
@@ -111,4 +115,12 @@ bazashi_add_test(NAME tst_redact LABEL unit
 
 bazashi_add_test(NAME tst_sshtunnel LABEL unit
     SOURCES tst_sshtunnel.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_scriptcheck LABEL unit
+    SOURCES tst_scriptcheck.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_scriptrun LABEL unit
+    SOURCES tst_scriptrun.cpp
     LIBS bazashi_app bazashi_db bazashi_core)

@@ -209,6 +209,12 @@ private slots:
     void transactionControlIsRefusedWithItsLine();
     void transactionWordsElsewhereAreNotRefused_data();
     void transactionWordsElsewhereAreNotRefused();
+    void statementsNeedingTheirOwnTransactionAreRefused_data();
+    void statementsNeedingTheirOwnTransactionAreRefused();
+    void transactionSafeLookAlikesAreNotRefused_data();
+    void transactionSafeLookAlikesAreNotRefused();
+    void aNulByteInAStatementIsRefusedWithItsLine_data();
+    void aNulByteInAStatementIsRefusedWithItsLine();
     void metaCommandsAreRefusedWithTheirLine_data();
     void metaCommandsAreRefusedWithTheirLine();
     void backslashesInsideQuotesAndCommentsAreNotRefused();
@@ -220,6 +226,8 @@ private slots:
     void anOversizedStatementOutsideAQuoteIsRefused();
     void aStatementJustUnderTheLimitIsAccepted();
 
+    void errorPositionsNameTheFileLine_data();
+    void errorPositionsNameTheFileLine();
     void memoryStaysBoundedByOneStatement();
 };
 
@@ -419,6 +427,107 @@ void TestScriptSplitter::transactionWordsElsewhereAreNotRefused() {
     QVERIFY(!outcome.texts.isEmpty());
 }
 
+void TestScriptSplitter::statementsNeedingTheirOwnTransactionAreRefused_data() {
+    QTest::addColumn<QByteArray>("statement");
+    QTest::addColumn<QByteArray>("what");
+
+    QTest::newRow("VACUUM") << QByteArray("VACUUM app.item") << QByteArray("VACUUM");
+    QTest::newRow("VACUUM with options")
+        << QByteArray("vacuum (analyze) t") << QByteArray("VACUUM");
+    QTest::newRow("CREATE INDEX CONCURRENTLY") << QByteArray("CREATE INDEX CONCURRENTLY i ON t (x)")
+                                               << QByteArray("CREATE INDEX CONCURRENTLY");
+    QTest::newRow("CREATE UNIQUE INDEX CONCURRENTLY")
+        << QByteArray("create unique index concurrently i on t (x)")
+        << QByteArray("CREATE INDEX CONCURRENTLY");
+    QTest::newRow("DROP INDEX CONCURRENTLY") << QByteArray("DROP INDEX CONCURRENTLY IF EXISTS i")
+                                             << QByteArray("DROP INDEX CONCURRENTLY");
+    QTest::newRow("REINDEX CONCURRENTLY")
+        << QByteArray("REINDEX TABLE CONCURRENTLY t") << QByteArray("REINDEX CONCURRENTLY");
+    QTest::newRow("REINDEX SCHEMA")
+        << QByteArray("REINDEX SCHEMA app") << QByteArray("REINDEX SCHEMA");
+    QTest::newRow("REINDEX DATABASE")
+        << QByteArray("REINDEX DATABASE d") << QByteArray("REINDEX DATABASE");
+    QTest::newRow("REINDEX SYSTEM") << QByteArray("REINDEX SYSTEM") << QByteArray("REINDEX SYSTEM");
+    QTest::newRow("CREATE DATABASE")
+        << QByteArray("CREATE DATABASE d") << QByteArray("CREATE DATABASE");
+    QTest::newRow("DROP DATABASE") << QByteArray("DROP DATABASE d") << QByteArray("DROP DATABASE");
+    QTest::newRow("CREATE TABLESPACE")
+        << QByteArray("CREATE TABLESPACE s LOCATION '/x'") << QByteArray("CREATE TABLESPACE");
+    QTest::newRow("DROP TABLESPACE")
+        << QByteArray("DROP TABLESPACE s") << QByteArray("DROP TABLESPACE");
+    QTest::newRow("ALTER SYSTEM") << QByteArray("ALTER SYSTEM SET work_mem = '64MB'")
+                                  << QByteArray("ALTER SYSTEM");
+    QTest::newRow("DISCARD ALL") << QByteArray("DISCARD ALL") << QByteArray("DISCARD ALL");
+}
+
+void TestScriptSplitter::statementsNeedingTheirOwnTransactionAreRefused() {
+    QFETCH(QByteArray, statement);
+    QFETCH(QByteArray, what);
+    // Three statements and a comment first, so the line is not trivially 1.
+    const QByteArray input = "SELECT 1;\nSELECT 2;\n-- now\n" + statement + ";\nSELECT 3;";
+    const std::optional<ScriptRefusal> refusal = refusalOf(input);
+    QVERIFY(refusal.has_value());
+    QCOMPARE(refusal->reason, Reason::NeedsOwnTransaction);
+    QCOMPARE(refusal->line, 4);
+    QCOMPARE(refusal->what, what);
+}
+
+void TestScriptSplitter::transactionSafeLookAlikesAreNotRefused_data() {
+    QTest::addColumn<QByteArray>("input");
+    QTest::newRow("plain index") << QByteArray(
+        "CREATE INDEX i ON t (x); CREATE UNIQUE INDEX u ON t (y);");
+    QTest::newRow("index named concurrently_idx")
+        << QByteArray("CREATE INDEX concurrently_idx ON t (x);");
+    QTest::newRow("plain drop index") << QByteArray("DROP INDEX i;");
+    QTest::newRow("plain reindex") << QByteArray("REINDEX TABLE t; REINDEX INDEX i;");
+    QTest::newRow("analyze") << QByteArray("ANALYZE t;");
+    QTest::newRow("column named vacuum") << QByteArray("SELECT vacuum FROM t;");
+    QTest::newRow("discard temp") << QByteArray("DISCARD TEMP;");
+    QTest::newRow("alter table") << QByteArray("ALTER TABLE t ADD COLUMN system int;");
+    QTest::newRow("create schema") << QByteArray("CREATE SCHEMA database;");
+    QTest::newRow("in a function body")
+        << QByteArray("CREATE FUNCTION f() RETURNS void AS $$ VACUUM $$ LANGUAGE sql;");
+}
+
+void TestScriptSplitter::transactionSafeLookAlikesAreNotRefused() {
+    QFETCH(QByteArray, input);
+    const Outcome outcome = runEverywhere(input);
+    QVERIFY2(!outcome.refusal, outcome.refusal ? outcome.refusal->what.constData() : "");
+    QVERIFY(!outcome.texts.isEmpty());
+}
+
+void TestScriptSplitter::aNulByteInAStatementIsRefusedWithItsLine_data() {
+    QTest::addColumn<QByteArray>("input");
+    QTest::addColumn<qint64>("line");
+    const QByteArray nul(1, '\0');
+    QTest::newRow("before WHERE") << QByteArray("SELECT 1;\nDELETE FROM t" + nul + " WHERE id = 5;")
+                                  << qint64{2};
+    QTest::newRow("on a later line of the statement")
+        << QByteArray("UPDATE t\nSET x = 1\n" + nul + "WHERE id = 5;") << qint64{3};
+    QTest::newRow("inside a quote") << QByteArray("SELECT 'a" + nul + "b';") << qint64{1};
+    QTest::newRow("in the last statement, unterminated")
+        << QByteArray("SELECT 1;\n\nSELECT 2" + nul) << qint64{3};
+}
+
+void TestScriptSplitter::aNulByteInAStatementIsRefusedWithItsLine() {
+    QFETCH(QByteArray, input);
+    QFETCH(qint64, line);
+    // Every chunking, because the statement is assembled from spans of
+    // several chunks and the byte must be found whichever span holds it.
+    for (qsizetype cut = 1; cut <= input.size(); ++cut) {
+        ScriptSplitter splitter;
+        for (qsizetype at = 0; at < input.size(); at += cut) {
+            splitter.feed(QByteArrayView(input.constData() + at, std::min(cut, input.size() - at)));
+        }
+        splitter.finish();
+        while (splitter.next()) {
+        }
+        QVERIFY2(splitter.refusal().has_value(), QByteArray::number(cut).constData());
+        QCOMPARE(splitter.refusal()->reason, Reason::NulByte);
+        QCOMPARE(splitter.refusal()->line, line);
+    }
+}
+
 void TestScriptSplitter::metaCommandsAreRefusedWithTheirLine_data() {
     QTest::addColumn<QByteArray>("input");
     QTest::addColumn<qint64>("line");
@@ -553,6 +662,34 @@ void TestScriptSplitter::aStatementJustUnderTheLimitIsAccepted() {
     splitter.finish();
     QVERIFY(!splitter.refusal().has_value());
     QCOMPARE(splitter.next()->text, statement);
+}
+
+void TestScriptSplitter::errorPositionsNameTheFileLine_data() {
+    QTest::addColumn<QByteArray>("text");
+    QTest::addColumn<int>("position");
+    QTest::addColumn<qint64>("line");
+
+    // The statement starts on line 10 of the file.
+    const QByteArray three = "INSERT INTO t\nVALUES (1),\n       (oops)";
+    QTest::newRow("no position") << three << 0 << qint64{10};
+    QTest::newRow("first line") << three << 8 << qint64{10};
+    QTest::newRow("second line") << three << 15 << qint64{11};
+    QTest::newRow("third line") << three << 35 << qint64{12};
+    QTest::newRow("past the end") << three << 999 << qint64{12};
+
+    // "ä€😀" is 9 bytes but 3 characters. The `x` is character 16; byte 16
+    // is inside the emoji, so counting bytes would put it on the first line.
+    const QByteArray wide = "SELECT 'ä€😀'\n, x";
+    QTest::newRow("after multibyte characters") << wide << 16 << qint64{11};
+    QTest::newRow("on the multibyte line") << wide << 10 << qint64{10};
+}
+
+void TestScriptSplitter::errorPositionsNameTheFileLine() {
+    QFETCH(QByteArray, text);
+    QFETCH(int, position);
+    QFETCH(qint64, line);
+    const ScriptStatement statement{.text = text, .firstLine = 10, .byteOffset = 0, .ordinal = 1};
+    QCOMPARE(lineOfPosition(statement, position), line);
 }
 
 void TestScriptSplitter::memoryStaysBoundedByOneStatement() {

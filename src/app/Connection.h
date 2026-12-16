@@ -7,6 +7,7 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
 
 #include "core/Error.h"
 #include "core/QuerySourceSpan.h"
@@ -59,6 +60,12 @@ public:
     Connection& operator=(const Connection&) = delete;
 
     [[nodiscard]] const db::ConnectionConfig& config() const noexcept { return m_config; }
+
+    /// Where a session of this connection actually connects: through the SSH
+    /// tunnel's local port when there is one. Empty unless the connection is
+    /// open. A script run opens its own session here (ADR-0014), and the
+    /// tunnel it rides on lives exactly as long as this connection stays open.
+    [[nodiscard]] std::optional<db::ConnectionConfig> sessionTarget() const;
     [[nodiscard]] const db::Capabilities& capabilities() const noexcept { return m_capabilities; }
     [[nodiscard]] bool isOpen() const noexcept { return m_open; }
     [[nodiscard]] int queuedCount() const noexcept { return static_cast<int>(m_queue.size()); }

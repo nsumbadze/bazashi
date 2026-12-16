@@ -9,19 +9,11 @@
 
 #include "db/pg/PgBlockingWorker.h"
 #include "db/pg/PgError.h"
+#include "db/pg/PgRows.h"
+#include "db/pg/PgScriptState.h"
 
 namespace bazashi::db::pg {
 namespace {
-
-/// Work converted in one pass of the reactor before yielding to the event loop.
-///
-/// The point is not throughput, it is responsiveness: a queued cancel() cannot
-/// be serviced while this thread is inside a conversion loop, so the loop has to
-/// end and come back. A single cell larger than the byte budget is an explicit
-/// exception -- the current row is always finished, or one wide value would
-/// make no progress at all.
-constexpr int kMaxRowsPerActivation = 2000;
-constexpr std::size_t kMaxBytesPerActivation = 1U << 20U;
 
 quint64 nextCancelId() {
     static std::atomic<quint64> next{1};
@@ -61,7 +53,8 @@ PgSession::PgSession(QObject* parent, std::shared_ptr<ResultMemoryBudget> memory
       m_memoryBudget(memoryBudget ? std::move(memoryBudget)
                                   : std::make_shared<ResultMemoryBudget>()),
       m_openDeadline(this),
-      m_cancelDeadline(this) {
+      m_cancelDeadline(this),
+      m_scriptTick(this) {
     // Parented to the session on purpose. A QTimer member without a parent
     // keeps the thread affinity of whoever constructed it, and moveToThread
     // moves only children -- so a session created on the GUI thread and moved
@@ -83,8 +76,14 @@ PgSession::PgSession(QObject* parent, std::shared_ptr<ResultMemoryBudget> memory
                     .withNextAction(QStringLiteral("Check the server and reconnect. Any open "
                                                    "transaction was rolled back on disconnect.")),
                 m_execution->rowsDelivered > 0 ? ResultState::Partial : ResultState::Failed);
+        } else if (m_script && m_script->cancelDispatchPending) {
+            scriptAbandon(core::Error(core::ErrorKind::Connection,
+                                      QStringLiteral("Cancellation did not finish, so the "
+                                                     "connection was closed.")));
         }
     });
+    m_scriptTick.setInterval(100);
+    connect(&m_scriptTick, &QTimer::timeout, this, &PgSession::scriptEmitProgress);
 }
 
 PgSession::~PgSession() {
@@ -433,6 +432,10 @@ void PgSession::readResults() {
     disarm(m_main);
     m_continuationScheduled = false;
     if (!m_conn) {
+        return;
+    }
+    if (m_job == Job::Script) {
+        scriptPump();
         return;
     }
 
@@ -794,21 +797,8 @@ void PgSession::handleTuplesResult(PgResultPtr result) {
     Execution& execution = *m_execution;
 
     if (!execution.columnsEmitted) {
-        const int columnCount = PQnfields(result.get());
-        execution.columnCount = columnCount;
-        execution.columns.reserve(columnCount);
-
-        for (int column = 0; column < columnCount; ++column) {
-            ColumnMeta meta;
-            const char* name = PQfname(result.get(), column);
-            meta.name = name != nullptr ? QString::fromUtf8(name) : QString();
-            meta.typeOid = PQftype(result.get(), column);
-            meta.typeModifier = PQfmod(result.get(), column);
-            meta.tableOid = PQftable(result.get(), column);
-            meta.columnAttNum = PQftablecol(result.get(), column);
-            meta.format = PQfformat(result.get(), column);
-            execution.columns.append(meta);
-        }
+        execution.columns = columnsOf(result.get());
+        execution.columnCount = static_cast<int>(execution.columns.size());
 
         execution.columnsEmitted = true;
         execution.producedRows = true;
@@ -850,76 +840,23 @@ void PgSession::convertPendingRows() {
         return;
     }
 
-    PGresult* result = m_pendingRows.get();
-    const int totalRows = PQntuples(result);
-    const int columnCount = PQnfields(result);
-    const ResultLimits limits = m_execution->request.resultLimits;
-    const std::size_t cellBytes = static_cast<std::size_t>(columnCount) * sizeof(Cell);
-    int rows = 0;
-    std::size_t payloadBytes = 0;
-    std::size_t storageBytes = sizeof(ResultChunk);
-    QString limitReason;
+    const RowAccounting accounting{.rowsDelivered = m_execution->rowsDelivered,
+                                   .bytesDelivered = m_execution->bytesDelivered};
+    ConvertedRows converted = convertRows(m_pendingRows.get(),
+                                          m_pendingRow,
+                                          m_execution->request.resultLimits,
+                                          accounting,
+                                          m_memoryBudget);
 
-    // Inspect lengths before allocating or copying. A wide value must never
-    // be copied first and only then found to exceed the result budget.
-    while (m_pendingRow + rows < totalRows && rows < kMaxRowsPerActivation) {
-        if (limits.maxRows != 0 &&
-            m_execution->rowsDelivered + static_cast<quint64>(rows) >= limits.maxRows) {
-            limitReason = QStringLiteral("Result row limit reached (%1 rows).")
-                              .arg(static_cast<qulonglong>(limits.maxRows));
-            break;
-        }
-        std::size_t rowPayload = 0;
-        for (int column = 0; column < columnCount; ++column) {
-            rowPayload += static_cast<std::size_t>(
-                std::max(0, PQgetlength(result, m_pendingRow + rows, column)));
-        }
-        const std::size_t nextStorage = storageBytes + cellBytes + rowPayload;
-        if (nextStorage > m_memoryBudget->limitBytes() ||
-            (limits.maxBytes != 0 &&
-             (m_execution->bytesDelivered > limits.maxBytes ||
-              nextStorage > limits.maxBytes - m_execution->bytesDelivered))) {
-            limitReason = QStringLiteral("Result memory limit reached.");
-            break;
-        }
-        storageBytes = nextStorage;
-        payloadBytes += rowPayload;
-        ++rows;
-        // One wide row may exceed the activation budget, but only after
-        // passing both the result and shared live-memory limits above.
-        if (payloadBytes >= kMaxBytesPerActivation) {
-            break;
-        }
+    if (converted.chunk) {
+        m_execution->rowsDelivered += static_cast<quint64>(converted.rows);
+        m_execution->bytesDelivered += converted.storageBytes;
+        emit rowsChunk(m_execution->request.executionId, std::move(converted.chunk));
     }
 
-    if (rows > 0) {
-        auto reservation = ResultMemoryReservation::acquire(m_memoryBudget, storageBytes);
-        if (!reservation) {
-            stopForResultLimit(QStringLiteral("Memory limit for open results reached."));
-            return;
-        }
-        auto chunk = std::make_shared<ResultChunk>(columnCount, std::move(*reservation));
-        chunk->reserve(rows, payloadBytes);
-        for (int row = 0; row < rows; ++row) {
-            for (int column = 0; column < columnCount; ++column) {
-                if (PQgetisnull(result, m_pendingRow, column) != 0) {
-                    chunk->appendNull();
-                } else {
-                    chunk->appendValue(PQgetvalue(result, m_pendingRow, column),
-                                       PQgetlength(result, m_pendingRow, column),
-                                       PQfformat(result, column) == 1);
-                }
-            }
-            ++m_pendingRow;
-        }
-        m_execution->rowsDelivered += static_cast<quint64>(rows);
-        m_execution->bytesDelivered += storageBytes;
-        emit rowsChunk(m_execution->request.executionId, ResultChunkPtr(std::move(chunk)));
-    }
-
-    if (!limitReason.isEmpty()) {
-        stopForResultLimit(limitReason);
-    } else if (m_pendingRow >= totalRows) {
+    if (!converted.limitReason.isEmpty()) {
+        stopForResultLimit(converted.limitReason);
+    } else if (m_pendingRow >= PQntuples(m_pendingRows.get())) {
         m_pendingRows.reset();
         m_pendingRow = 0;
     }
@@ -1077,11 +1014,12 @@ void PgSession::cancel(quint64 executionId) {
 }
 
 void PgSession::dispatchCancel() {
-    if (!m_conn || !m_execution.has_value()) {
+    if (!m_conn || (!m_execution.has_value() && !m_script)) {
         return;
     }
 
-    const quint64 executionId = m_execution->request.executionId;
+    // Zero for a script run, which has one cancel at most and no id to match.
+    const quint64 executionId = m_execution ? m_execution->request.executionId : 0;
 
 #if BAZASHI_LIBPQ_ASYNC_CANCEL && !BAZASHI_FORCE_LEGACY_CANCEL
     // libpq 17+: the cancel request is itself a non-blocking connection, with
@@ -1118,8 +1056,11 @@ void PgSession::dispatchCancel() {
                 [this, executionId, cancelId](quint64 id, bool delivered, const QString& message) {
                     if (id == cancelId) {
                         disconnect(m_legacyCancelConnection);
-                        if (!m_execution || m_execution->request.executionId != executionId ||
-                            !m_execution->cancelDispatchPending) {
+                        const bool stillWanted =
+                            m_execution ? m_execution->request.executionId == executionId &&
+                                              m_execution->cancelDispatchPending
+                                        : m_script && m_script->cancelDispatchPending;
+                        if (!stillWanted) {
                             return;
                         }
                         onCancelDispatched(delivered, message);
@@ -1193,6 +1134,12 @@ void PgSession::onCancelDispatched(bool delivered, const QString& errorMessage) 
             onStatementComplete();
         }
     }
+    if (m_script) {
+        // Delivered or not, the run now waits for what is in flight and then
+        // rolls back. An undelivered cancel only means that takes longer.
+        m_script->cancelDispatchPending = false;
+        scriptPump();
+    }
 }
 
 void PgSession::releaseCancelConnection() {
@@ -1250,6 +1197,8 @@ void PgSession::teardown() {
     m_pendingRows.reset();
     m_pendingRow = 0;
     m_continuationScheduled = false;
+    m_scriptTick.stop();
+    m_script.reset();
     m_conn.reset();
 }
 
@@ -1277,7 +1226,9 @@ void PgSession::close() {
     // valid after PQfinish -- so it can be handed to the blocking worker and
     // forgotten about. Best effort by design: we are shutting down and there is
     // nothing left to poll an asynchronous cancel with.
-    if (m_execution.has_value() && m_conn && (m_state == State::Closing || m_pump != Pump::None)) {
+    const bool scriptBusy = m_script && !m_script->inFlight.empty();
+    if ((m_execution.has_value() || scriptBusy) && m_conn &&
+        (m_state == State::Closing || m_pump != Pump::None)) {
         PgCancelPtr token(PQgetCancel(m_conn.get()));
         if (token) {
             PgBlockingWorker::shared().requestCancel(nextCancelId(), std::move(token));
@@ -1286,6 +1237,21 @@ void PgSession::close() {
 
     // A caller waiting on resultFinished must not be left waiting forever
     // because someone else closed the connection underneath them.
+    if (m_script) {
+        m_scriptTick.stop();
+        ScriptSummary summary = scriptSummary(scriptSettledOutcome());
+        if (summary.outcome == ScriptOutcome::Failed && !summary.error.isError()) {
+            summary.error = core::Error(core::ErrorKind::Connection,
+                                        QStringLiteral("The connection was closed during the run."))
+                                .withNextAction(QStringLiteral(
+                                    "Nothing was saved: the server rolls back an open "
+                                    "transaction when its connection closes."));
+        }
+        const quint64 runId = m_script->request.runId;
+        m_script.reset();
+        m_job = Job::None;
+        emit scriptFinished(runId, summary);
+    }
     if (m_execution) {
         CommandSummary summary;
         summary.state = ResultState::Failed;
@@ -1312,6 +1278,12 @@ void PgSession::onMainChannelActivity() {
 
     if (m_state == State::Connecting) {
         driveConnect();
+        return;
+    }
+    // A script reads and writes in the same pass, so it does not use the
+    // Flushing/Reading split of the statement pump.
+    if (m_job == Job::Script) {
+        scriptPump();
         return;
     }
 

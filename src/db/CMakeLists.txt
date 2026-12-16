@@ -11,6 +11,7 @@ add_library(bazashi_db STATIC
     api/ResultExport.cpp
     api/RowEdit.cpp
     api/RowImport.cpp
+    api/ScriptRun.cpp
     api/TableQuery.cpp
     api/TransactionState.cpp
     pg/PgBlockingWorker.cpp
@@ -19,8 +20,10 @@ add_library(bazashi_db STATIC
     pg/PgIdentifier.cpp
     pg/PgIntrospect.cpp
     pg/PgSession.cpp
+    pg/PgSessionScript.cpp
     pg/PgRowEdit.cpp
     pg/PgRowImport.cpp
+    pg/PgRows.cpp
     pg/PgTableQuery.cpp
 )
 

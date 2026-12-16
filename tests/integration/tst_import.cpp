@@ -384,5 +384,5 @@ void TestImport::anOpenUserTransactionBlocksImporting() {
     run(*connection, QStringLiteral("ROLLBACK"));
 }
 
-QTEST_MAIN(TestImport)
+BAZASHI_INTEGRATION_MAIN(TestImport)
 #include "tst_import.moc"

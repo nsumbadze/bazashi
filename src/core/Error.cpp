@@ -23,6 +23,8 @@ const char* toString(ErrorKind kind) noexcept {
         return "secret";
     case ErrorKind::Config:
         return "config";
+    case ErrorKind::Input:
+        return "input";
     case ErrorKind::Internal:
         return "internal";
     }

@@ -26,6 +26,14 @@ struct ScriptStatement {
     qint64 ordinal = 0;
 };
 
+/// The file line a server error points at.
+///
+/// PostgreSQL reports a 1-based position counted in *characters* of the
+/// statement it was sent, not bytes, so a multibyte character before the error
+/// counts once. A position of zero means the server gave none, and names the
+/// statement's first line; one past the end names its last.
+[[nodiscard]] qint64 lineOfPosition(const ScriptStatement& statement, int characterPosition);
+
 /// Why a file cannot be run. A refusal always names a line.
 struct ScriptRefusal {
     enum class Reason : std::uint8_t {
@@ -40,15 +48,27 @@ struct ScriptRefusal {
         /// One statement grew past the limit, which in practice means a quote
         /// opened and never closed and the rest of the file became its body.
         StatementTooLarge,
+        /// A statement PostgreSQL refuses inside a transaction block, such as
+        /// VACUUM or CREATE INDEX CONCURRENTLY. The whole file runs as one
+        /// transaction, so it would fail when reached; saying so up front saves
+        /// the wait. A convenience, not a boundary: the list is the common
+        /// forms, and the server rejects the rest with 25001 when they come.
+        NeedsOwnTransaction,
+        /// A NUL byte inside a statement. libpq takes statement text as a C
+        /// string, so everything after it would be silently cut off -- and
+        /// `DELETE FROM t<NUL> WHERE id = 5` would be sent as `DELETE FROM t`.
+        NulByte,
     };
 
     Reason reason = Reason::TransactionControl;
-    /// For TransactionControl, the line of the keyword. For MetaCommand, the
-    /// line of the backslash. For Unterminated, the line the construct opened
-    /// on. For StatementTooLarge, the line of an open quote if there is one,
-    /// otherwise the line the statement started on.
+    /// For TransactionControl and NeedsOwnTransaction, the line of the keyword.
+    /// For NulByte, the line of the byte. For MetaCommand,
+    /// the line of the backslash. For Unterminated, the line the construct opened on. For
+    /// StatementTooLarge, the line of an open quote if there is one, otherwise the line the
+    /// statement started on.
     qint64 line = 0;
     /// What was found, as written or normalised: "COMMIT", "START TRANSACTION",
+    /// "CREATE INDEX CONCURRENTLY",
     /// "\copy", "'", "$body$", "/*". Never longer than a few dozen bytes.
     QByteArray what;
 };
@@ -127,7 +147,7 @@ private:
         std::uint8_t length = 0;
         bool keyword = false;
     };
-    static constexpr int kTrackedTokens = 3;
+    static constexpr int kTrackedTokens = 4;
 
     void process(QByteArrayView bytes);
     void step(unsigned char byte, qsizetype index);
@@ -143,6 +163,7 @@ private:
     void extendWord(unsigned char byte);
     [[nodiscard]] bool tokenIs(int index, const char* keyword) const;
     [[nodiscard]] std::optional<QByteArray> transactionControlVerb() const;
+    [[nodiscard]] std::optional<QByteArray> ownTransactionVerb() const;
     [[nodiscard]] qint64 lineForOversize() const;
 
     Limits m_limits;
