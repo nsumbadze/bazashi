@@ -42,6 +42,13 @@ struct PgScriptState {
 
     ScriptRunRequest request;
     QElapsedTimer timer;
+    /// When the last cancel was dispatched. A cancel that reaches the backend
+    /// between two pipeline windows -- idle, waiting for the client -- is
+    /// discarded by the server, so the next window would run in full; the
+    /// tick sends it again while statements are still in flight. Kept beside
+    /// `timer` rather than with the cancel flags: between bools it cost 32
+    /// bytes of padding, which clang-tidy 18 rejects.
+    QElapsedTimer cancelSentAt;
     Phase phase = Phase::Running;
 
     /// Statements received from the reader and not yet handed to libpq.
@@ -84,11 +91,6 @@ struct PgScriptState {
     bool transactionEnded = false;
     bool cancelRequested = false;
     bool cancelDispatchPending = false;
-    /// When the last cancel was dispatched. A cancel that reaches the backend
-    /// between two pipeline windows -- idle, waiting for the client -- is
-    /// discarded by the server, so the next window would run in full; the
-    /// tick sends it again while statements are still in flight.
-    QElapsedTimer cancelSentAt;
 
     std::optional<Sent> endSent;
     bool commitConfirmed = false;
