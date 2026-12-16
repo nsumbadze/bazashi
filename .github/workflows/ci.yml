@@ -152,9 +152,13 @@ jobs:
 
       - name: Install libpq ${{ matrix.libpq }}
         run: |
+          # The runner can already hold a newer libpq5 by this point (the base
+          # step's postgresql-client pulls one in), so both versions are pinned
+          # and a downgrade is allowed. Without the pin the libpq 16 job builds
+          # against whatever is installed and never exercises the fallbacks.
           if [ "${{ matrix.libpq }}" = "16" ]; then
             # Ubuntu 24.04 ships libpq 16. This is the fallback-path build.
-            sudo apt-get install -y libpq-dev
+            sudo apt-get install -y --allow-downgrades "libpq5=16.*" "libpq-dev=16.*"
           else
             sudo apt-get install -y curl ca-certificates gnupg
             curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
@@ -163,9 +167,13 @@ jobs:
               https://apt.postgresql.org/pub/repos/apt noble-pgdg main" \
               | sudo tee /etc/apt/sources.list.d/pgdg.list
             sudo apt-get update
-            sudo apt-get install -y "libpq5=${{ matrix.libpq }}.*" "libpq-dev=${{ matrix.libpq }}.*"
+            sudo apt-get install -y --allow-downgrades \
+              "libpq5=${{ matrix.libpq }}.*" "libpq-dev=${{ matrix.libpq }}.*"
           fi
-          pkg-config --modversion libpq
+          version="$(pkg-config --modversion libpq)"
+          echo "libpq $version"
+          # A job named for one libpq must fail rather than test another.
+          test "${version%%.*}" = "${{ matrix.libpq }}"
 
       - name: Seed the test database
         env:
