@@ -72,6 +72,10 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
 * **done** — SQL INSERT export
 * **done** — CSV import, all rows or none, with a column mapping
 * **done** — Whole-database dump and restore through `pg_dump` / `pg_restore` / `psql`
+* in progress — Run SQL file: a large file as one checked transaction, dry run by
+  default, statements pipelined. The streaming splitter exists (`core::sql::ScriptSplitter`:
+  chunked UTF-8 input, transaction control and psql meta-commands refused with their
+  line); the runner, its panel and the command do not yet
 * not yet — Open an export in another application
 * not yet — Copy data between databases
 
