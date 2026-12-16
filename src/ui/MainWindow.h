@@ -33,6 +33,7 @@ class Connection;
 namespace bazashi::ui {
 
 class CommandPalette;
+class ClipboardCommands;
 class DataActions;
 class ConnectionDialog;
 class ConnectionManager;
@@ -185,6 +186,7 @@ private:
 
     QSplitter* m_splitter = nullptr;
     DataActions* m_data = nullptr;
+    ClipboardCommands* m_clipboard = nullptr;
     Sidebar* m_sidebar = nullptr;
     /// The panel's model, cached because half the window asks it questions.
     SchemaTreeModel* m_schemaModel = nullptr;

@@ -31,6 +31,7 @@
 #include "app/SecretStore.h"
 #include "bazashi/branding.h"
 #include "core/Fuzzy.h"
+#include "ui/ClipboardCommands.h"
 #include "ui/CommandPalette.h"
 #include "ui/ConnectionDialog.h"
 #include "ui/ConnectionIcons.h"
@@ -233,6 +234,7 @@ MainWindow::MainWindow(QWidget* parent)
         statusBar()->showMessage(text, 12000);
     });
 
+    m_clipboard = new ClipboardCommands(m_commands, this);
     registerCommands();
     buildActions();
 
@@ -794,6 +796,7 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
     }
 
     auto* tab = new TableTab(connection, schema, relation, this);
+    m_clipboard->bind(tab->resultGrid(), app::Connection::quotedTableName(schema, relation));
     if (m_settings != nullptr) {
         tab->setPageSize(m_settings->browsePageSize());
     }
@@ -1530,6 +1533,8 @@ void MainWindow::reconnect(app::Connection* connection) {
 
 QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sql) {
     auto* tab = new QueryTab(connection, this);
+    m_clipboard->bind(tab->editor());
+    m_clipboard->bind(tab->resultGrid());
     if (!sql.isEmpty()) {
         tab->setText(sql);
     }

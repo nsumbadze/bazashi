@@ -2,11 +2,9 @@
 #include "ui/TableTab.h"
 
 #include <QAbstractItemView>
-#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -24,7 +22,6 @@
 #include "app/SchemaCatalog.h"
 #include "ui/ColumnMenu.h"
 #include "ui/DialogRunner.h"
-#include "ui/ExportRunner.h"
 #include "ui/GridHeader.h"
 #include "ui/PlainText.h"
 #include "ui/ResultGrid.h"
@@ -535,14 +532,6 @@ void TableTab::refresh() {
     }
 }
 
-int TableTab::selectedRowCount() const {
-    QSet<int> rows;
-    for (const QModelIndex& index : m_grid->selectionModel()->selectedIndexes()) {
-        rows.insert(index.row());
-    }
-    return static_cast<int>(rows.size());
-}
-
 void TableTab::swapInResult() {
     if (m_swapped) {
         return;
@@ -586,6 +575,8 @@ void TableTab::showCellMenu(const QPoint& position) {
     }
 
     QMenu menu(this);
+    m_grid->addCopyActions(menu);
+    menu.addSeparator();
     const QString column = m_model->columns().at(index.column()).name;
     const QString value = index.data(Qt::DisplayRole).toString();
     const bool isNull = index.data(ResultTableModel::kIsNullRole).toBool();
@@ -613,35 +604,8 @@ void TableTab::showCellMenu(const QPoint& position) {
             db::ColumnFilter{.column = column, .op = db::FilterOperator::Equals, .value = value});
     });
 
-    QAction* copy = menu.addAction(tr("Copy value"));
-    connect(copy, &QAction::triggered, this, [value, isNull] {
-        // A NULL copies as nothing rather than as the word NULL, which would
-        // paste into a query as an identifier.
-        QGuiApplication::clipboard()->setText(isNull ? QString() : value);
-    });
-
-    // The selection, not just the cell under the pointer. Seeing three rows
-    // and wanting them somewhere else is what a grid is for, and no export
-    // dialog is the right answer to it.
-    const QModelIndexList selected = m_grid->selectionModel()->selectedIndexes();
-    if (selected.size() > 1) {
-        QAction* asRows = menu.addAction(tr("Copy %n row(s)", nullptr, selectedRowCount()));
-        connect(asRows, &QAction::triggered, this, [this, selected] {
-            QGuiApplication::clipboard()->setText(copySelection(*m_model, selected, {}, true));
-        });
-
-        QAction* asInsert = menu.addAction(tr("Copy as INSERT"));
-        connect(asInsert, &QAction::triggered, this, [this, selected] {
-            QGuiApplication::clipboard()->setText(
-                copySelection(*m_model,
-                              selected,
-                              app::Connection::quotedTableName(m_query.schema, m_query.relation),
-                              false));
-        });
-    }
-
     menu.addSeparator();
-    QAction* exportRows = menu.addAction(tr("Export these rows\u2026"));
+    QAction* exportRows = menu.addAction(tr("Export loaded page\u2026"));
     connect(exportRows, &QAction::triggered, this, [this] { emit exportRequested(); });
 
     menu.exec(m_grid->viewport()->mapToGlobal(position));

@@ -142,6 +142,7 @@ private slots:
     void unsavedEditsAreLeftOutAndSaidSo();
     void copyingASelectionKeepsRowsAndNulls();
     void copyingAsInsertQuotesValuesAndNames();
+    void sparseSelectionsKeepColumnAlignment();
 
 private:
     static void createPublicFile(const QString& path);
@@ -550,6 +551,13 @@ void TestExportUi::copyingASelectionKeepsRowsAndNulls() {
 
     QCOMPARE(ui::copySelection(model, selected, {}, false), QStringLiteral("1\tone\n3\t"));
     QVERIFY(ui::copySelection(model, {}, {}, true).isEmpty());
+}
+
+void TestExportUi::sparseSelectionsKeepColumnAlignment() {
+    ui::ResultTableModel model;
+    fill(model);
+    QCOMPARE(ui::copySelection(model, {model.index(1, 1), model.index(0, 0)}, {}, true),
+             QStringLiteral("id\tname\n1\t\n\ttwo"));
 }
 
 void TestExportUi::copyingAsInsertQuotesValuesAndNames() {

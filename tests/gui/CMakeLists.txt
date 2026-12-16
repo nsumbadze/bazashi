@@ -110,6 +110,10 @@ bazashi_add_test(NAME tst_servertext LABEL gui
     SOURCES tst_servertext.cpp
     LIBS bazashi_ui bazashi_db bazashi_core)
 
+bazashi_add_test(NAME tst_clipboard LABEL gui
+    SOURCES tst_clipboard.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+
 # No server: the panel's job before a run -- check, refuse, ask, save the log
 # -- is all reachable with a connection that is never opened.
 bazashi_add_test(NAME tst_scripttab LABEL gui

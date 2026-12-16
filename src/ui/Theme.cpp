@@ -643,7 +643,7 @@ QString ThemeManager::styleSheetFor(const Palette& palette, int fontPointSizeOve
     // Hover in a view is opaque for the same reason, and it has to be: a
     // translucent hover over an opaque selection composites with it on every
     // repaint, so hovering a selected row walked it back up to the accent --
-    // the same defect, one layer higher. A selected row that is also hovered
+    // the same defect, one layer higher. A selected list row that is also hovered
     // therefore gets a colour of its own rather than one fill over another.
     //
     // `hoverWash` stays translucent for `QToolButton#tabClose`, which sits on
@@ -654,6 +654,15 @@ QString ThemeManager::styleSheetFor(const Palette& palette, int fontPointSizeOve
     const QString selectionHoverFill = hex(mix(p.background, p.accent, dark ? 0.38 : 0.29));
     const QString hoverFill = hex(mix(p.background, p.accent, dark ? 0.12 : 0.09));
     const QString hoverWash = wash(p.accent, 22);
+
+    // Item-view styles can paint the selection more than once, including over
+    // the platform highlight. An alpha fill then grows towards the full accent.
+    // Pre-blend grid colours against each row's canvas so repainting is stable.
+    const qreal gridSelectionOpacity = dark ? 0.20 : 0.16;
+    const QColor gridSelection = mix(p.background, p.accent, gridSelectionOpacity);
+    const QColor gridSelectionAlt = mix(stripe, p.accent, gridSelectionOpacity);
+    const QColor gridHover = mix(p.background, p.accent, 0.07);
+    const QColor gridHoverAlt = mix(stripe, p.accent, 0.07);
 
     // The subcontrols a stylesheet can only fill with an image. Styling
     // `QComboBox::drop-down` or `QCheckBox::indicator` stops the base style
@@ -796,10 +805,14 @@ QTreeView::branch:selected { background: ${selectionWash}; }
    the rules do not cover -- which is how a checked row came out as a tick and
    an unchecked one as a crossed box. AppStyle draws
    PE_IndicatorItemViewItemCheck instead, so both states come from one place. */
-QTableView::item:selected { background: ${selectionWash}; color: ${foreground}; }
-QTableView::item:hover { background: ${hoverFill}; }
-QTableView::item:selected:hover { background: ${selectionHoverFill}; color: ${foreground}; }
-QTableView { font-family: "${monoFamily}"; gridline-color: ${border}; }
+QTableView::item:selected { background: ${gridSelection}; color: ${foreground}; }
+QTableView::item:alternate:selected { background: ${gridSelectionAlt}; }
+QTableView::item:hover:!selected { background: ${gridHover}; }
+QTableView::item:alternate:hover:!selected { background: ${gridHoverAlt}; }
+QTableView {
+    font-family: "${monoFamily}"; gridline-color: ${border};
+    selection-background-color: ${gridSelection}; selection-color: ${foreground};
+}
 /* The corner above the row numbers is a button, and an unstyled one shows up
    as a pale rectangle in the middle of a dark grid. */
 QTableView QTableCornerButton::section {
@@ -929,6 +942,10 @@ QStatusBar::item { border: none; }
                              {QStringLiteral("strongBorder"), hex(strongBorder)},
                              {QStringLiteral("buttonBackground"), hex(buttonBackground)},
                              {QStringLiteral("stripe"), hex(stripe)},
+                             {QStringLiteral("gridSelection"), hex(gridSelection)},
+                             {QStringLiteral("gridSelectionAlt"), hex(gridSelectionAlt)},
+                             {QStringLiteral("gridHover"), hex(gridHover)},
+                             {QStringLiteral("gridHoverAlt"), hex(gridHoverAlt)},
                              {QStringLiteral("selectionWash"), selectionWash},
                              {QStringLiteral("selectionHoverFill"), selectionHoverFill},
                              {QStringLiteral("hoverFill"), hoverFill},
