@@ -196,7 +196,11 @@ std::vector<Statement> split(QStringView sql) {
             continue;
         }
 
-        if (c == QLatin1Char('$')) {
+        // A `$` that continues an identifier belongs to it: PostgreSQL allows
+        // `$` in identifiers, so `a$b$` is a name, not the start of a quote.
+        const bool continuesIdentifier =
+            scanner.index > 0 && isIdentifierChar(sql.at(scanner.index - 1));
+        if (c == QLatin1Char('$') && !continuesIdentifier) {
             const QString tag = scanner.readDollarTag();
             if (!tag.isEmpty()) {
                 scanner.skipDollarQuoted(tag);

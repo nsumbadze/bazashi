@@ -37,6 +37,7 @@ private slots:
     void dollarQuotedBodiesAreOneStatement();
     void taggedDollarQuotingIgnoresTheUntaggedForm();
     void dollarSignsThatAreNotQuotesAreLeftAlone();
+    void dollarInsideAnIdentifierDoesNotOpenAQuote();
     void startLineIsTrackedForErrorReporting();
     void statementAtFindsTheStatementUnderTheCursor();
     void statementAtPrefersThePrecedingStatement();
@@ -138,6 +139,15 @@ void TestSplitter::dollarSignsThatAreNotQuotesAreLeftAlone() {
     const QStringList result = texts(QStringLiteral("SELECT $1; SELECT 2"));
     QCOMPARE(result.size(), 2);
     QCOMPARE(result.at(0), QStringLiteral("SELECT $1"));
+}
+
+void TestSplitter::dollarInsideAnIdentifierDoesNotOpenAQuote() {
+    // PostgreSQL allows `$` inside identifiers, so `a$b$` is one name. Read as
+    // the tag `$b$`, it would swallow everything up to the next `$b$`.
+    const QStringList result = texts(QStringLiteral("SELECT a$b$; SELECT 2; SELECT $b$ x $b$"));
+    QCOMPARE(result.size(), 3);
+    QCOMPARE(result.at(0), QStringLiteral("SELECT a$b$"));
+    QCOMPARE(result.at(1), QStringLiteral("SELECT 2"));
 }
 
 void TestSplitter::startLineIsTrackedForErrorReporting() {
