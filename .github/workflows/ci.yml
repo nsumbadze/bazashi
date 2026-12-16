@@ -141,7 +141,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake ccache qt6-base-dev \
-            libsqlite3-dev libsecret-1-dev pkg-config postgresql-client
+            libsqlite3-dev libsecret-1-dev pkg-config postgresql-client gdb
 
       - name: Cache the compiler's output
         uses: actions/cache@v4
@@ -191,7 +191,27 @@ jobs:
       - name: Integration tests
         env:
           BAZASHI_TEST_PG_DSN: postgresql://bazashi:bazashi@127.0.0.1:5432/bazashi_test
-        run: ctest --preset ci -L integration
+        run: |
+          # Capture the original crash: retrying can hide a teardown race.
+          mkdir -p "$PWD/build/ci/cores"
+          sudo sysctl -w "kernel.core_pattern=$PWD/build/ci/cores/%E.%p.core"
+          ulimit -c unlimited
+          ctest --preset ci -L integration
+
+      - name: Print integration crash backtraces
+        if: failure()
+        run: bash tools/ci-backtraces.sh build/ci/cores
+
+      - name: Upload integration failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-libpq${{ matrix.libpq }}-pg${{ matrix.server }}-diagnostics
+          path: |
+            build/ci/Testing/Temporary/LastTest.log
+            build/ci/Testing/Temporary/LastTestsFailed.log
+            build/ci/cores/*.backtrace.txt
+          retention-days: 7
 
       - name: Performance budgets
         env:
@@ -240,7 +260,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake ccache qt6-base-dev \
-            libpq-dev libsqlite3-dev libsecret-1-dev pkg-config postgresql-client
+            libpq-dev libsqlite3-dev libsecret-1-dev pkg-config postgresql-client gdb
 
       - name: Cache the compiler's output
         uses: actions/cache@v4
@@ -261,7 +281,27 @@ jobs:
       - name: Integration tests
         env:
           BAZASHI_TEST_PG_DSN: postgresql://bazashi:bazashi@127.0.0.1:5432/bazashi_test
-        run: ctest --preset legacy-cancel -L integration
+        run: |
+          # Capture the original crash: retrying can hide a teardown race.
+          mkdir -p "$PWD/build/legacy-cancel/cores"
+          sudo sysctl -w "kernel.core_pattern=$PWD/build/legacy-cancel/cores/%E.%p.core"
+          ulimit -c unlimited
+          ctest --preset legacy-cancel -L integration
+
+      - name: Print integration crash backtraces
+        if: failure()
+        run: bash tools/ci-backtraces.sh build/legacy-cancel/cores
+
+      - name: Upload integration failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-cancel-diagnostics
+          path: |
+            build/legacy-cancel/Testing/Temporary/LastTest.log
+            build/legacy-cancel/Testing/Temporary/LastTestsFailed.log
+            build/legacy-cancel/cores/*.backtrace.txt
+          retention-days: 7
 
   # The desktop entry and AppStream metadata are generated from templates, so
   # a broken one is only visible after installing. Validating the install tree

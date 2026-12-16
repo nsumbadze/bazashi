@@ -93,6 +93,7 @@ public:
     [[nodiscard]] long long totalRows() const noexcept { return m_totalRows; }
 
     void applyTheme();
+    [[nodiscard]] ResultGrid* resultGrid() const noexcept { return m_grid; }
 
     /// Applies the queued edits. Exposed so tests drive the same path the
     /// Apply button does.
@@ -141,8 +142,6 @@ private:
     void onRowsChunk(quint64 id, const db::ResultChunkPtr& chunk);
     void onResultFinished(quint64 id, const db::CommandSummary& summary);
     void showCellMenu(const QPoint& position);
-    /// Distinct rows touched by the selection, for the menu's wording.
-    [[nodiscard]] int selectedRowCount() const;
     void showEditPreview();
     void refreshEditBar();
     void announceIfSettled();

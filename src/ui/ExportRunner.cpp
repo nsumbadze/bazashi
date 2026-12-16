@@ -48,6 +48,7 @@ QString copySelection(const ResultTableModel& model,
     }
 
     int currentRow = -1;
+    qsizetype nextColumn = 0;
     QStringList cells;
     const auto flush = [&] {
         if (cells.isEmpty()) {
@@ -56,6 +57,9 @@ QString copySelection(const ResultTableModel& model,
         if (qualifiedTable.isEmpty()) {
             // Tab-separated for the clipboard, not comma: this is going into a
             // spreadsheet or another grid, and both split on tabs.
+            while (cells.size() < columns.size()) {
+                cells.append(QString());
+            }
             lines.append(cells.join(QLatin1Char('\t')));
         } else {
             QStringList quotedNames;
@@ -70,6 +74,7 @@ QString copySelection(const ResultTableModel& model,
                                   cells.join(QStringLiteral(", "))));
         }
         cells.clear();
+        nextColumn = 0;
     };
 
     for (const QModelIndex& index : ordered) {
@@ -83,7 +88,13 @@ QString copySelection(const ResultTableModel& model,
         if (qualifiedTable.isEmpty()) {
             // NULL copies as nothing, the way it exports: the word would paste
             // into the next grid as four characters of text.
+            // Keep sparse selections aligned with their column headers.
+            while (nextColumn < columns.size() && columns.at(nextColumn) < index.column()) {
+                cells.append(QString());
+                ++nextColumn;
+            }
             cells.append(isNull ? QString() : text);
+            ++nextColumn;
             continue;
         }
         if (isNull) {
