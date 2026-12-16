@@ -33,6 +33,10 @@ bazashi_add_test(NAME tst_splitter LABEL unit
     SOURCES tst_splitter.cpp
     LIBS bazashi_core)
 
+bazashi_add_test(NAME tst_scriptsplitter LABEL unit
+    SOURCES tst_scriptsplitter.cpp
+    LIBS bazashi_core)
+
 bazashi_add_test(NAME tst_pgidentifier LABEL unit
     SOURCES tst_pgidentifier.cpp
     LIBS bazashi_db bazashi_core)
