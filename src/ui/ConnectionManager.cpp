@@ -7,6 +7,7 @@
 #include <QMessageBox>
 
 #include <algorithm>
+#include <memory>
 
 #include "app/Connection.h"
 #include "app/SecretStore.h"
@@ -142,6 +143,34 @@ void ConnectionManager::remember(const db::ConnectionConfig& config, const QStri
         app::SecretStore::shared().clear(config.id);
         return;
     }
+}
+
+void ConnectionManager::withPassword(const db::ConnectionConfig& config,
+                                     QObject* context,
+                                     std::function<void(const QString&)> then) {
+    if (config.passwordPolicy != db::PasswordPolicy::Forever) {
+        const QString remembered = app::SessionPasswords::shared().recall(config.id);
+        then(remembered.isEmpty() ? askForPassword(config) : remembered);
+        return;
+    }
+    app::SecretStore& secrets = app::SecretStore::shared();
+    const QString connectionId = config.id;
+    // Disconnected on the matching answer, not the first one: a single-shot
+    // connection would be spent by another connection's lookup and leave this
+    // one waiting forever.
+    auto handle = std::make_shared<QMetaObject::Connection>();
+    *handle = connect(&secrets,
+                      &app::SecretStore::looked,
+                      context,
+                      [handle, connectionId, then = std::move(then)](
+                          const QString& id, const app::SecretResult& result) {
+                          if (id != connectionId) {
+                              return;
+                          }
+                          QObject::disconnect(*handle);
+                          then(result.isOk() ? result.value : QString());
+                      });
+    secrets.lookup(connectionId);
 }
 
 QString ConnectionManager::askForPassword(const db::ConnectionConfig& config) {

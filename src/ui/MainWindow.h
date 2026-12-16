@@ -138,6 +138,11 @@ public slots:
     /// Browses the relation selected in the sidebar.
     void browseSelectedRelation();
     void closeCurrentTab();
+
+    /// Opens a script tab on the selected connection for `path`, or for a
+    /// file the user picks when it is empty. The tab checks the file at once;
+    /// nothing runs until the user says so.
+    void runSqlFile(const QString& path = QString());
     void nextTab();
     void previousTab();
     void runCurrentTab() const;

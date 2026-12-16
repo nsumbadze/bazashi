@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QHash>
 #include <QInputDialog>
@@ -44,11 +46,13 @@
 #include "ui/HeaderBar.h"
 #include "ui/HistoryDialog.h"
 #include "ui/ImportDialog.h"
+#include "ui/PlainText.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SchemaPicker.h"
 #include "ui/SchemaTreeDelegate.h"
 #include "ui/SchemaTreeModel.h"
+#include "ui/ScriptTab.h"
 #include "ui/SettingsDialog.h"
 #include "ui/ShortcutHelp.h"
 #include "ui/Sidebar.h"
@@ -205,9 +209,11 @@ MainWindow::MainWindow(QWidget* parent)
             QWidget* widget = m_tabs->widget(index);
             const auto* queryTab = qobject_cast<QueryTab*>(widget);
             const auto* tableTab = qobject_cast<TableTab*>(widget);
+            const auto* scriptTab = qobject_cast<ScriptTab*>(widget);
             const bool belongsToIt =
                 (queryTab != nullptr && queryTab->connection() == connection) ||
-                (tableTab != nullptr && tableTab->connection() == connection);
+                (tableTab != nullptr && tableTab->connection() == connection) ||
+                (scriptTab != nullptr && scriptTab->connection() == connection);
             if (belongsToIt) {
                 m_tabs->removeTab(index);
                 delete widget;
@@ -545,6 +551,18 @@ void MainWindow::registerCommands() {
                                    }
                                }});
 
+    m_commands.add(Command{.id = QStringLiteral("data.runFile"),
+                           .title = tr("Run SQL file\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && connection->isOpen();
+                               },
+                           .invoke = [this] { runSqlFile(); }});
+
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
                            .category = CommandCategory::Query,
@@ -657,7 +675,10 @@ void MainWindow::registerCommands() {
                            .isEnabled =
                                [this] {
                                    const QueryTab* tab = currentTab();
-                                   return tab != nullptr && tab->isRunning();
+                                   const auto* script =
+                                       qobject_cast<ScriptTab*>(m_tabs->currentWidget());
+                                   return (tab != nullptr && tab->isRunning()) ||
+                                          (script != nullptr && script->isRunning());
                                },
                            .invoke = [this] { cancelCurrentTab(); }});
 
@@ -1030,12 +1051,56 @@ void MainWindow::showShortcuts() {
     static_cast<void>(runDialog(help));
 }
 
+void MainWindow::runSqlFile(const QString& chosenPath) {
+    app::Connection* connection = selectedConnection();
+    if (connection == nullptr || !connection->isOpen()) {
+        return;
+    }
+    const QString path =
+        !chosenPath.isEmpty()
+            ? chosenPath
+            : QFileDialog::getOpenFileName(
+                  this, tr("Run SQL file"), QString(), tr("SQL files (*.sql);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    auto* tab = new ScriptTab(
+        connection,
+        path,
+        [this](const db::ConnectionConfig& config,
+               QObject* context,
+               std::function<void(const QString&)> then) {
+            m_connections->withPassword(config, context, std::move(then));
+        },
+        m_tabs);
+    connect(tab, &ScriptTab::runningChanged, this, [this] { m_commands.contextChanged(); });
+    const int index = m_tabs->addTab(tab, QFileInfo(path).fileName());
+    m_tabs->setTabToolTip(index, escapeForTooltip(path));
+    m_tabs->setCurrentIndex(index);
+    updateEmptyState();
+    updateWindowTitle();
+    updateHeader();
+    m_commands.contextChanged();
+}
+
 void MainWindow::closeCurrentTab() {
     const int index = m_tabs->currentIndex();
     if (index < 0) {
         return;
     }
     QWidget* widget = m_tabs->widget(index);
+    // Closing a running file rolls it back; that is worth one question, since
+    // the run may have been going for minutes.
+    if (const auto* script = qobject_cast<ScriptTab*>(widget);
+        script != nullptr && script->isRunning() &&
+        QMessageBox::question(this,
+                              tr("Stop the run?"),
+                              tr("%1 is still running. Closing the tab rolls it back.")
+                                  .arg(QFileInfo(script->path()).fileName()),
+                              QMessageBox::Yes | QMessageBox::No,
+                              QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
     m_tabs->removeTab(index);
     delete widget;
     updateEmptyState();
@@ -1356,6 +1421,8 @@ void MainWindow::applyTheme() {
     for (int i = 0; i < m_tabs->count(); ++i) {
         if (auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(i))) {
             tab->applyTheme();
+        } else if (auto* script = qobject_cast<ScriptTab*>(m_tabs->widget(i))) {
+            script->applyTheme();
         }
     }
     updateWindowTitle();
@@ -1399,6 +1466,9 @@ app::Connection* MainWindow::currentTabConnection() const {
     }
     if (auto* table = qobject_cast<TableTab*>(widget)) {
         return table->connection();
+    }
+    if (auto* script = qobject_cast<ScriptTab*>(widget)) {
+        return script->connection();
     }
     return nullptr;
 }
@@ -1568,6 +1638,8 @@ void MainWindow::runCurrentTab() const {
 void MainWindow::cancelCurrentTab() const {
     if (QueryTab* tab = currentTab()) {
         tab->cancel();
+    } else if (auto* script = qobject_cast<ScriptTab*>(m_tabs->currentWidget())) {
+        script->cancel();
     }
 }
 

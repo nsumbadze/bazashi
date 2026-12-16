@@ -71,6 +71,7 @@ private slots:
     void startingARefusedFileIsRefused();
     void commitOnAReadOnlyConnectionIsRefusedBeforeConnecting();
     void aFileChangedAfterTheCheckIsRefusedBeforeConnecting();
+    void aRefusedStartDoesNotCountAsACheck();
 
 private:
     QTemporaryDir m_directory;
@@ -164,6 +165,19 @@ void TestScriptRun::aFileChangedAfterTheCheckIsRefusedBeforeConnecting() {
     const db::ScriptSummary summary = startAndWait(run, db::ScriptMode::DryRun);
     QCOMPARE(summary.outcome, db::ScriptOutcome::NotRun);
     QCOMPARE(summary.error.kind(), core::ErrorKind::Input);
+}
+
+void TestScriptRun::aRefusedStartDoesNotCountAsACheck() {
+    // The first start is refused for want of a check and leaves the run
+    // Finished; the second must be refused for the same reason, not let
+    // through because a finished run may start again.
+    const QString path = writeFile(m_directory, QStringLiteral("twice.sql"), "SELECT 1;\n");
+    ScriptRun run(path, someTarget());
+    QCOMPARE(startAndWait(run, db::ScriptMode::DryRun).outcome, db::ScriptOutcome::NotRun);
+    const db::ScriptSummary second = startAndWait(run, db::ScriptMode::DryRun);
+    QCOMPARE(second.outcome, db::ScriptOutcome::NotRun);
+    // Not the file-changed refusal (kind Input) a regression would produce.
+    QCOMPARE(second.error.kind(), core::ErrorKind::Internal);
 }
 
 QTEST_GUILESS_MAIN(TestScriptRun)

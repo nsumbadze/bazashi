@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QDateTime>
+#include <QWidget>
+
+#include <functional>
+#include <memory>
+
+#include "core/sql/ScriptCheck.h"
+#include "db/api/ConnectionConfig.h"
+#include "db/api/ScriptRun.h"
+
+class QLabel;
+class QListView;
+class QPlainTextEdit;
+class QProgressBar;
+class QPushButton;
+class QTabWidget;
+
+namespace bazashi::app {
+class Connection;
+class ScriptRun;
+} // namespace bazashi::app
+
+namespace bazashi::ui {
+
+class ScriptLogModel;
+
+/// One SQL file, checked and run against one connection.
+///
+/// The file is checked as soon as the tab opens. Nothing is sent until the
+/// user picks "Run as check" (the default, always rolled back) or "Commit",
+/// which on a production connection asks once, with what the file contains.
+/// See docs/02-interaction-model.md, "Running a SQL file".
+class ScriptTab : public QWidget {
+    Q_OBJECT
+
+public:
+    /// Finds the password for a new session of a connection; the window
+    /// supplies ConnectionManager::withPassword.
+    using PasswordRequest = std::function<void(
+        const db::ConnectionConfig&, QObject* context, std::function<void(const QString&)>)>;
+
+    ScriptTab(app::Connection* connection,
+              QString path,
+              PasswordRequest passwords,
+              QWidget* parent = nullptr);
+    ~ScriptTab() override;
+
+    ScriptTab(const ScriptTab&) = delete;
+    ScriptTab& operator=(const ScriptTab&) = delete;
+
+    [[nodiscard]] app::Connection* connection() const noexcept { return m_connection; }
+    [[nodiscard]] const QString& path() const noexcept { return m_path; }
+    /// Connecting or running: closing the tab now rolls the run back.
+    [[nodiscard]] bool isRunning() const noexcept;
+    [[nodiscard]] QString statusText() const;
+    [[nodiscard]] const ScriptLogModel& log() const noexcept { return *m_log; }
+
+    /// What "Save log" writes: the file, the connection, the outcome, the
+    /// collapsed log and the failing statement.
+    [[nodiscard]] QString logText() const;
+    /// Writes logText() through QSaveFile, owner-only, before a byte is
+    /// written: a log quotes the statement that failed, values and all.
+    [[nodiscard]] bool saveLogTo(const QString& path, QString* error = nullptr) const;
+
+    void applyTheme();
+
+    /// For tests: the window's production confirmation is replaced, so a test
+    /// can answer it without a modal dialog.
+    void setConfirmation(std::function<bool(const QString& text)> confirm) {
+        m_confirm = std::move(confirm);
+    }
+
+public slots:
+    void recheck();
+    void runAsCheck();
+    void commit();
+    void cancel();
+    void saveLog();
+
+signals:
+    void runningChanged(bool running);
+
+private:
+    void start(db::ScriptMode mode);
+    void onCheckProgress(qint64 bytesRead, qint64 totalBytes);
+    void onChecked(const core::sql::ScriptCheck& check);
+    void onProgress(const db::ScriptProgress& progress);
+    void onFinished(const db::ScriptSummary& summary);
+    void addResult(const db::ScriptResult& result);
+    void showFailure(const db::ScriptSummary& summary);
+    void setStatus(const QString& text);
+    void updateButtons();
+    [[nodiscard]] bool isProduction() const;
+    [[nodiscard]] QString productionConfirmationText() const;
+    [[nodiscard]] static QString outcomeText(const db::ScriptSummary& summary);
+
+    app::Connection* m_connection;
+    QString m_path;
+    PasswordRequest m_passwords;
+    std::function<bool(const QString&)> m_confirm;
+    std::unique_ptr<app::ScriptRun> m_run;
+
+    bool m_checking = false;
+    bool m_checkPassed = false;
+    bool m_running = false;
+    core::sql::ScriptCheck m_check;
+    db::ScriptMode m_mode = db::ScriptMode::DryRun;
+    QDateTime m_startedAt;
+    std::optional<db::ScriptSummary> m_summary;
+
+    QLabel* m_file = nullptr;
+    QLabel* m_status = nullptr;
+    QProgressBar* m_progress = nullptr;
+    QPushButton* m_recheck = nullptr;
+    QPushButton* m_runCheck = nullptr;
+    QPushButton* m_commit = nullptr;
+    QPushButton* m_cancel = nullptr;
+    QPushButton* m_save = nullptr;
+    ScriptLogModel* m_log = nullptr;
+    QListView* m_logView = nullptr;
+    QLabel* m_failure = nullptr;
+    QPlainTextEdit* m_statement = nullptr;
+    QTabWidget* m_results = nullptr;
+};
+
+} // namespace bazashi::ui

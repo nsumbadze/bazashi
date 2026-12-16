@@ -76,7 +76,9 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
   default, statements pipelined. The splitter and the check pass exist (transaction
   control, psql meta-commands, statements that need their own transaction and NUL bytes
   refused with their line), and so does the runner: `app::ScriptRun` on a session of its
-  own, through a libpq pipeline (ADR-0014). The panel and the command do not yet
+  own, through a libpq pipeline (ADR-0014). The panel exists too: "Run SQL file…" opens
+  a tab that checks the file, runs it, collapses the log and saves it owner-only. Still to
+  come: server notices, "Waiting on", COPY import, and opening and saving large files
 * not yet — Open an export in another application
 * not yet — Copy data between databases
 

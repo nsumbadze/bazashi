@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
 #include <vector>
 
 #include "db/api/ConnectionConfig.h"
@@ -65,6 +66,16 @@ public:
     /// in-memory one: the keyring is read asynchronously, and blocking on it
     /// here would freeze the interface on a locked keyring.
     [[nodiscard]] static QString rememberedPassword(const db::ConnectionConfig& config);
+
+    /// Finds the password a new session of this configuration should use, the
+    /// way reopening a connection does: memory, then the keyring -- read
+    /// asynchronously -- then a prompt for a connection that keeps nothing.
+    /// `then` runs once, on `context`'s thread, unless `context` is destroyed
+    /// first. An empty password still lets libpq try .pgpass or peer
+    /// authentication.
+    void withPassword(const db::ConnectionConfig& config,
+                      QObject* context,
+                      std::function<void(const QString&)> then);
 
     /// Stores a password wherever the configuration's policy says it belongs.
     static void remember(const db::ConnectionConfig& config, const QString& password);
