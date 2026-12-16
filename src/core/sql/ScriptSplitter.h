@@ -54,10 +54,15 @@ struct ScriptRefusal {
         /// the wait. A convenience, not a boundary: the list is the common
         /// forms, and the server rejects the rest with 25001 when they come.
         NeedsOwnTransaction,
+        /// A NUL byte inside a statement. libpq takes statement text as a C
+        /// string, so everything after it would be silently cut off -- and
+        /// `DELETE FROM t<NUL> WHERE id = 5` would be sent as `DELETE FROM t`.
+        NulByte,
     };
 
     Reason reason = Reason::TransactionControl;
-    /// For TransactionControl and NeedsOwnTransaction, the line of the keyword. For MetaCommand,
+    /// For TransactionControl and NeedsOwnTransaction, the line of the keyword.
+    /// For NulByte, the line of the byte. For MetaCommand,
     /// the line of the backslash. For Unterminated, the line the construct opened on. For
     /// StatementTooLarge, the line of an open quote if there is one, otherwise the line the
     /// statement started on.

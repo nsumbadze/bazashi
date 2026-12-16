@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/sql/ScriptSplitter.h"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -422,6 +423,13 @@ void ScriptSplitter::close(qsizetype index) {
     appendSpan(index);
     while (!m_current.isEmpty() && isSpace(static_cast<unsigned char>(m_current.back()))) {
         m_current.chop(1);
+    }
+    if (const qsizetype nul = m_current.indexOf('\0'); nul >= 0) {
+        const auto newlines = std::count(m_current.cbegin(), m_current.cbegin() + nul, '\n');
+        refuse(ScriptRefusal::Reason::NulByte,
+               m_statementLine + static_cast<qint64>(newlines),
+               QByteArrayLiteral("NUL"));
+        return;
     }
     if (std::optional<QByteArray> verb = transactionControlVerb()) {
         refuse(ScriptRefusal::Reason::TransactionControl, m_statementLine, *std::move(verb));

@@ -213,6 +213,8 @@ private slots:
     void statementsNeedingTheirOwnTransactionAreRefused();
     void transactionSafeLookAlikesAreNotRefused_data();
     void transactionSafeLookAlikesAreNotRefused();
+    void aNulByteInAStatementIsRefusedWithItsLine_data();
+    void aNulByteInAStatementIsRefusedWithItsLine();
     void metaCommandsAreRefusedWithTheirLine_data();
     void metaCommandsAreRefusedWithTheirLine();
     void backslashesInsideQuotesAndCommentsAreNotRefused();
@@ -492,6 +494,38 @@ void TestScriptSplitter::transactionSafeLookAlikesAreNotRefused() {
     const Outcome outcome = runEverywhere(input);
     QVERIFY2(!outcome.refusal, outcome.refusal ? outcome.refusal->what.constData() : "");
     QVERIFY(!outcome.texts.isEmpty());
+}
+
+void TestScriptSplitter::aNulByteInAStatementIsRefusedWithItsLine_data() {
+    QTest::addColumn<QByteArray>("input");
+    QTest::addColumn<qint64>("line");
+    const QByteArray nul(1, '\0');
+    QTest::newRow("before WHERE") << QByteArray("SELECT 1;\nDELETE FROM t" + nul + " WHERE id = 5;")
+                                  << qint64{2};
+    QTest::newRow("on a later line of the statement")
+        << QByteArray("UPDATE t\nSET x = 1\n" + nul + "WHERE id = 5;") << qint64{3};
+    QTest::newRow("inside a quote") << QByteArray("SELECT 'a" + nul + "b';") << qint64{1};
+    QTest::newRow("in the last statement, unterminated")
+        << QByteArray("SELECT 1;\n\nSELECT 2" + nul) << qint64{3};
+}
+
+void TestScriptSplitter::aNulByteInAStatementIsRefusedWithItsLine() {
+    QFETCH(QByteArray, input);
+    QFETCH(qint64, line);
+    // Every chunking, because the statement is assembled from spans of
+    // several chunks and the byte must be found whichever span holds it.
+    for (qsizetype cut = 1; cut <= input.size(); ++cut) {
+        ScriptSplitter splitter;
+        for (qsizetype at = 0; at < input.size(); at += cut) {
+            splitter.feed(QByteArrayView(input.constData() + at, std::min(cut, input.size() - at)));
+        }
+        splitter.finish();
+        while (splitter.next()) {
+        }
+        QVERIFY2(splitter.refusal().has_value(), QByteArray::number(cut).constData());
+        QCOMPARE(splitter.refusal()->reason, Reason::NulByte);
+        QCOMPARE(splitter.refusal()->line, line);
+    }
 }
 
 void TestScriptSplitter::metaCommandsAreRefusedWithTheirLine_data() {
