@@ -9,19 +9,10 @@
 
 #include "db/pg/PgBlockingWorker.h"
 #include "db/pg/PgError.h"
+#include "db/pg/PgRows.h"
 
 namespace bazashi::db::pg {
 namespace {
-
-/// Work converted in one pass of the reactor before yielding to the event loop.
-///
-/// The point is not throughput, it is responsiveness: a queued cancel() cannot
-/// be serviced while this thread is inside a conversion loop, so the loop has to
-/// end and come back. A single cell larger than the byte budget is an explicit
-/// exception -- the current row is always finished, or one wide value would
-/// make no progress at all.
-constexpr int kMaxRowsPerActivation = 2000;
-constexpr std::size_t kMaxBytesPerActivation = 1U << 20U;
 
 quint64 nextCancelId() {
     static std::atomic<quint64> next{1};
@@ -794,21 +785,8 @@ void PgSession::handleTuplesResult(PgResultPtr result) {
     Execution& execution = *m_execution;
 
     if (!execution.columnsEmitted) {
-        const int columnCount = PQnfields(result.get());
-        execution.columnCount = columnCount;
-        execution.columns.reserve(columnCount);
-
-        for (int column = 0; column < columnCount; ++column) {
-            ColumnMeta meta;
-            const char* name = PQfname(result.get(), column);
-            meta.name = name != nullptr ? QString::fromUtf8(name) : QString();
-            meta.typeOid = PQftype(result.get(), column);
-            meta.typeModifier = PQfmod(result.get(), column);
-            meta.tableOid = PQftable(result.get(), column);
-            meta.columnAttNum = PQftablecol(result.get(), column);
-            meta.format = PQfformat(result.get(), column);
-            execution.columns.append(meta);
-        }
+        execution.columns = columnsOf(result.get());
+        execution.columnCount = static_cast<int>(execution.columns.size());
 
         execution.columnsEmitted = true;
         execution.producedRows = true;
@@ -850,76 +828,23 @@ void PgSession::convertPendingRows() {
         return;
     }
 
-    PGresult* result = m_pendingRows.get();
-    const int totalRows = PQntuples(result);
-    const int columnCount = PQnfields(result);
-    const ResultLimits limits = m_execution->request.resultLimits;
-    const std::size_t cellBytes = static_cast<std::size_t>(columnCount) * sizeof(Cell);
-    int rows = 0;
-    std::size_t payloadBytes = 0;
-    std::size_t storageBytes = sizeof(ResultChunk);
-    QString limitReason;
+    const RowAccounting accounting{.rowsDelivered = m_execution->rowsDelivered,
+                                   .bytesDelivered = m_execution->bytesDelivered};
+    ConvertedRows converted = convertRows(m_pendingRows.get(),
+                                          m_pendingRow,
+                                          m_execution->request.resultLimits,
+                                          accounting,
+                                          m_memoryBudget);
 
-    // Inspect lengths before allocating or copying. A wide value must never
-    // be copied first and only then found to exceed the result budget.
-    while (m_pendingRow + rows < totalRows && rows < kMaxRowsPerActivation) {
-        if (limits.maxRows != 0 &&
-            m_execution->rowsDelivered + static_cast<quint64>(rows) >= limits.maxRows) {
-            limitReason = QStringLiteral("Result row limit reached (%1 rows).")
-                              .arg(static_cast<qulonglong>(limits.maxRows));
-            break;
-        }
-        std::size_t rowPayload = 0;
-        for (int column = 0; column < columnCount; ++column) {
-            rowPayload += static_cast<std::size_t>(
-                std::max(0, PQgetlength(result, m_pendingRow + rows, column)));
-        }
-        const std::size_t nextStorage = storageBytes + cellBytes + rowPayload;
-        if (nextStorage > m_memoryBudget->limitBytes() ||
-            (limits.maxBytes != 0 &&
-             (m_execution->bytesDelivered > limits.maxBytes ||
-              nextStorage > limits.maxBytes - m_execution->bytesDelivered))) {
-            limitReason = QStringLiteral("Result memory limit reached.");
-            break;
-        }
-        storageBytes = nextStorage;
-        payloadBytes += rowPayload;
-        ++rows;
-        // One wide row may exceed the activation budget, but only after
-        // passing both the result and shared live-memory limits above.
-        if (payloadBytes >= kMaxBytesPerActivation) {
-            break;
-        }
+    if (converted.chunk) {
+        m_execution->rowsDelivered += static_cast<quint64>(converted.rows);
+        m_execution->bytesDelivered += converted.storageBytes;
+        emit rowsChunk(m_execution->request.executionId, std::move(converted.chunk));
     }
 
-    if (rows > 0) {
-        auto reservation = ResultMemoryReservation::acquire(m_memoryBudget, storageBytes);
-        if (!reservation) {
-            stopForResultLimit(QStringLiteral("Memory limit for open results reached."));
-            return;
-        }
-        auto chunk = std::make_shared<ResultChunk>(columnCount, std::move(*reservation));
-        chunk->reserve(rows, payloadBytes);
-        for (int row = 0; row < rows; ++row) {
-            for (int column = 0; column < columnCount; ++column) {
-                if (PQgetisnull(result, m_pendingRow, column) != 0) {
-                    chunk->appendNull();
-                } else {
-                    chunk->appendValue(PQgetvalue(result, m_pendingRow, column),
-                                       PQgetlength(result, m_pendingRow, column),
-                                       PQfformat(result, column) == 1);
-                }
-            }
-            ++m_pendingRow;
-        }
-        m_execution->rowsDelivered += static_cast<quint64>(rows);
-        m_execution->bytesDelivered += storageBytes;
-        emit rowsChunk(m_execution->request.executionId, ResultChunkPtr(std::move(chunk)));
-    }
-
-    if (!limitReason.isEmpty()) {
-        stopForResultLimit(limitReason);
-    } else if (m_pendingRow >= totalRows) {
+    if (!converted.limitReason.isEmpty()) {
+        stopForResultLimit(converted.limitReason);
+    } else if (m_pendingRow >= PQntuples(m_pendingRows.get())) {
         m_pendingRows.reset();
         m_pendingRow = 0;
     }

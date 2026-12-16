@@ -21,6 +21,7 @@ add_library(bazashi_db STATIC
     pg/PgSession.cpp
     pg/PgRowEdit.cpp
     pg/PgRowImport.cpp
+    pg/PgRows.cpp
     pg/PgTableQuery.cpp
 )
 
