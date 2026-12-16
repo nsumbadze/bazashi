@@ -28,7 +28,11 @@ Checks: >
   -performance-avoid-endl,
   -readability-redundant-access-specifiers,
   -clang-analyzer-cplusplus.NewDelete,
-  -clang-analyzer-cplusplus.NewDeleteLeaks
+  -clang-analyzer-cplusplus.NewDeleteLeaks,
+  -readability-trailing-comma,
+  -bugprone-signed-bitwise,
+  -performance-use-std-move,
+  -readability-redundant-lambda-parameter-list
 
 # clang-analyzer-* is on by default -- it is not in the list above, but a
 # config file adds to clang-tidy's defaults rather than replacing them. Its
@@ -39,6 +43,14 @@ Checks: >
 # qsharedpointer_impl.h. Neither models QObject parent ownership or
 # QSharedPointer's deleter correctly. Real use-after-free is covered by the
 # ASan/UBSan build instead, which observes rather than guesses.
+
+# The last four exist only in clang-tidy 23, so CI's 18 never reports them, and
+# none of their 91 first hits was a defect. trailing-comma fights clang-format,
+# which owns the layout of initializer lists here. signed-bitwise fired on
+# masking SQLite's int result code, which is how that API is specified.
+# use-std-move suggests a move at four assignments; a missed move is a possible
+# optimisation, not a defect. redundant-lambda-parameter-list is style. Re-evaluate them
+# when CI moves to a newer clang-tidy.
 
 # Failing the build on the whole list would stall on style. These are the ones
 # that indicate a real defect.
