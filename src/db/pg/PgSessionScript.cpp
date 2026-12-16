@@ -427,10 +427,11 @@ void PgSession::scriptMaybeEnd() {
     const bool commit = run.request.mode == ScriptMode::Commit && !run.error.isError() &&
                         !run.cancelRequested && transaction == PQTRANS_INTRANS;
     run.phase = PgScriptState::Phase::Ending;
-    run.endSent = commit ? Sent::Commit : Sent::Rollback;
+    const Sent ending = commit ? Sent::Commit : Sent::Rollback;
+    run.endSent = ending;
     setState(State::ReadingResults);
     if (!scriptSend(commit ? QByteArrayLiteral("COMMIT") : QByteArrayLiteral("ROLLBACK"),
-                    static_cast<int>(*run.endSent))) {
+                    static_cast<int>(ending))) {
         return;
     }
     (void)scriptSync();
@@ -552,17 +553,20 @@ void PgSession::scriptOnResult(PgResultPtr result) {
 void PgSession::scriptCollectRows(const core::sql::ScriptStatement& statement,
                                   const PGresult* result) {
     PgScriptState& run = *m_script;
-    if (!run.current) {
-        run.current.emplace();
-        run.current->ordinal = statement.ordinal;
-        run.current->line = statement.firstLine;
-        run.current->columns = columnsOf(result);
+    // Bound once and never re-read: clang-tidy 18's optional-access analysis
+    // loses track of an optional across a branch, where newer versions do not.
+    const bool first = !run.current.has_value();
+    db::ScriptResult& current = first ? run.current.emplace() : *run.current;
+    if (first) {
+        current.ordinal = statement.ordinal;
+        current.line = statement.firstLine;
+        current.columns = columnsOf(result);
         run.accounting = {};
         run.rowsSeen = 0;
     }
     const int rows = PQntuples(result);
     run.rowsSeen += static_cast<quint64>(rows);
-    if (run.current->truncated || rows == 0) {
+    if (current.truncated || rows == 0) {
         return;
     }
 
@@ -575,13 +579,13 @@ void PgSession::scriptCollectRows(const core::sql::ScriptStatement& statement,
         if (converted.chunk) {
             run.accounting.rowsDelivered += static_cast<quint64>(converted.rows);
             run.accounting.bytesDelivered += converted.storageBytes;
-            run.current->rowsKept += static_cast<quint64>(converted.rows);
-            run.current->chunks.push_back(std::move(converted.chunk));
+            current.rowsKept += static_cast<quint64>(converted.rows);
+            current.chunks.push_back(std::move(converted.chunk));
         }
         if (!converted.limitReason.isEmpty()) {
             // The rest of this statement's rows are read and dropped. They
             // cannot be skipped: the server has already sent them.
-            run.current->truncated = true;
+            current.truncated = true;
             return;
         }
         if (converted.rows == 0) {

@@ -448,11 +448,11 @@ void ScriptTab::showFailure(const db::ScriptSummary& summary) {
     if (!failed || !summary.error.isError()) {
         return;
     }
+    const db::ScriptFailure* failure = summary.failure ? &*summary.failure : nullptr;
     QStringList lines;
-    if (summary.failure) {
+    if (failure != nullptr) {
         lines << tr("Line %1, statement %2")
-                     .arg(QLocale().toString(summary.failure->line),
-                          QLocale().toString(summary.failure->ordinal));
+                     .arg(QLocale().toString(failure->line), QLocale().toString(failure->ordinal));
     }
     lines << summary.error.toDisplayString();
     if (!summary.error.detail().isEmpty()) {
@@ -463,8 +463,8 @@ void ScriptTab::showFailure(const db::ScriptSummary& summary) {
     }
     m_failure->setText(lines.join(QLatin1Char('\n')));
     m_failure->show();
-    if (summary.failure && !summary.failure->statement.isEmpty()) {
-        m_statement->setPlainText(QString::fromUtf8(summary.failure->statement));
+    if (failure != nullptr && !failure->statement.isEmpty()) {
+        m_statement->setPlainText(QString::fromUtf8(failure->statement));
         m_statement->show();
     }
 }
@@ -499,24 +499,25 @@ QString ScriptTab::logText() const {
                  .arg(m_mode == db::ScriptMode::Commit ? tr("commit") : tr("check, rolled back"));
     lines << tr("Started: %1").arg(m_startedAt.toString(Qt::ISODate));
     if (m_summary) {
-        lines << tr("Outcome: %1").arg(outcomeText(*m_summary));
+        const db::ScriptSummary& summary = *m_summary;
+        lines << tr("Outcome: %1").arg(outcomeText(summary));
         lines << tr("Statements: sent %1, done %2")
-                     .arg(locale.toString(m_summary->sent), locale.toString(m_summary->done));
-        lines << tr("Elapsed: %1").arg(duration(m_summary->elapsed));
-        if (m_summary->error.isError()) {
-            lines << tr("Error: %1").arg(m_summary->error.toDisplayString());
-            if (!m_summary->error.detail().isEmpty()) {
-                lines << tr("Detail: %1").arg(m_summary->error.detail());
+                     .arg(locale.toString(summary.sent), locale.toString(summary.done));
+        lines << tr("Elapsed: %1").arg(duration(summary.elapsed));
+        if (summary.error.isError()) {
+            lines << tr("Error: %1").arg(summary.error.toDisplayString());
+            if (!summary.error.detail().isEmpty()) {
+                lines << tr("Detail: %1").arg(summary.error.detail());
             }
-            if (!m_summary->error.hint().isEmpty()) {
-                lines << tr("Hint: %1").arg(m_summary->error.hint());
+            if (!summary.error.hint().isEmpty()) {
+                lines << tr("Hint: %1").arg(summary.error.hint());
             }
         }
-        if (m_summary->failure) {
+        if (summary.failure) {
+            const db::ScriptFailure& failure = *summary.failure;
             lines << tr("Failed at line %1, statement %2:")
-                         .arg(locale.toString(m_summary->failure->line),
-                              locale.toString(m_summary->failure->ordinal));
-            lines << QString::fromUtf8(m_summary->failure->statement);
+                         .arg(locale.toString(failure.line), locale.toString(failure.ordinal));
+            lines << QString::fromUtf8(failure.statement);
         }
     }
     lines << QString() << tr("Log:");
