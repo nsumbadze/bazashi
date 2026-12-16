@@ -410,6 +410,10 @@ void ScriptSplitter::close(qsizetype index) {
         refuse(ScriptRefusal::Reason::TransactionControl, m_statementLine, *std::move(verb));
         return;
     }
+    if (std::optional<QByteArray> verb = ownTransactionVerb()) {
+        refuse(ScriptRefusal::Reason::NeedsOwnTransaction, m_statementLine, *std::move(verb));
+        return;
+    }
     m_ready.push_back(ScriptStatement{.text = std::exchange(m_current, QByteArray()),
                                       .firstLine = m_statementLine,
                                       .byteOffset = m_statementOffset,
@@ -545,6 +549,48 @@ std::optional<QByteArray> ScriptSplitter::transactionControlVerb() const {
         if (!toSavepoint) {
             return QByteArrayLiteral("ROLLBACK");
         }
+    }
+    return std::nullopt;
+}
+
+// Statements PostgreSQL refuses inside a transaction block, in the forms that
+// can be recognised from the leading words. A parenthesised option list moves
+// the words out of reach -- `REINDEX (VERBOSE) TABLE CONCURRENTLY t` is missed
+// -- and the server still refuses those when they are reached.
+std::optional<QByteArray> ScriptSplitter::ownTransactionVerb() const {
+    if (tokenIs(0, "VACUUM")) {
+        return QByteArrayLiteral("VACUUM");
+    }
+    if (tokenIs(0, "CREATE") &&
+        ((tokenIs(1, "INDEX") && tokenIs(2, "CONCURRENTLY")) ||
+         (tokenIs(1, "UNIQUE") && tokenIs(2, "INDEX") && tokenIs(3, "CONCURRENTLY")))) {
+        return QByteArrayLiteral("CREATE INDEX CONCURRENTLY");
+    }
+    if (tokenIs(0, "DROP") && tokenIs(1, "INDEX") && tokenIs(2, "CONCURRENTLY")) {
+        return QByteArrayLiteral("DROP INDEX CONCURRENTLY");
+    }
+    if (tokenIs(0, "REINDEX")) {
+        if (tokenIs(2, "CONCURRENTLY")) {
+            return QByteArrayLiteral("REINDEX CONCURRENTLY");
+        }
+        for (const char* scope : {"SCHEMA", "DATABASE", "SYSTEM"}) {
+            if (tokenIs(1, scope)) {
+                return QByteArrayLiteral("REINDEX ") + scope;
+            }
+        }
+    }
+    for (const char* verb : {"CREATE", "DROP"}) {
+        for (const char* object : {"DATABASE", "TABLESPACE"}) {
+            if (tokenIs(0, verb) && tokenIs(1, object)) {
+                return QByteArray(verb) + ' ' + object;
+            }
+        }
+    }
+    if (tokenIs(0, "ALTER") && tokenIs(1, "SYSTEM")) {
+        return QByteArrayLiteral("ALTER SYSTEM");
+    }
+    if (tokenIs(0, "DISCARD") && tokenIs(1, "ALL")) {
+        return QByteArrayLiteral("DISCARD ALL");
     }
     return std::nullopt;
 }
