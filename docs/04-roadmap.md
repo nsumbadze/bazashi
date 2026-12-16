@@ -73,9 +73,10 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
 * **done** — CSV import, all rows or none, with a column mapping
 * **done** — Whole-database dump and restore through `pg_dump` / `pg_restore` / `psql`
 * in progress — Run SQL file: a large file as one checked transaction, dry run by
-  default, statements pipelined. The streaming splitter exists (`core::sql::ScriptSplitter`:
-  chunked UTF-8 input, transaction control and psql meta-commands refused with their
-  line); the runner, its panel and the command do not yet
+  default, statements pipelined. The splitter and the check pass exist (transaction
+  control, psql meta-commands, statements that need their own transaction and NUL bytes
+  refused with their line), and so does the runner: `app::ScriptRun` on a session of its
+  own, through a libpq pipeline (ADR-0014). The panel and the command do not yet
 * not yet — Open an export in another application
 * not yet — Copy data between databases
 

@@ -275,6 +275,34 @@ as it writes. Export still obeys the shared live-memory limit and refuses to pub
 incomplete output. None of these limits promises that a write with `RETURNING` was
 rolled back; transaction status still comes from PostgreSQL.
 
+### Running a SQL file
+
+A file runs as **one transaction that bazashi owns**: it sends `BEGIN`, then every
+statement, then `ROLLBACK` for a dry run (the default) or `COMMIT` when every statement
+succeeded and Commit was chosen. The run stops at the first error; there is no
+continue-on-error. It runs on a session of its own, so the connection's tabs stay usable
+meanwhile (ADR-0014).
+
+The file is checked before anything is sent. A transaction-control statement, a psql
+backslash command, a statement that cannot run in a transaction (`VACUUM`,
+`CREATE INDEX CONCURRENTLY`, …), an unterminated quote or a NUL byte refuses the file and
+names the line. A file that changes between the check and the run is refused too.
+
+A run ends in exactly one of these, and the interface says which in these terms:
+
+| Outcome | Meaning |
+|---|---|
+| Checked, nothing saved | Every statement ran; the dry run rolled back |
+| Committed | Every statement ran and `COMMIT` was acknowledged |
+| Failed, nothing saved | A statement or `COMMIT` failed; the line and the statement are shown |
+| Cancelled, nothing saved | Stopped on request and rolled back |
+| Unknown | The connection went after `COMMIT` was sent; check the server |
+| Ended partway | The transaction ended inside the file; later statements may be saved |
+
+A read-only connection only checks: its writes would fail with 25006. Progress reads
+"sent 120k · done 118k" and the log collapses repeats ("INSERT ×4,210 · 84,944 rows").
+A `SELECT` inside the file keeps its first 1,000 rows, and only the newest 20 results.
+
 ## Production safety in the interface
 
 `Environment` is a property of a connection, not a preference buried in settings:

@@ -16,6 +16,26 @@ fails randomly gets disabled by the third person who sees it, and then it protec
 | Payload copies across the thread boundary | 0 | pointer identity between emitted and received chunk |
 | `QWidget`s per cell | 0 | widget count stays bounded while row count is large |
 
+### Run SQL file
+
+The fixture is generated at run time: 200,000 `INSERT`s of about 256 bytes, 47 MB.
+`tst_scriptcheckspeed` needs no database; `tst_scriptbudgets` runs against
+`BAZASHI_TEST_PG_DSN` and uses `psql -1 -f` as the reference when psql is installed.
+
+| Budget | Threshold | How it is measured |
+|---|---|---|
+| Check pass over the fixture | ≤ 300 ms (Release) | `tst_scriptcheckspeed` |
+| First statement sent, after the check | ≤ 100 ms | `start()` to the first progress report with `sent > 0`, connecting included |
+| GUI event-loop gap during the run | ≤ 50 ms | 5 ms heartbeat on the GUI thread |
+| Peak RSS delta during the run | ≤ 60 MB | `VmRSS`, sampled with the heartbeat |
+| Throughput on localhost | within 10% of `psql -1 -f` | same fixture, same table |
+| Throughput with 2 ms round trips | ≥ 5× `psql -1 -f` | 3,000 statements through an in-test TCP proxy adding 1 ms each way |
+| Cancel → rolled back | ≤ 500 ms | cancel during `pg_sleep(30)` to the run's end |
+
+Recorded so far, 2026-12-16, without a database: the check pass takes **71 ms** (89 ms
+counting statement kinds) in a Release build and 343 ms in Debug. The budgets that need a
+server have **not been measured yet**; they are not claimed as met until they have.
+
 ## Enforced result storage limits
 
 Ordinary executions stop at **1,000,000 rows or 128 MiB** of owned chunk storage.

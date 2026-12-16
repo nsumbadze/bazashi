@@ -19,3 +19,4 @@ about hard enough.
 | [0011](0011-versioned-local-state.md) | Versioned workspace and settings | Accepted |
 | [0012](0012-bounded-io-pool.md) | Bounded database I/O pool | Accepted |
 | [0013](0013-no-di-no-plugins.md) | No DI framework, no plugin system | Accepted |
+| [0014](0014-script-runs.md) | A script run gets a session of its own | Accepted, pending test confirmation |
