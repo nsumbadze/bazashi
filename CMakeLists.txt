@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.28)
 project(bazashi
     VERSION 0.1.0
     DESCRIPTION "A fast, keyboard-friendly desktop database client for Linux developers"
-    HOMEPAGE_URL "https://github.com/bazashi/bazashi"
+    HOMEPAGE_URL "https://github.com/nsumbadze/bazashi"
     LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
