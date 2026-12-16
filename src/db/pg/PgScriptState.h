@@ -84,6 +84,11 @@ struct PgScriptState {
     bool transactionEnded = false;
     bool cancelRequested = false;
     bool cancelDispatchPending = false;
+    /// When the last cancel was dispatched. A cancel that reaches the backend
+    /// between two pipeline windows -- idle, waiting for the client -- is
+    /// discarded by the server, so the next window would run in full; the
+    /// tick sends it again while statements are still in flight.
+    QElapsedTimer cancelSentAt;
 
     std::optional<Sent> endSent;
     bool commitConfirmed = false;

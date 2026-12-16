@@ -278,6 +278,8 @@ private:
     void scriptSelectRowMode();
     void scriptRequestServerCancel();
     void scriptEmitProgress();
+    /// The 100 ms tick: progress, and a repeated cancel when one is owed.
+    void scriptOnTick();
     void scriptFinish(bool connectionUsable);
     /// Never pass a reference into the run itself: it is destroyed mid-call.
     void scriptAbandon(const core::Error& error);

@@ -10,6 +10,7 @@
 
 #include <QThread>
 
+#include <algorithm>
 #include <utility>
 
 #include "db/pg/PgError.h"
@@ -31,6 +32,8 @@ constexpr std::size_t kInputLowWater = std::size_t{2} * 1024U * 1024U;
 /// cancel, a progress tick and the other sessions on this thread all get a
 /// turn.
 constexpr int kMaxResultsPerActivation = 2000;
+/// How long a cancel is given before it is sent again; see scriptOnTick.
+constexpr qint64 kCancelRepeatMs = 250;
 
 const char* commandStatus(const PGresult* result) {
     return PQcmdStatus(const_cast<PGresult*>(result));
@@ -184,9 +187,30 @@ void PgSession::scriptRequestServerCancel() {
         return;
     }
     m_script->cancelDispatchPending = true;
+    m_script->cancelSentAt.start();
     m_cancelDeadline.start();
     setState(State::Cancelling);
     dispatchCancel();
+}
+
+void PgSession::scriptOnTick() {
+    scriptEmitProgress();
+    if (!m_script) {
+        return;
+    }
+    // One cancel is not enough. PostgreSQL acts on a cancel only while the
+    // backend is executing; one that arrives while it waits for the next
+    // pipeline window is dropped, and that window -- already sent -- then runs
+    // to the end. Seen on CI: a pg_sleep(30) behind five INSERTs ran its full
+    // thirty seconds. Repeating is harmless: an idle backend ignores it.
+    const PgScriptState& run = *m_script;
+    const bool statementsInFlight = std::ranges::any_of(
+        run.inFlight, [](const auto& item) { return item.kind == PgScriptState::Sent::Statement; });
+    if (run.cancelRequested && run.phase == PgScriptState::Phase::Running &&
+        !run.cancelDispatchPending && statementsInFlight && run.cancelSentAt.isValid() &&
+        run.cancelSentAt.elapsed() >= kCancelRepeatMs) {
+        scriptRequestServerCancel();
+    }
 }
 
 // --- the pump --------------------------------------------------------------
