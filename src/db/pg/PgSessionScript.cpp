@@ -10,6 +10,7 @@
 
 #include <QThread>
 
+#include <algorithm>
 #include <utility>
 
 #include "db/pg/PgError.h"
@@ -31,6 +32,8 @@ constexpr std::size_t kInputLowWater = std::size_t{2} * 1024U * 1024U;
 /// cancel, a progress tick and the other sessions on this thread all get a
 /// turn.
 constexpr int kMaxResultsPerActivation = 2000;
+/// How long a cancel is given before it is sent again; see scriptOnTick.
+constexpr qint64 kCancelRepeatMs = 250;
 
 const char* commandStatus(const PGresult* result) {
     return PQcmdStatus(const_cast<PGresult*>(result));
@@ -184,9 +187,30 @@ void PgSession::scriptRequestServerCancel() {
         return;
     }
     m_script->cancelDispatchPending = true;
+    m_script->cancelSentAt.start();
     m_cancelDeadline.start();
     setState(State::Cancelling);
     dispatchCancel();
+}
+
+void PgSession::scriptOnTick() {
+    scriptEmitProgress();
+    if (!m_script) {
+        return;
+    }
+    // One cancel is not enough. PostgreSQL acts on a cancel only while the
+    // backend is executing; one that arrives while it waits for the next
+    // pipeline window is dropped, and that window -- already sent -- then runs
+    // to the end. Seen on CI: a pg_sleep(30) behind five INSERTs ran its full
+    // thirty seconds. Repeating is harmless: an idle backend ignores it.
+    const PgScriptState& run = *m_script;
+    const bool statementsInFlight = std::ranges::any_of(
+        run.inFlight, [](const auto& item) { return item.kind == PgScriptState::Sent::Statement; });
+    if (run.cancelRequested && run.phase == PgScriptState::Phase::Running &&
+        !run.cancelDispatchPending && statementsInFlight && run.cancelSentAt.isValid() &&
+        run.cancelSentAt.elapsed() >= kCancelRepeatMs) {
+        scriptRequestServerCancel();
+    }
 }
 
 // --- the pump --------------------------------------------------------------
@@ -427,10 +451,11 @@ void PgSession::scriptMaybeEnd() {
     const bool commit = run.request.mode == ScriptMode::Commit && !run.error.isError() &&
                         !run.cancelRequested && transaction == PQTRANS_INTRANS;
     run.phase = PgScriptState::Phase::Ending;
-    run.endSent = commit ? Sent::Commit : Sent::Rollback;
+    const Sent ending = commit ? Sent::Commit : Sent::Rollback;
+    run.endSent = ending;
     setState(State::ReadingResults);
     if (!scriptSend(commit ? QByteArrayLiteral("COMMIT") : QByteArrayLiteral("ROLLBACK"),
-                    static_cast<int>(*run.endSent))) {
+                    static_cast<int>(ending))) {
         return;
     }
     (void)scriptSync();
@@ -552,17 +577,20 @@ void PgSession::scriptOnResult(PgResultPtr result) {
 void PgSession::scriptCollectRows(const core::sql::ScriptStatement& statement,
                                   const PGresult* result) {
     PgScriptState& run = *m_script;
-    if (!run.current) {
-        run.current.emplace();
-        run.current->ordinal = statement.ordinal;
-        run.current->line = statement.firstLine;
-        run.current->columns = columnsOf(result);
+    // Bound once and never re-read: clang-tidy 18's optional-access analysis
+    // loses track of an optional across a branch, where newer versions do not.
+    const bool first = !run.current.has_value();
+    db::ScriptResult& current = first ? run.current.emplace() : *run.current;
+    if (first) {
+        current.ordinal = statement.ordinal;
+        current.line = statement.firstLine;
+        current.columns = columnsOf(result);
         run.accounting = {};
         run.rowsSeen = 0;
     }
     const int rows = PQntuples(result);
     run.rowsSeen += static_cast<quint64>(rows);
-    if (run.current->truncated || rows == 0) {
+    if (current.truncated || rows == 0) {
         return;
     }
 
@@ -575,13 +603,13 @@ void PgSession::scriptCollectRows(const core::sql::ScriptStatement& statement,
         if (converted.chunk) {
             run.accounting.rowsDelivered += static_cast<quint64>(converted.rows);
             run.accounting.bytesDelivered += converted.storageBytes;
-            run.current->rowsKept += static_cast<quint64>(converted.rows);
-            run.current->chunks.push_back(std::move(converted.chunk));
+            current.rowsKept += static_cast<quint64>(converted.rows);
+            current.chunks.push_back(std::move(converted.chunk));
         }
         if (!converted.limitReason.isEmpty()) {
             // The rest of this statement's rows are read and dropped. They
             // cannot be skipped: the server has already sent them.
-            run.current->truncated = true;
+            current.truncated = true;
             return;
         }
         if (converted.rows == 0) {

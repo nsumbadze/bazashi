@@ -83,7 +83,7 @@ PgSession::PgSession(QObject* parent, std::shared_ptr<ResultMemoryBudget> memory
         }
     });
     m_scriptTick.setInterval(100);
-    connect(&m_scriptTick, &QTimer::timeout, this, &PgSession::scriptEmitProgress);
+    connect(&m_scriptTick, &QTimer::timeout, this, &PgSession::scriptOnTick);
 }
 
 PgSession::~PgSession() {

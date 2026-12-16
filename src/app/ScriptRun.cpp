@@ -93,8 +93,11 @@ void ScriptReader::onWantsInput(quint64 runId) {
             batchBytes += statement->text.size();
             batch.push_back(*std::move(statement));
         }
-        if (m_splitter.refusal()) {
-            fail(core::sql::refusalError(*m_splitter.refusal()));
+        // Read through one reference: clang-tidy 18 cannot tell that two calls
+        // to refusal() return the same optional.
+        if (const std::optional<core::sql::ScriptRefusal>& refusal = m_splitter.refusal();
+            refusal) {
+            fail(core::sql::refusalError(*refusal));
             return;
         }
     }
