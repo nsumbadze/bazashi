@@ -352,8 +352,14 @@ jobs:
           test -f "stage/usr/share/icons/hicolor/scalable/apps/$icon.svg"
 
   tidy:
-    name: clang-tidy
+    name: clang-tidy (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
+    # One runner took over ten minutes. tools/tidy.sh splits the sorted file
+    # list round-robin, so every file lands in exactly one shard.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
@@ -364,4 +370,6 @@ jobs:
       - name: Configure
         run: cmake --preset dev
       - name: Run clang-tidy
+        env:
+          BAZASHI_TIDY_SHARD: ${{ matrix.shard }}/4
         run: ./tools/tidy.sh
