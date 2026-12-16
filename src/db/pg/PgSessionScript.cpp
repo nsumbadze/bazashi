@@ -380,6 +380,12 @@ void PgSession::scriptSendMore() {
         }
     }
 
+    // The first statement is reported at once rather than at the next tick:
+    // "it has started" is the one update nobody should wait for.
+    if (run.reportedSent <= 0 && run.sent > 0) {
+        scriptEmitProgress();
+    }
+
     // A partial window goes as soon as there is nothing queued to fill it. The
     // server sends nothing back before a sync, so holding it would stall the
     // run whenever the reader is a moment behind.
