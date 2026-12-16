@@ -10,9 +10,13 @@
 set(BAZASHI_APP_NAME          "${PROJECT_NAME}"        CACHE STRING "Executable and target name")
 set(BAZASHI_DISPLAY_NAME      "Bazashi"                CACHE STRING "Name shown to users")
 set(BAZASHI_ORGANIZATION      "bazashi"                CACHE STRING "QCoreApplication organization")
-set(BAZASHI_ORG_DOMAIN        "bazashi.dev"            CACHE STRING "Reverse-DNS domain")
-set(BAZASHI_APP_ID            "dev.bazashi.Bazashi"    CACHE STRING "Desktop/AppStream application id")
-set(BAZASHI_SECRET_SCHEMA     "dev.bazashi.Connection" CACHE STRING "libsecret schema name")
+# The identifiers live under io.github.nsumbadze because the project owns no
+# domain: GitHub grants each account its github.io name, and Flathub accepts
+# ids derived from it. Changing BAZASHI_SECRET_SCHEMA strands passwords saved
+# under the old one; changing BAZASHI_APP_ID renames the desktop file.
+set(BAZASHI_ORG_DOMAIN        "nsumbadze.github.io"                CACHE STRING "Organization domain")
+set(BAZASHI_APP_ID            "io.github.nsumbadze.Bazashi"        CACHE STRING "Desktop/AppStream application id")
+set(BAZASHI_SECRET_SCHEMA     "io.github.nsumbadze.Bazashi.Connection" CACHE STRING "libsecret schema name")
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/branding.h.in"
