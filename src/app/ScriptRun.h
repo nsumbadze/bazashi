@@ -122,10 +122,18 @@ public:
     void check(bool countKinds);
 
     /// Opens the session and runs the checked file. `tuning` carries window
-    /// sizes and result caps; its runId and mode are replaced.
+    /// sizes and result caps; its runId and mode are replaced. Allowed again
+    /// after a run finishes -- a dry run, then Commit -- as long as the file
+    /// still matches what was checked.
     void start(db::ScriptMode mode,
                const QString& password,
                db::ScriptRunRequest tuning = db::ScriptRunRequest());
+
+    /// Where the next start() connects. The panel checks a file before the
+    /// connection has to be open, and a tunnel's local port changes when it is
+    /// reopened, so the target is taken at the last moment. Ignored while a
+    /// run is connecting or running.
+    void setTarget(db::ConnectionConfig target);
 
     /// Stops a check, or a run -- which then rolls back. Too late once COMMIT
     /// has been sent; the run then finishes with whatever COMMIT said.
@@ -152,6 +160,9 @@ private:
     Stage m_stage = Stage::Idle;
 
     core::sql::ScriptCheck m_check;
+    /// Set only by a check that passed. Not m_check.ok(): a check that never
+    /// ran is "ok" too, having found nothing.
+    bool m_checkPassed = false;
     ScriptFileStamp m_stamp;
     std::atomic<bool> m_cancelCheck{false};
     std::unique_ptr<QThread> m_checkThread;

@@ -157,6 +157,7 @@ void ScriptRun::check(bool countKinds) {
         return;
     }
     m_stage = Stage::Checking;
+    m_checkPassed = false;
     m_cancelCheck = false;
     m_stamp = ScriptFileStamp::of(m_path);
 
@@ -209,12 +210,14 @@ void ScriptRun::onChecked(core::sql::ScriptCheck result) {
         result.readError = QStringLiteral("The file changed while it was being checked.");
     }
     m_check = std::move(result);
-    m_stage = m_check.ok() ? Stage::Checked : Stage::Refused;
+    m_checkPassed = m_check.ok();
+    m_stage = m_checkPassed ? Stage::Checked : Stage::Refused;
     emit checked(m_check);
 }
 
 void ScriptRun::start(db::ScriptMode mode, const QString& password, db::ScriptRunRequest tuning) {
-    if (m_stage != Stage::Checked) {
+    const bool ready = m_checkPassed && (m_stage == Stage::Checked || m_stage == Stage::Finished);
+    if (!ready) {
         finishWithoutRunning(core::Error(core::ErrorKind::Internal,
                                          QStringLiteral("The file has not passed a check."))
                                  .withNextAction(QStringLiteral("Check it, then run it.")),
@@ -297,6 +300,13 @@ void ScriptRun::start(db::ScriptMode mode, const QString& password, db::ScriptRu
         session,
         [session, target, password] { session->open(target, password); },
         Qt::QueuedConnection);
+}
+
+void ScriptRun::setTarget(db::ConnectionConfig target) {
+    if (m_stage == Stage::Connecting || m_stage == Stage::Running) {
+        return;
+    }
+    m_target = std::move(target);
 }
 
 void ScriptRun::cancel() {
