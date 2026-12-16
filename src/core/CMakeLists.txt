@@ -13,6 +13,7 @@ add_library(bazashi_core STATIC
     sql/ExplainPlan.cpp
     sql/Formatter.cpp
     sql/Redact.cpp
+    sql/ScriptSplitter.cpp
     sql/Splitter.cpp
     Error.cpp
 )

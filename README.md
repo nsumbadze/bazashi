@@ -1,6 +1,17 @@
-# bazashi
+<p align="center">
+  <img src="packaging/icons/application.svg" width="96" height="96" alt="">
+</p>
 
-A fast, keyboard-friendly desktop database client for Linux developers.
+<h1 align="center">bazashi</h1>
+
+<p align="center">A fast, keyboard-friendly desktop database client for Linux developers.</p>
+
+<!-- Screenshot: add docs/images/main-window.png (made-up demo data only: no real
+     hosts, connection names or rows) and uncomment.
+<p align="center">
+  <img src="docs/images/main-window.png" alt="bazashi with a schema tree, a SQL editor and a result grid">
+</p>
+-->
 
 Native C++20 / Qt 6 Widgets. Not Electron, not a browser app, not a terminal UI.
 PostgreSQL first, through `libpq` directly.
@@ -15,6 +26,36 @@ PostgreSQL first, through `libpq` directly.
 * DataGrip's useful power, without the weight, cost, or clutter.
 * Omarchy's polish: automatic theme integration, keyboard-first, fast.
 * A real desktop application for daily developer database work.
+
+## Features
+
+| | |
+|---|---|
+| Run the statement under the cursor, or the selection | `Ctrl+Return` |
+| Cancel the running query on the server | `Esc` |
+| Find any command | `Ctrl+Shift+P` |
+| Schema-aware completion: tables, columns, aliases | `Ctrl+Space` |
+| EXPLAIN, and EXPLAIN ANALYZE with per-node timing | `Ctrl+Shift+X`, `Ctrl+Alt+X` |
+| Browse a table with server-side filters, sorting and paging | `Ctrl+B` |
+| Edit cells; changes are applied together in one transaction | |
+| Follow foreign keys from a cell | |
+| Export to CSV, JSON or SQL; import CSV, all rows or none | `Ctrl+Shift+E`, `Ctrl+I` |
+| Dump and restore through `pg_dump` / `pg_restore` | `Ctrl+Shift+D` |
+| Query history, redacted, and possible to turn off | `Ctrl+H` |
+| SSH tunnels with host keys always checked | |
+| Production connections: red accent, confirmations, read-only by default | |
+
+`F1` lists every shortcut. Each one is also a palette entry.
+
+## Install
+
+There are no packages yet. Build from source, as described below. An Arch package
+is planned; see the [roadmap](docs/04-roadmap.md).
+
+bazashi runs on Linux. It is developed and tested on Arch Linux under Hyprland
+(Wayland), and follows the Omarchy theme when there is one. It ships its own light
+and dark themes, so Omarchy is not required. Other desktops should work but have
+not been tested yet.
 
 ## What it is not
 
@@ -68,7 +109,22 @@ Full setup instructions for Arch/Omarchy: [`docs/06-development.md`](docs/06-dev
 | [Performance budgets](docs/07-performance-budgets.md) | the numbers we hold ourselves to |
 | [Decision records](docs/adr/) | why the architecture is the way it is |
 
+## Contributing
+
+Bug reports and pull requests are welcome. Before opening a pull request, run:
+
+```sh
+tools/check.sh    # every gate CI runs, and it names whatever it skipped
+```
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
+`type(scope): subject`. [AGENTS.md](AGENTS.md) holds the project's rules: layering,
+threading and safety. Several of them exist because breaking them causes bugs
+nobody can see. Read it before changing anything significant.
+
 ## License
+
+Copyright © 2026 The bazashi contributors.
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 

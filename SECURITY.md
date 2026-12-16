@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-The latest release and the current `master`. There are no long-term support
-branches: a fix lands on `master` and in the next release, and nothing else is
+The latest release and the current `main`. There are no long-term support
+branches: a fix lands on `main` and in the next release, and nothing else is
 maintained.
 
 ## Reporting a vulnerability
