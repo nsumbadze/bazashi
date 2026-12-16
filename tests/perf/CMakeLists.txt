@@ -23,3 +23,13 @@ bazashi_add_test(NAME tst_catalogspeed LABEL perf
     SOURCES tst_catalogspeed.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 set_property(TEST tst_catalogspeed APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+bazashi_add_test(NAME tst_scriptbudgets LABEL perf
+    SOURCES tst_scriptbudgets.cpp ../integration/PgSessionHarness.cpp
+            ../integration/PgTestFixture.cpp
+    LIBS bazashi_app bazashi_db bazashi_core Qt6::Network)
+target_include_directories(tst_scriptbudgets PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../integration")
+
+bazashi_add_test(NAME tst_scriptcheckspeed LABEL perf
+    SOURCES tst_scriptcheckspeed.cpp
+    LIBS bazashi_core)
