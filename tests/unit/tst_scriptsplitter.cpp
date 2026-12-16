@@ -224,6 +224,8 @@ private slots:
     void anOversizedStatementOutsideAQuoteIsRefused();
     void aStatementJustUnderTheLimitIsAccepted();
 
+    void errorPositionsNameTheFileLine_data();
+    void errorPositionsNameTheFileLine();
     void memoryStaysBoundedByOneStatement();
 };
 
@@ -626,6 +628,34 @@ void TestScriptSplitter::aStatementJustUnderTheLimitIsAccepted() {
     splitter.finish();
     QVERIFY(!splitter.refusal().has_value());
     QCOMPARE(splitter.next()->text, statement);
+}
+
+void TestScriptSplitter::errorPositionsNameTheFileLine_data() {
+    QTest::addColumn<QByteArray>("text");
+    QTest::addColumn<int>("position");
+    QTest::addColumn<qint64>("line");
+
+    // The statement starts on line 10 of the file.
+    const QByteArray three = "INSERT INTO t\nVALUES (1),\n       (oops)";
+    QTest::newRow("no position") << three << 0 << qint64{10};
+    QTest::newRow("first line") << three << 8 << qint64{10};
+    QTest::newRow("second line") << three << 15 << qint64{11};
+    QTest::newRow("third line") << three << 35 << qint64{12};
+    QTest::newRow("past the end") << three << 999 << qint64{12};
+
+    // "ä€😀" is 9 bytes but 3 characters. The `x` is character 16; byte 16
+    // is inside the emoji, so counting bytes would put it on the first line.
+    const QByteArray wide = "SELECT 'ä€😀'\n, x";
+    QTest::newRow("after multibyte characters") << wide << 16 << qint64{11};
+    QTest::newRow("on the multibyte line") << wide << 10 << qint64{10};
+}
+
+void TestScriptSplitter::errorPositionsNameTheFileLine() {
+    QFETCH(QByteArray, text);
+    QFETCH(int, position);
+    QFETCH(qint64, line);
+    const ScriptStatement statement{.text = text, .firstLine = 10, .byteOffset = 0, .ordinal = 1};
+    QCOMPARE(lineOfPosition(statement, position), line);
 }
 
 void TestScriptSplitter::memoryStaysBoundedByOneStatement() {

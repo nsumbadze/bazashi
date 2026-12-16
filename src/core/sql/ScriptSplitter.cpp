@@ -46,6 +46,23 @@ constexpr unsigned char upper(unsigned char c) {
 
 } // namespace
 
+qint64 lineOfPosition(const ScriptStatement& statement, int characterPosition) {
+    qint64 line = statement.firstLine;
+    int characters = 0;
+    const qsizetype size = statement.text.size();
+    for (qsizetype i = 0; i < size; ++i) {
+        const auto byte = static_cast<unsigned char>(statement.text.at(i));
+        // A continuation byte belongs to the character already counted.
+        if ((byte & 0xC0U) != 0x80U && ++characters >= characterPosition) {
+            break;
+        }
+        if (byte == '\n') {
+            ++line;
+        }
+    }
+    return line;
+}
+
 void ScriptSplitter::feed(QByteArrayView bytes) {
     if (m_finished || m_refusal) {
         return;

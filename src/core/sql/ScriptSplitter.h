@@ -26,6 +26,14 @@ struct ScriptStatement {
     qint64 ordinal = 0;
 };
 
+/// The file line a server error points at.
+///
+/// PostgreSQL reports a 1-based position counted in *characters* of the
+/// statement it was sent, not bytes, so a multibyte character before the error
+/// counts once. A position of zero means the server gave none, and names the
+/// statement's first line; one past the end names its last.
+[[nodiscard]] qint64 lineOfPosition(const ScriptStatement& statement, int characterPosition);
+
 /// Why a file cannot be run. A refusal always names a line.
 struct ScriptRefusal {
     enum class Reason : std::uint8_t {
