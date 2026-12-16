@@ -283,6 +283,14 @@ succeeded and Commit was chosen. The run stops at the first error; there is no
 continue-on-error. It runs on a session of its own, so the connection's tabs stay usable
 meanwhile (ADR-0014).
 
+"Run SQL file…" (palette) opens the file in a tab of its own and checks it at once. The
+primary button is **Run as check**; **Commit** is beside it, and on a production
+connection it asks once, listing what the file contains by kind and how many `UPDATE` or
+`DELETE` statements have no `WHERE`. A check asks nothing: it saves nothing. Esc cancels a
+run, and closing a running tab asks first, because it rolls the run back. **Save log**
+writes the outcome, the failing statement and the collapsed log owner-only, through
+`QSaveFile`: a log quotes statements, values and all.
+
 The file is checked before anything is sent. A transaction-control statement, a psql
 backslash command, a statement that cannot run in a transaction (`VACUUM`,
 `CREATE INDEX CONCURRENTLY`, …), an unterminated quote or a NUL byte refuses the file and
