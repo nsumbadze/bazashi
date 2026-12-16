@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/ScriptTab.h"
+
+#include <QCoreApplication>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListView>
+#include <QLocale>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QScrollBar>
+#include <QSplitter>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+#include <chrono>
+
+#include "app/Connection.h"
+#include "app/ScriptRun.h"
+#include "core/sql/Classifier.h"
+#include "ui/PlainText.h"
+#include "ui/ResultGrid.h"
+#include "ui/ResultTableModel.h"
+#include "ui/ScriptLogModel.h"
+
+namespace bazashi::ui {
+
+namespace {
+
+/// "120k", the way the progress line reads: the exact number changes too
+/// fast to be read, and the brief's "sent 120k · done 118k" is the shape.
+QString compact(qint64 value) {
+    const QLocale locale;
+    if (value < 10'000) {
+        return locale.toString(value);
+    }
+    if (value < 1'000'000) {
+        return QStringLiteral("%1k").arg(locale.toString(value / 1000));
+    }
+    return QStringLiteral("%1M").arg(
+        locale.toString(static_cast<double>(value) / 1'000'000.0, 'f', 1));
+}
+
+QString duration(std::chrono::microseconds elapsed) {
+    const QLocale locale;
+    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+    if (milliseconds.count() < 1000) {
+        return QCoreApplication::translate("bazashi::ui::ScriptTab", "%1 ms")
+            .arg(locale.toString(static_cast<qint64>(milliseconds.count())));
+    }
+    return QCoreApplication::translate("bazashi::ui::ScriptTab", "%1 s")
+        .arg(locale.toString(static_cast<double>(milliseconds.count()) / 1000.0, 'f', 1));
+}
+
+/// The kinds a production confirmation lists, in the order worth reading:
+/// what destroys first.
+struct KindName {
+    core::sql::StatementKind kind;
+    const char* name;
+};
+constexpr KindName kKindNames[] = {
+    {.kind = core::sql::StatementKind::Destructive,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "drop or truncate")},
+    {.kind = core::sql::StatementKind::Unknown,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "not recognised")},
+    {.kind = core::sql::StatementKind::Permission,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "permission")},
+    {.kind = core::sql::StatementKind::Structure,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "structure")},
+    {.kind = core::sql::StatementKind::Write,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "write")},
+    {.kind = core::sql::StatementKind::Utility,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "utility")},
+    {.kind = core::sql::StatementKind::Session,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "session")},
+    {.kind = core::sql::StatementKind::Read,
+     .name = QT_TRANSLATE_NOOP("bazashi::ui::ScriptTab", "read")},
+};
+
+} // namespace
+
+ScriptTab::ScriptTab(app::Connection* connection,
+                     QString path,
+                     PasswordRequest passwords,
+                     QWidget* parent)
+    : QWidget(parent),
+      m_connection(connection),
+      m_path(std::move(path)),
+      m_passwords(std::move(passwords)) {
+    m_confirm = [this](const QString& text) {
+        return QMessageBox::question(this,
+                                     tr("Commit to production?"),
+                                     text,
+                                     QMessageBox::Yes | QMessageBox::No,
+                                     QMessageBox::No) == QMessageBox::Yes;
+    };
+
+    m_file = new QLabel(QFileInfo(m_path).fileName(), this);
+    makePlain(m_file);
+    m_file->setToolTip(escapeForTooltip(m_path));
+    m_file->setObjectName(QStringLiteral("scriptFile"));
+    m_status = new QLabel(this);
+    makePlain(m_status);
+    m_status->setObjectName(QStringLiteral("scriptStatus"));
+    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_progress = new QProgressBar(this);
+    m_progress->setTextVisible(false);
+    m_progress->setMaximumHeight(4);
+
+    m_recheck = new QPushButton(tr("Check again"), this);
+    m_runCheck = new QPushButton(tr("Run as check"), this);
+    m_runCheck->setToolTip(tr("Runs every statement, then rolls back. Nothing is saved."));
+    m_runCheck->setProperty("primary", true);
+    m_commit = new QPushButton(tr("Commit"), this);
+    m_cancel = new QPushButton(tr("Cancel"), this);
+    m_save = new QPushButton(tr("Save log…"), this);
+    m_recheck->setObjectName(QStringLiteral("scriptRecheck"));
+    m_runCheck->setObjectName(QStringLiteral("scriptRunCheck"));
+    m_commit->setObjectName(QStringLiteral("scriptCommit"));
+    m_cancel->setObjectName(QStringLiteral("scriptCancel"));
+    m_save->setObjectName(QStringLiteral("scriptSave"));
+    for (QPushButton* button : {m_recheck, m_commit, m_cancel, m_save}) {
+        button->setAutoDefault(false);
+    }
+
+    auto* top = new QHBoxLayout;
+    top->setContentsMargins(12, 8, 12, 4);
+    top->addWidget(m_file);
+    top->addSpacing(12);
+    top->addWidget(m_status, 1);
+    top->addWidget(m_recheck);
+    top->addWidget(m_save);
+    top->addWidget(m_cancel);
+    top->addWidget(m_commit);
+    top->addWidget(m_runCheck);
+
+    m_log = new ScriptLogModel(this);
+    m_logView = new QListView(this);
+    m_logView->setModel(m_log);
+    m_logView->setUniformItemSizes(true);
+    m_logView->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_logView->setObjectName(QStringLiteral("scriptLog"));
+
+    m_failure = new QLabel(this);
+    makePlain(m_failure);
+    m_failure->setWordWrap(true);
+    m_failure->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_failure->setObjectName(QStringLiteral("scriptFailure"));
+    m_failure->hide();
+    m_statement = new QPlainTextEdit(this);
+    m_statement->setReadOnly(true);
+    m_statement->setObjectName(QStringLiteral("scriptStatement"));
+    m_statement->hide();
+
+    auto* logSide = new QWidget(this);
+    auto* logLayout = new QVBoxLayout(logSide);
+    logLayout->setContentsMargins(0, 0, 0, 0);
+    logLayout->setSpacing(0);
+    logLayout->addWidget(m_logView, 3);
+    logLayout->addWidget(m_failure);
+    logLayout->addWidget(m_statement, 1);
+
+    m_results = new QTabWidget(this);
+    m_results->setDocumentMode(true);
+    m_results->hide();
+
+    auto* splitter = new QSplitter(Qt::Vertical, this);
+    splitter->addWidget(logSide);
+    splitter->addWidget(m_results);
+    splitter->setChildrenCollapsible(false);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addLayout(top);
+    layout->addWidget(m_progress);
+    layout->addWidget(splitter, 1);
+
+    connect(m_recheck, &QPushButton::clicked, this, &ScriptTab::recheck);
+    connect(m_runCheck, &QPushButton::clicked, this, &ScriptTab::runAsCheck);
+    connect(m_commit, &QPushButton::clicked, this, &ScriptTab::commit);
+    connect(m_cancel, &QPushButton::clicked, this, &ScriptTab::cancel);
+    connect(m_save, &QPushButton::clicked, this, &ScriptTab::saveLog);
+
+    db::ConnectionConfig target =
+        m_connection != nullptr ? m_connection->config() : db::ConnectionConfig();
+    m_run = std::make_unique<app::ScriptRun>(m_path, std::move(target));
+    connect(m_run.get(), &app::ScriptRun::checkProgress, this, &ScriptTab::onCheckProgress);
+    connect(m_run.get(), &app::ScriptRun::checked, this, &ScriptTab::onChecked);
+    connect(
+        m_run.get(), &app::ScriptRun::started, this, [this] { setStatus(tr("sent 0 · done 0")); });
+    connect(m_run.get(), &app::ScriptRun::progress, this, &ScriptTab::onProgress);
+    connect(m_run.get(), &app::ScriptRun::finished, this, &ScriptTab::onFinished);
+
+    recheck();
+}
+
+// Out of line: app::ScriptRun is incomplete in the header. Destroying it rolls
+// back a run still in flight, by closing its session.
+ScriptTab::~ScriptTab() = default;
+
+bool ScriptTab::isRunning() const noexcept {
+    return m_running;
+}
+
+QString ScriptTab::statusText() const {
+    return m_status->text();
+}
+
+bool ScriptTab::isProduction() const {
+    return m_connection != nullptr &&
+           m_connection->config().environment == db::Environment::Production;
+}
+
+void ScriptTab::recheck() {
+    if (m_running || m_checking) {
+        return;
+    }
+    m_checking = true;
+    m_checkPassed = false;
+    m_summary.reset();
+    m_progress->setRange(0, 0);
+    m_progress->show();
+    setStatus(tr("Checking…"));
+    updateButtons();
+    // Kinds are counted every time: a check is a fraction of a second even for
+    // a large file, and the production confirmation needs them.
+    m_run->check(true);
+}
+
+void ScriptTab::onCheckProgress(qint64 bytesRead, qint64 totalBytes) {
+    if (totalBytes <= 0) {
+        return;
+    }
+    // The bar works in thousandths: a file over 2 GiB does not fit an int.
+    m_progress->setRange(0, 1000);
+    m_progress->setValue(static_cast<int>(bytesRead * 1000 / totalBytes));
+    setStatus(
+        tr("Checking… %1 of %2")
+            .arg(QLocale().formattedDataSize(bytesRead), QLocale().formattedDataSize(totalBytes)));
+}
+
+void ScriptTab::onChecked(const core::sql::ScriptCheck& check) {
+    m_checking = false;
+    m_check = check;
+    m_checkPassed = check.ok();
+    m_progress->hide();
+    if (check.cancelled) {
+        setStatus(tr("Check stopped."));
+    } else if (!check.readError.isEmpty()) {
+        setStatus(tr("The file could not be read: %1").arg(check.readError));
+    } else if (check.refusal) {
+        setStatus(core::sql::refusalError(*check.refusal).message());
+    } else {
+        const QString statements =
+            check.statements == 1 ? tr("1 statement")
+                                  : tr("%1 statements").arg(QLocale().toString(check.statements));
+        setStatus(tr("%1 · %2 · checked, ready to run")
+                      .arg(statements, QLocale().formattedDataSize(check.bytes)));
+    }
+    updateButtons();
+}
+
+void ScriptTab::runAsCheck() {
+    start(db::ScriptMode::DryRun);
+}
+
+void ScriptTab::commit() {
+    if (isProduction() && !m_confirm(productionConfirmationText())) {
+        return;
+    }
+    start(db::ScriptMode::Commit);
+}
+
+QString ScriptTab::productionConfirmationText() const {
+    const QLocale locale;
+    QStringList parts;
+    for (const KindName& entry : kKindNames) {
+        const qint64 count = m_check.count(entry.kind);
+        if (count > 0) {
+            parts << QStringLiteral("%1 %2").arg(
+                locale.toString(count),
+                QCoreApplication::translate("bazashi::ui::ScriptTab", entry.name));
+        }
+    }
+    QString text = tr("%1 commits to %2 on %3, a production connection.")
+                       .arg(QFileInfo(m_path).fileName(),
+                            m_connection->config().database,
+                            m_connection->config().displayTarget());
+    text += QStringLiteral("\n\n") + tr("Statements: %1.").arg(parts.join(QStringLiteral(", ")));
+    if (m_check.unqualifiedWrites > 0) {
+        text += QStringLiteral("\n") + tr("%1 UPDATE or DELETE without a WHERE clause.")
+                                           .arg(locale.toString(m_check.unqualifiedWrites));
+    }
+    text += QStringLiteral("\n\n") +
+            tr("It runs as one transaction and commits only if every statement succeeds.");
+    return text;
+}
+
+void ScriptTab::start(db::ScriptMode mode) {
+    if (m_running || m_checking || !m_checkPassed || m_connection == nullptr) {
+        return;
+    }
+    if (mode == db::ScriptMode::Commit && m_connection->config().readOnly) {
+        return;
+    }
+    const std::optional<db::ConnectionConfig> target = m_connection->sessionTarget();
+    if (!target) {
+        setStatus(tr("Open the connection first: the run connects the same way."));
+        return;
+    }
+
+    m_mode = mode;
+    m_running = true;
+    m_summary.reset();
+    m_startedAt = QDateTime::currentDateTime();
+    m_log->clear();
+    m_failure->hide();
+    m_statement->hide();
+    m_statement->clear();
+    while (m_results->count() > 0) {
+        QWidget* page = m_results->widget(0);
+        m_results->removeTab(0);
+        delete page;
+    }
+    m_results->hide();
+    m_progress->setRange(0, 0);
+    m_progress->show();
+    setStatus(tr("Connecting…"));
+    updateButtons();
+    emit runningChanged(true);
+
+    m_run->setTarget(*target);
+    m_passwords(m_connection->config(), this, [this, mode](const QString& password) {
+        if (m_running && !m_summary) {
+            m_run->start(mode, password);
+        }
+    });
+}
+
+void ScriptTab::cancel() {
+    if (m_checking) {
+        m_run->cancel();
+        return;
+    }
+    if (m_running) {
+        setStatus(tr("Cancelling…"));
+        m_run->cancel();
+    }
+}
+
+void ScriptTab::onProgress(const db::ScriptProgress& progress) {
+    if (m_check.statements > 0) {
+        m_progress->setRange(0, 1000);
+        m_progress->setValue(static_cast<int>(qMin<qint64>(progress.done, m_check.statements) *
+                                              1000 / m_check.statements));
+    }
+    setStatus(tr("sent %1 · done %2").arg(compact(progress.sent), compact(progress.done)));
+    m_log->merge(progress.log);
+    for (const db::ScriptResult& result : progress.results) {
+        addResult(result);
+    }
+    // Follow the end of the log unless the user has scrolled up to read.
+    const QAbstractItemView* view = m_logView;
+    if (view->verticalScrollBar()->value() >= view->verticalScrollBar()->maximum() - 1) {
+        m_logView->scrollToBottom();
+    }
+}
+
+void ScriptTab::addResult(const db::ScriptResult& result) {
+    auto* grid = new ResultGrid(m_results);
+    auto* model = new ResultTableModel(grid);
+    grid->setModel(model);
+    model->beginResult(result.columns);
+    for (const db::ResultChunkPtr& chunk : result.chunks) {
+        model->appendChunk(chunk);
+    }
+    db::CommandSummary summary;
+    summary.rowsDelivered = result.rowsKept;
+    summary.producedRows = true;
+    model->endResult(summary);
+
+    const QString label = tr("Line %1").arg(QLocale().toString(result.line));
+    const int index = m_results->addTab(grid, label);
+    m_results->setTabToolTip(
+        index,
+        result.truncated ? tr("Statement %1. Only the first %2 rows are kept.")
+                               .arg(QLocale().toString(result.ordinal),
+                                    QLocale().toString(static_cast<qint64>(result.rowsKept)))
+                         : tr("Statement %1").arg(QLocale().toString(result.ordinal)));
+    // The run keeps only the newest results; so does the panel.
+    while (m_results->count() > db::ScriptRunRequest().keptResults) {
+        QWidget* oldest = m_results->widget(0);
+        m_results->removeTab(0);
+        delete oldest;
+    }
+    m_results->show();
+}
+
+QString ScriptTab::outcomeText(const db::ScriptSummary& summary) {
+    switch (summary.outcome) {
+    case db::ScriptOutcome::Checked:
+        return tr("Checked, nothing saved");
+    case db::ScriptOutcome::Committed:
+        return tr("Committed");
+    case db::ScriptOutcome::Failed:
+        return tr("Failed, nothing saved");
+    case db::ScriptOutcome::Cancelled:
+        return tr("Cancelled, nothing saved");
+    case db::ScriptOutcome::CommitUnknown:
+        return tr("Unknown: the connection was lost after COMMIT was sent. Check the server.");
+    case db::ScriptOutcome::TransactionEnded:
+        return tr("Ended partway: the transaction ended inside the file, and later "
+                  "statements may be saved");
+    case db::ScriptOutcome::NotRun:
+        return tr("Not run");
+    }
+    return {};
+}
+
+void ScriptTab::onFinished(const db::ScriptSummary& summary) {
+    m_summary = summary;
+    m_running = false;
+    m_progress->hide();
+
+    QString text = QStringLiteral("%1 · %2 · %3")
+                       .arg(outcomeText(summary),
+                            tr("%1 statements").arg(QLocale().toString(summary.done)),
+                            duration(summary.elapsed));
+    if (summary.outcome == db::ScriptOutcome::NotRun) {
+        text = QStringLiteral("%1 · %2").arg(outcomeText(summary), summary.error.message());
+    }
+    setStatus(text);
+    showFailure(summary);
+    updateButtons();
+    emit runningChanged(false);
+}
+
+void ScriptTab::showFailure(const db::ScriptSummary& summary) {
+    const bool failed = summary.outcome == db::ScriptOutcome::Failed ||
+                        summary.outcome == db::ScriptOutcome::CommitUnknown ||
+                        summary.outcome == db::ScriptOutcome::TransactionEnded;
+    if (!failed || !summary.error.isError()) {
+        return;
+    }
+    QStringList lines;
+    if (summary.failure) {
+        lines << tr("Line %1, statement %2")
+                     .arg(QLocale().toString(summary.failure->line),
+                          QLocale().toString(summary.failure->ordinal));
+    }
+    lines << summary.error.toDisplayString();
+    if (!summary.error.detail().isEmpty()) {
+        lines << summary.error.detail();
+    }
+    if (!summary.error.hint().isEmpty()) {
+        lines << summary.error.hint();
+    }
+    m_failure->setText(lines.join(QLatin1Char('\n')));
+    m_failure->show();
+    if (summary.failure && !summary.failure->statement.isEmpty()) {
+        m_statement->setPlainText(QString::fromUtf8(summary.failure->statement));
+        m_statement->show();
+    }
+}
+
+void ScriptTab::setStatus(const QString& text) {
+    m_status->setText(text);
+}
+
+void ScriptTab::updateButtons() {
+    const bool readOnly = m_connection != nullptr && m_connection->config().readOnly;
+    const bool idle = !m_running && !m_checking;
+    m_recheck->setEnabled(idle);
+    m_runCheck->setEnabled(idle && m_checkPassed && m_connection != nullptr);
+    m_commit->setEnabled(idle && m_checkPassed && m_connection != nullptr && !readOnly);
+    m_commit->setToolTip(readOnly ? tr("This connection is read-only: a file can only be "
+                                       "checked.")
+                                  : tr("Runs every statement and commits if all of them "
+                                       "succeed."));
+    m_cancel->setEnabled(m_running || m_checking);
+    m_save->setEnabled(idle && m_summary.has_value());
+}
+
+QString ScriptTab::logText() const {
+    const QLocale locale;
+    QStringList lines;
+    lines << tr("File: %1").arg(m_path);
+    if (m_connection != nullptr) {
+        lines << tr("Connection: %1 (%2)")
+                     .arg(m_connection->config().name, m_connection->config().displayTarget());
+    }
+    lines << tr("Mode: %1")
+                 .arg(m_mode == db::ScriptMode::Commit ? tr("commit") : tr("check, rolled back"));
+    lines << tr("Started: %1").arg(m_startedAt.toString(Qt::ISODate));
+    if (m_summary) {
+        lines << tr("Outcome: %1").arg(outcomeText(*m_summary));
+        lines << tr("Statements: sent %1, done %2")
+                     .arg(locale.toString(m_summary->sent), locale.toString(m_summary->done));
+        lines << tr("Elapsed: %1").arg(duration(m_summary->elapsed));
+        if (m_summary->error.isError()) {
+            lines << tr("Error: %1").arg(m_summary->error.toDisplayString());
+            if (!m_summary->error.detail().isEmpty()) {
+                lines << tr("Detail: %1").arg(m_summary->error.detail());
+            }
+            if (!m_summary->error.hint().isEmpty()) {
+                lines << tr("Hint: %1").arg(m_summary->error.hint());
+            }
+        }
+        if (m_summary->failure) {
+            lines << tr("Failed at line %1, statement %2:")
+                         .arg(locale.toString(m_summary->failure->line),
+                              locale.toString(m_summary->failure->ordinal));
+            lines << QString::fromUtf8(m_summary->failure->statement);
+        }
+    }
+    lines << QString() << tr("Log:");
+    if (m_log->droppedEntries() > 0) {
+        lines << tr("(%1 earlier entries not kept)").arg(locale.toString(m_log->droppedEntries()));
+    }
+    for (const core::ScriptLogEntry& entry : m_log->entries()) {
+        lines << ScriptLogModel::lineFor(entry);
+    }
+    return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
+}
+
+bool ScriptTab::saveLogTo(const QString& path, QString* error) const {
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    const auto failWith = [&](const QString& reason) {
+        if (error != nullptr) {
+            *error = reason;
+        }
+        file.cancelWriting();
+        return false;
+    };
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return failWith(file.errorString());
+    }
+    // Narrowed before the first byte: QSaveFile inherits an existing file's
+    // permissions, and a log quotes the statement that failed, values and all.
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        return failWith(file.errorString());
+    }
+    const QByteArray bytes = logText().toUtf8();
+    if (file.write(bytes) != bytes.size()) {
+        return failWith(file.errorString());
+    }
+    if (!file.commit()) {
+        if (error != nullptr) {
+            *error = file.errorString();
+        }
+        return false;
+    }
+    return true;
+}
+
+void ScriptTab::saveLog() {
+    const QString chosen = QFileDialog::getSaveFileName(
+        this, tr("Save run log"), m_path + QStringLiteral(".log"), tr("Logs (*.log *.txt)"));
+    if (chosen.isEmpty()) {
+        return;
+    }
+    QString error;
+    if (!saveLogTo(chosen, &error)) {
+        QMessageBox::warning(this, tr("Save run log"), tr("The log was not saved: %1").arg(error));
+    }
+}
+
+void ScriptTab::applyTheme() {
+    for (int index = 0; index < m_results->count(); ++index) {
+        if (auto* grid = qobject_cast<ResultGrid*>(m_results->widget(index))) {
+            grid->applyTheme();
+        }
+    }
+}
+
+} // namespace bazashi::ui

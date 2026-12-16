@@ -28,6 +28,8 @@ add_library(bazashi_ui STATIC
     Sidebar.cpp
     SchemaTreeDelegate.cpp
     SchemaTreeModel.cpp
+    ScriptLogModel.cpp
+    ScriptTab.cpp
     SettingsDialog.cpp
     ShortcutHelp.cpp
     SqlCompleter.cpp
