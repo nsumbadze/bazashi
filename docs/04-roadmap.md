@@ -73,14 +73,16 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
 * **done** — CSV import, all rows or none, with a column mapping, streamed through
   `COPY … FROM STDIN`
 * **done** — Whole-database dump and restore through `pg_dump` / `pg_restore` / `psql`
-* in progress — Run SQL file: a large file as one checked transaction, dry run by
+* **done** — Run SQL file: a large file as one checked transaction, dry run by
   default, statements pipelined. The splitter and the check pass exist (transaction
   control, psql meta-commands, statements that need their own transaction and NUL bytes
   refused with their line), and so does the runner: `app::ScriptRun` on a session of its
   own, through a libpq pipeline (ADR-0014). The panel exists too: "Run SQL file…" opens
   a tab that checks the file, runs it, collapses the log and saves it owner-only, and
   shows the server's notices and warnings with the lines that raised them, and which
-  session a stalled run is waiting on. Still to come: opening and saving large files
+  session a stalled run is waiting on. The editor opens and saves `.sql` files, keeps
+  their line endings, and switches to a large-file mode that hands a big file to the
+  runner
 * not yet — Open an export in another application
 * not yet — Copy data between databases
 

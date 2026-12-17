@@ -130,6 +130,8 @@ stale and the interface lies about what is possible.
 | New query console | `` Ctrl+` ``, `Ctrl+~`, `Ctrl+T` | at least one connection is open |
 | Next / Previous tab | `Ctrl+PgDown` / `Ctrl+PgUp` | more than one tab |
 | Close tab | `Ctrl+W` | there is a tab |
+| Open SQL file… | `Ctrl+O` | always |
+| Save SQL file / Save SQL file as… | `Ctrl+S` / `Ctrl+Shift+S` | a query console is in front |
 | Run statement | `Ctrl+Return` | the tab has a connection and nothing running |
 | Cancel | `Esc` | the tab is running something |
 | Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
@@ -341,6 +343,30 @@ second while the run is stalled, and the line goes as soon as a statement is ans
 The query is shown only when the server lets this user see it. Nothing is cancelled or
 terminated on anyone's behalf: the pid is what to ask about, or what to pass to
 `pg_cancel_backend` if that is the right call.
+
+### Opening and saving SQL files
+
+"Open SQL file…" opens a file in a query console on the connection a new console would
+use; opening a file that is already open brings its tab to the front. The tab is labelled
+with the file name and marked `•` while it has unsaved changes. Save writes through
+`QSaveFile`, so a failed write leaves the previous file intact; an existing file keeps its
+permissions, and a new one is created owner-only. A file is saved the way it was laid
+out: CRLF line endings and a UTF-8 byte-order mark survive, so a one-word edit is a
+one-word diff. A file that is not UTF-8 is refused by name rather than opened with
+replacement characters that a save would then write back.
+
+Closing a file with unsaved changes asks Save, Discard or Cancel. A saved file tab is
+remembered by its path, not its text: on the next start it is read again from disk, and a
+file that has gone is named in the status bar rather than reopened empty. Unsaved edits
+are remembered like any console's text, under the same preference; with that preference
+off, quitting with unsaved files asks first.
+
+Past 2 MiB a file opens in **large-file mode**: no highlighting and no completion, which
+re-scan the text as it changes, and a banner saying so with **Run as script…**, which
+hands the file on disk to Run SQL file. It is disabled while there are unsaved edits,
+because the script would run what is saved, not what is on screen. Past 32 MiB the editor
+does not open the file at all and offers to run it with Run SQL file instead, which
+streams it.
 
 ## Production safety in the interface
 
