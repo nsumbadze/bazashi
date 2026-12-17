@@ -11,6 +11,7 @@
 #include <QTest>
 #include <QUuid>
 
+#include "app/BlockerProbe.h"
 #include "app/Connection.h"
 #include "core/ScriptLog.h"
 #include "core/ScriptNotices.h"
@@ -82,6 +83,8 @@ private slots:
     void noticeRowsGrowInPlace();
     void aNoticeIsShownAsTextNeverAsMarkup();
     void noticesAppearOnlyWhenThereAreSomeAndWarningsReachTheStatus();
+    void waitingOnIsShownOnlyWhileTheRunIsStalled();
+    void aProbeWithoutAnOpenConnectionAsksNothing();
     void aCleanFileIsCheckedAsSoonAsItOpens();
     void aRefusedFileNamesItsLineAndCannotRun();
     void aReadOnlyConnectionCanOnlyCheck();
@@ -225,6 +228,77 @@ void TestScriptTab::noticesAppearOnlyWhenThereAreSomeAndWarningsReachTheStatus()
     QVERIFY2(log.contains(QStringLiteral("Notices: 3, warnings: 2")), qPrintable(log));
     QVERIFY(log.contains(QStringLiteral("2–3 · WARNING ×2 · careful here")));
     QVERIFY(log.contains(QStringLiteral("1 · NOTICE · skipping")));
+}
+
+void TestScriptTab::waitingOnIsShownOnlyWhileTheRunIsStalled() {
+    const QString path = writeFile(m_directory, QStringLiteral("stuck.sql"), "SELECT 1;\n");
+    int asked = 0;
+    ScriptTab tab(nullptr, path, noPasswords(&asked));
+    QVERIFY(waitForChecked(tab));
+    auto* waiting = tab.findChild<QLabel*>(QStringLiteral("scriptWaiting"));
+    QVERIFY(waiting != nullptr);
+
+    const QList<bazashi::core::LockBlocker> blockers{
+        bazashi::core::LockBlocker{.pid = 4821,
+                                   .user = QStringLiteral("alice"),
+                                   .state = QStringLiteral("idle in transaction"),
+                                   .stateSeconds = 200,
+                                   .query = QStringLiteral("<b>UPDATE</b> accounts")}};
+
+    bazashi::db::ScriptProgress progress;
+    progress.backendPid = 77;
+    progress.sent = 5;
+    progress.done = 2;
+    tab.onProgress(progress);
+    // Moving a moment ago: an answer now is stale and is not shown.
+    tab.onBlockers(77, blockers);
+    QVERIFY(waiting->isHidden());
+
+    QTest::qWait(static_cast<int>(ScriptTab::kStallMs) + 100);
+    // Another backend's answer is not this run's.
+    tab.onBlockers(99, blockers);
+    QVERIFY(waiting->isHidden());
+    tab.onBlockers(77, blockers);
+    QVERIFY(!waiting->isHidden());
+    QVERIFY2(waiting->text().startsWith(QStringLiteral("Waiting on pid 4821 (alice")),
+             qPrintable(waiting->text()));
+    // The query is the server's text: shown as text, never as markup.
+    QCOMPARE(waiting->textFormat(), Qt::PlainText);
+
+    // Nothing blocks it any more: merely slow, and nothing to name.
+    tab.onBlockers(77, {});
+    QVERIFY(waiting->isHidden());
+    tab.onBlockers(77, blockers);
+    QVERIFY(!waiting->isHidden());
+
+    // The run moves on, and the line goes.
+    progress.done = 3;
+    tab.onProgress(progress);
+    QVERIFY(waiting->isHidden());
+
+    QTest::qWait(static_cast<int>(ScriptTab::kStallMs) + 100);
+    tab.onBlockers(77, blockers);
+    QVERIFY(!waiting->isHidden());
+    bazashi::db::ScriptSummary summary;
+    summary.outcome = bazashi::db::ScriptOutcome::Cancelled;
+    tab.onFinished(summary);
+    QVERIFY(waiting->isHidden());
+    // An answer after the end is about a run that is over.
+    tab.onBlockers(77, blockers);
+    QVERIFY(waiting->isHidden());
+}
+
+void TestScriptTab::aProbeWithoutAnOpenConnectionAsksNothing() {
+    // The signal's argument types must be known to Qt, or a spy -- and a
+    // queued connection -- cannot carry them; init() fails on that warning.
+    Connection closed(closedConfig());
+    bazashi::app::BlockerProbe probe(&closed);
+    QSignalSpy found(&probe, &bazashi::app::BlockerProbe::blockersFound);
+    QVERIFY(found.isValid());
+    QVERIFY(!probe.probe(77));
+    QVERIFY(!probe.isProbing());
+    bazashi::app::BlockerProbe orphan(nullptr);
+    QVERIFY(!orphan.probe(77));
 }
 
 void TestScriptTab::aCleanFileIsCheckedAsSoonAsItOpens() {

@@ -2,11 +2,13 @@
 #pragma once
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QWidget>
 
 #include <functional>
 #include <memory>
 
+#include "core/LockWait.h"
 #include "core/sql/ScriptCheck.h"
 #include "db/api/ConnectionConfig.h"
 #include "db/api/ScriptRun.h"
@@ -17,8 +19,10 @@ class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 class QTabWidget;
+class QTimer;
 
 namespace bazashi::app {
+class BlockerProbe;
 class Connection;
 class ScriptRun;
 } // namespace bazashi::app
@@ -69,6 +73,10 @@ public:
 
     void applyTheme();
 
+    /// No statement answered for this long, with some in flight, and the
+    /// panel asks the server why.
+    static constexpr qint64 kStallMs = 1000;
+
     /// For tests: the window's production confirmation is replaced, so a test
     /// can answer it without a modal dialog.
     void setConfirmation(std::function<bool(const QString& text)> confirm) {
@@ -86,6 +94,10 @@ public slots:
     /// panel can be shown a run without a server behind it.
     void onProgress(const db::ScriptProgress& progress);
     void onFinished(const db::ScriptSummary& summary);
+    /// What the server says the run's backend is waiting on. Shown only while
+    /// the run is still stalled; an answer that arrives after it moved on is
+    /// dropped.
+    void onBlockers(int backendPid, const QList<bazashi::core::LockBlocker>& blockers);
 
 signals:
     void runningChanged(bool running);
@@ -102,6 +114,8 @@ private:
     [[nodiscard]] QString productionConfirmationText() const;
     [[nodiscard]] static QString outcomeText(const db::ScriptSummary& summary);
     void updateNoticeTitle();
+    void checkForStall();
+    [[nodiscard]] bool isStalled() const;
 
     app::Connection* m_connection;
     QString m_path;
@@ -130,6 +144,13 @@ private:
     ScriptNoticeModel* m_notices = nullptr;
     QLabel* m_noticeTitle = nullptr;
     QListView* m_noticeView = nullptr;
+    QLabel* m_waiting = nullptr;
+    QTimer* m_stallTimer = nullptr;
+    app::BlockerProbe* m_probe = nullptr;
+    QElapsedTimer m_doneChangedAt;
+    qint64 m_lastDone = -1;
+    qint64 m_lastSent = 0;
+    int m_backendPid = 0;
     QLabel* m_failure = nullptr;
     QPlainTextEdit* m_statement = nullptr;
     QTabWidget* m_results = nullptr;
