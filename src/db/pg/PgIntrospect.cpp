@@ -185,6 +185,20 @@ SELECT d.datname AS name,
         .arg(includeTemplates ? QStringLiteral("true") : QStringLiteral("false"));
 }
 
+QString blockersQuery() {
+    return QStringLiteral(R"SQL(
+SELECT b.pid,
+       b.usename,
+       b.state,
+       CASE WHEN b.state_change IS NULL THEN -1
+            ELSE floor(extract(epoch FROM now() - b.state_change))::bigint END,
+       left(b.query, 300)
+  FROM pg_catalog.pg_stat_activity b
+ WHERE b.pid = ANY (pg_catalog.pg_blocking_pids($1::int))
+ ORDER BY b.pid
+)SQL");
+}
+
 QString foreignKeysQuery(QStringView schema, QStringView relation) {
     // unnest WITH ORDINALITY over both key arrays at once, so a referencing
     // column is paired with the referenced column at the *same* position. A
