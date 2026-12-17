@@ -51,10 +51,11 @@ target_link_libraries(bazashi_ui
     PRIVATE bazashi_branding)
 bazashi_set_warnings(bazashi_ui)
 
-# Omarchy's stock themes, compiled in so that a desktop without Omarchy can use
-# the same ones. The files are Omarchy's own, byte for byte;
-# resources/themes/README.md says where each came from. Listed rather than
-# globbed, so that adding a theme is a visible change to this file.
+# Omarchy's stock themes and its monospace font, compiled in so that a desktop
+# without Omarchy looks the same as one with it. The files are Omarchy's own,
+# byte for byte; resources/themes/README.md and resources/fonts/README.md say
+# where each came from. Listed rather than globbed, so that adding a theme is a
+# visible change to this file.
 set(BAZASHI_BUNDLED_THEMES
     catppuccin catppuccin-latte ethereal everforest flexoki-light gruvbox
     hackerman jade-horse kanagawa last-horizon lumon lupine matte-black miasma
@@ -64,10 +65,18 @@ set(bazashi_ui_resources)
 foreach(theme IN LISTS BAZASHI_BUNDLED_THEMES)
     list(APPEND bazashi_ui_resources "resources/themes/${theme}/colors.toml")
 endforeach()
+list(APPEND bazashi_ui_resources
+    resources/fonts/JetBrainsMonoNerdFont-Regular.ttf
+    resources/fonts/JetBrainsMonoNerdFont-Bold.ttf
+    resources/fonts/JetBrainsMonoNerdFont-Italic.ttf
+    resources/fonts/JetBrainsMonoNerdFont-BoldItalic.ttf)
 # Target form, not a .qrc in the source list: in a static library a .qrc's
 # initialiser is dropped by the linker unless something calls
-# Q_INIT_RESOURCE, and nothing would.
+# Q_INIT_RESOURCE, and nothing would. Uncompressed because TrueType barely
+# compresses, and because Typography hands the fonts to Qt in place, from the
+# binary's read-only pages, instead of copying ten megabytes to the heap.
 qt_add_resources(bazashi_ui bazashi_ui_bundled
     PREFIX "/bazashi"
     BASE resources
+    OPTIONS --no-compress
     FILES ${bazashi_ui_resources})

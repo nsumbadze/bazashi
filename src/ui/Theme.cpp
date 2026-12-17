@@ -14,6 +14,7 @@
 #include <QPalette>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QResource>
 #include <QTextStream>
 #include <QTimer>
 
@@ -592,7 +593,7 @@ QString Typography::pickNerdMonospace(const QStringList& installed,
     }
     // Otherwise Omarchy's default first, then the ones it offers to install.
     return firstInstalled(installed,
-                          {QStringLiteral("JetBrainsMono Nerd Font"),
+                          {QString::fromLatin1(kBundledMonoFamily),
                            QStringLiteral("CaskaydiaMono Nerd Font"),
                            QStringLiteral("CaskaydiaCove Nerd Font"),
                            QStringLiteral("FiraCode Nerd Font")});
@@ -610,6 +611,36 @@ QString Typography::pickInterface(const QStringList& installed) {
                            QStringLiteral("DejaVu Sans")});
 }
 
+QStringList Typography::registerBundledFonts() {
+    QStringList families;
+    for (const char* style : {"Regular", "Bold", "Italic", "BoldItalic"}) {
+        const QResource resource(QStringLiteral(":/bazashi/fonts/JetBrainsMonoNerdFont-%1.ttf")
+                                     .arg(QLatin1String(style)));
+        if (!resource.isValid() || resource.data() == nullptr) {
+            continue;
+        }
+        // Handed to Qt in place: the fonts are stored uncompressed (see
+        // src/ui/CMakeLists.txt), so the ten megabytes stay in the binary's
+        // read-only pages rather than being copied to the heap.
+        // addApplicationFont(path) would read the whole file into memory.
+        const QByteArray data =
+            resource.compressionAlgorithm() == QResource::NoCompression
+                ? QByteArray::fromRawData(reinterpret_cast<const char*>(resource.data()),
+                                          static_cast<qsizetype>(resource.size()))
+                : resource.uncompressedData();
+        const int id = QFontDatabase::addApplicationFontFromData(data);
+        if (id < 0) {
+            continue;
+        }
+        for (const QString& family : QFontDatabase::applicationFontFamilies(id)) {
+            if (!families.contains(family)) {
+                families.append(family);
+            }
+        }
+    }
+    return families;
+}
+
 const Typography& Typography::shared() {
     static const Typography resolved = [] {
         Typography typography;
@@ -619,8 +650,15 @@ const Typography& Typography::shared() {
         // QFontDatabase::systemFont would answer with GNOME's setting instead.
         const QString systemMonospace = QFontInfo(QFont(QStringLiteral("monospace"))).family();
 
-        const QStringList installed = QFontDatabase::families();
+        // An installed Nerd Font wins. The bundled copy of Omarchy's is only
+        // registered when there is none, so it can never shadow the user's
+        // and costs nothing on a machine that does not need it.
+        QStringList installed = QFontDatabase::families();
         typography.monoFamily = pickNerdMonospace(installed, systemMonospace);
+        if (typography.monoFamily.isEmpty() && !registerBundledFonts().isEmpty()) {
+            installed = QFontDatabase::families();
+            typography.monoFamily = pickNerdMonospace(installed, systemMonospace);
+        }
         if (typography.monoFamily.isEmpty()) {
             typography.monoFamily = firstInstalled(installed,
                                                    {QStringLiteral("JetBrains Mono"),

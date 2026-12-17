@@ -94,7 +94,13 @@ struct Typography {
     /// Resolves against the installed font list, once. The first family that
     /// exists wins; the platform default is the last resort, so a machine with
     /// none of the preferred fonts still gets something legible.
+    ///
+    /// When no installed Nerd Font is found, the copy of Omarchy's own that is
+    /// compiled into the application is registered first and used instead.
     [[nodiscard]] static const Typography& shared();
+
+    /// The monospace family Omarchy installs, and the one bundled here.
+    static constexpr const char* kBundledMonoFamily = "JetBrainsMono Nerd Font";
 
     /// The Nerd Font to use, or empty when none of `installed` is one.
     ///
@@ -107,6 +113,10 @@ struct Typography {
     /// The proportional family for the interface, or empty when none of the
     /// preferred ones is installed.
     [[nodiscard]] static QString pickInterface(const QStringList& installed);
+
+    /// Registers the bundled monospace font with Qt. Returns the families that
+    /// were added, which is empty when registration failed.
+    static QStringList registerBundledFonts();
 };
 
 /// Loads the Omarchy theme, watches it, and falls back to Omarchy's default

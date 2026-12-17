@@ -125,6 +125,11 @@ bazashi_add_test(NAME tst_scripttab LABEL gui
     SOURCES tst_scripttab.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 
+# Its own process because Typography::shared() resolves once per process: this
+# one starts with no system fonts at all, the way Ubuntu has no Nerd Font, and
+# reads src/ui for every icon code point the interface draws.
 bazashi_add_test(NAME tst_typography LABEL gui
     SOURCES tst_typography.cpp
     LIBS bazashi_ui bazashi_core)
+target_compile_definitions(tst_typography PRIVATE
+    "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
