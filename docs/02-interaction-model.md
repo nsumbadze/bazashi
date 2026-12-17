@@ -322,6 +322,16 @@ A read-only connection only checks: its writes would fail with 25006. Progress r
 "sent 120k · done 118k" and the log collapses repeats ("INSERT ×4,210 · 84,944 rows").
 A `SELECT` inside the file keeps its first 1,000 rows, and only the newest 20 results.
 
+What the server says along the way -- `RAISE NOTICE`, the "does not exist, skipping" of
+`DROP … IF EXISTS`, warnings -- appears under the log once there is any, each distinct
+message once with its count and the lines that raised it
+("2–9,001 · NOTICE ×4,210 · table "t" does not exist, skipping"). Warnings are bold and
+counted in the final status ("Checked, nothing saved · 1,200 statements · 2 s ·
+3 warnings"), because a run that passed with warnings is different news from one that
+passed clean. The first 1,000 different messages are kept and the rest only counted; a
+notice raised at `COMMIT` has no line to name. Notices are part of the saved log. Outside
+a script run, notices are handled as they were before.
+
 ## Production safety in the interface
 
 `Environment` is a property of a connection, not a preference buried in settings:
