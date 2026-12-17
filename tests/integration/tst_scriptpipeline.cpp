@@ -35,6 +35,7 @@ struct RunResult {
     std::vector<db::ScriptResult> results;
     qint64 lastSent = 0;
     qint64 lastDone = 0;
+    int backendPid = 0;
     int progressReports = 0;
     std::size_t mostResultsInOneReport = 0;
 };
@@ -101,6 +102,7 @@ RunResult runScript(db::pg::PgSession& session,
                                         ++result.progressReports;
                                         result.lastSent = progress.sent;
                                         result.lastDone = progress.done;
+                                        result.backendPid = progress.backendPid;
                                         result.log.merge(progress.log);
                                         result.notices.merge(progress.notices);
                                         result.mostResultsInOneReport = std::max(
@@ -212,6 +214,8 @@ void TestScriptPipeline::aDryRunRunsEverythingAndSavesNothing() {
     QCOMPARE(run.summary.done, 30);
     QCOMPARE(rowCount(), 0);
     QCOMPARE(harness.session().state(), db::pg::PgSession::State::Idle);
+    // What "Waiting on" asks the server about.
+    QVERIFY(run.backendPid > 0);
 }
 
 void TestScriptPipeline::commitSavesEverything() {

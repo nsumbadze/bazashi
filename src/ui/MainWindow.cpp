@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -29,6 +30,7 @@
 #include "app/CompletionCatalog.h"
 #include "app/Connection.h"
 #include "app/SecretStore.h"
+#include "app/SqlFile.h"
 #include "bazashi/branding.h"
 #include "core/Fuzzy.h"
 #include "ui/ClipboardCommands.h"
@@ -120,10 +122,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int index) {
-        QWidget* widget = m_tabs->widget(index);
-        m_tabs->removeTab(index);
-        widget->deleteLater();
-        updateEmptyState();
+        static_cast<void>(closeTabAt(index));
     });
 
     m_tabsEmpty = new EmptyState(
@@ -283,7 +282,7 @@ MainWindow::~MainWindow() {
     m_connections = nullptr;
 }
 
-void MainWindow::addTabForCurrentConnection() {
+app::Connection* MainWindow::connectionForNewTab() const {
     // Whatever the user is pointing at: the sidebar selection first, then the
     // connection of the tab in front -- of either kind, so a browse tab counts.
     //
@@ -302,7 +301,11 @@ void MainWindow::addTabForCurrentConnection() {
     if (connection == nullptr && !m_connections->empty()) {
         connection = m_connections->all().front();
     }
-    addQueryTab(connection);
+    return connection;
+}
+
+void MainWindow::addTabForCurrentConnection() {
+    addQueryTab(connectionForNewTab());
 }
 
 void MainWindow::registerCommands() {
@@ -562,6 +565,39 @@ void MainWindow::registerCommands() {
                                    return connection != nullptr && connection->isOpen();
                                },
                            .invoke = [this] { runSqlFile(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("file.open"),
+                           .title = tr("Open SQL file\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+O"),
+                           .alternateShortcuts = {},
+                           .isEnabled = {},
+                           .invoke = [this] { static_cast<void>(openSqlFile()); }});
+
+    const auto hasConsole = [this] { return currentTab() != nullptr; };
+    m_commands.add(Command{.id = QStringLiteral("file.save"),
+                           .title = tr("Save SQL file"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+S"),
+                           .alternateShortcuts = {},
+                           .isEnabled = hasConsole,
+                           .invoke = [this] {
+                               if (QueryTab* tab = currentTab()) {
+                                   static_cast<void>(saveTab(tab, false));
+                               }
+                           }});
+
+    m_commands.add(Command{.id = QStringLiteral("file.saveAs"),
+                           .title = tr("Save SQL file as\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Shift+S"),
+                           .alternateShortcuts = {},
+                           .isEnabled = hasConsole,
+                           .invoke = [this] {
+                               if (QueryTab* tab = currentTab()) {
+                                   static_cast<void>(saveTab(tab, true));
+                               }
+                           }});
 
     m_commands.add(Command{.id = QStringLiteral("query.closeTab"),
                            .title = tr("Close tab"),
@@ -1083,10 +1119,110 @@ void MainWindow::runSqlFile(const QString& chosenPath) {
     m_commands.contextChanged();
 }
 
-void MainWindow::closeCurrentTab() {
-    const int index = m_tabs->currentIndex();
+QueryTab* MainWindow::openSqlFile(const QString& chosenPath) {
+    const QString path =
+        !chosenPath.isEmpty()
+            ? chosenPath
+            : QFileDialog::getOpenFileName(
+                  this, tr("Open SQL file"), QString(), tr("SQL files (*.sql);;All files (*)"));
+    if (path.isEmpty()) {
+        return nullptr;
+    }
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    for (int index = 0; index < m_tabs->count(); ++index) {
+        auto* open = qobject_cast<QueryTab*>(m_tabs->widget(index));
+        if (open != nullptr && !open->filePath().isEmpty() && !canonical.isEmpty() &&
+            QFileInfo(open->filePath()).canonicalFilePath() == canonical) {
+            m_tabs->setCurrentIndex(index);
+            return open;
+        }
+    }
+
+    const app::SqlFileRead read = app::SqlFile::read(path);
+    if (!read.ok()) {
+        app::Connection* connection = selectedConnection();
+        if (read.bytes > app::SqlFile::kMaxEditorBytes && connection != nullptr &&
+            connection->isOpen()) {
+            // Too big to edit is not too big to run: the script runner
+            // streams it, and that is what a file this size is for.
+            if (QMessageBox::question(this,
+                                      tr("File too large to edit"),
+                                      tr("%1\n\nCheck it and run it on %2 instead?")
+                                          .arg(read.error, connection->config().name),
+                                      QMessageBox::Yes | QMessageBox::No,
+                                      QMessageBox::Yes) == QMessageBox::Yes) {
+                runSqlFile(path);
+            }
+        } else {
+            QMessageBox::warning(this, tr("Could not open file"), read.error);
+        }
+        return nullptr;
+    }
+
+    QueryTab* tab = addQueryTab(connectionForNewTab());
+    // Large mode before the text goes in, so the highlighter never sees it.
+    tab->setFile(path, read.format, app::SqlFile::isLarge(read.bytes));
+    tab->setText(read.text);
+    tab->setModified(false);
+    updateTabPresentation(tab);
+    return tab;
+}
+
+bool MainWindow::saveTab(QueryTab* tab, bool askForPath) {
+    if (tab == nullptr) {
+        return false;
+    }
+    QString path = tab->filePath();
+    if (path.isEmpty() || askForPath) {
+        path = QFileDialog::getSaveFileName(
+            this, tr("Save SQL file"), path, tr("SQL files (*.sql);;All files (*)"));
+        if (path.isEmpty()) {
+            return false;
+        }
+    }
+    // A new name keeps the line endings of the file it came from; a console
+    // saved for the first time is plain "\n" UTF-8.
+    const QString error = app::SqlFile::write(path, tab->text(), tab->fileFormat());
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, tr("Could not save file"), error);
+        return false;
+    }
+    const qint64 bytes = QFileInfo(path).size();
+    tab->setFile(path, tab->fileFormat(), tab->isLargeFile() || app::SqlFile::isLarge(bytes));
+    tab->setModified(false);
+    updateTabPresentation(tab);
+    statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 4000);
+    return true;
+}
+
+void MainWindow::updateTabPresentation(QueryTab* tab) {
+    const int index = m_tabs->indexOf(tab);
     if (index < 0) {
         return;
+    }
+    app::Connection* connection = tab->connection();
+    if (tab->filePath().isEmpty()) {
+        m_tabs->setTabText(index, tabLabelFor(connection));
+        return;
+    }
+    const QString name = QFileInfo(tab->filePath()).fileName();
+    m_tabs->setTabText(index, tab->isModified() ? QStringLiteral("%1 \u2022").arg(name) : name);
+    const QString target = connection == nullptr
+                               ? tr("Not connected")
+                               : QStringLiteral("%1\n%2").arg(connection->config().name,
+                                                              connection->config().displayTarget());
+    m_tabs->setTabToolTip(index,
+                          escapeForTooltip(QStringLiteral("%1\n%2").arg(
+                              QDir::toNativeSeparators(tab->filePath()), target)));
+}
+
+void MainWindow::closeCurrentTab() {
+    static_cast<void>(closeTabAt(m_tabs->currentIndex()));
+}
+
+bool MainWindow::closeTabAt(int index) {
+    if (index < 0 || index >= m_tabs->count()) {
+        return false;
     }
     QWidget* widget = m_tabs->widget(index);
     // Closing a running file rolls it back; that is worth one question, since
@@ -1099,13 +1235,30 @@ void MainWindow::closeCurrentTab() {
                                   .arg(QFileInfo(script->path()).fileName()),
                               QMessageBox::Yes | QMessageBox::No,
                               QMessageBox::No) != QMessageBox::Yes) {
-        return;
+        return false;
+    }
+    // A file with unsaved changes: the one place closing loses work the user
+    // has every reason to think is kept.
+    if (auto* tab = qobject_cast<QueryTab*>(widget);
+        tab != nullptr && !tab->filePath().isEmpty() && tab->isModified()) {
+        m_tabs->setCurrentIndex(index);
+        const auto answer = QMessageBox::question(
+            this,
+            tr("Save changes?"),
+            tr("%1 has changes that are not saved.").arg(QFileInfo(tab->filePath()).fileName()),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+            QMessageBox::Save);
+        if (answer == QMessageBox::Cancel || answer == QMessageBox::Escape ||
+            (answer == QMessageBox::Save && !saveTab(tab, false))) {
+            return false;
+        }
     }
     m_tabs->removeTab(index);
     delete widget;
     updateEmptyState();
     updateWindowTitle();
     m_commands.contextChanged();
+    return true;
 }
 
 void MainWindow::wireConnection(app::Connection* connection) {
@@ -1388,7 +1541,11 @@ void MainWindow::refreshConnectionPresentation(const app::Connection* connection
             continue;
         }
         const db::ConnectionConfig& config = connection->config();
-        m_tabs->setTabText(index, tabLabelFor(connection));
+        if (tab->filePath().isEmpty()) {
+            m_tabs->setTabText(index, tabLabelFor(connection));
+        } else {
+            updateTabPresentation(tab);
+        }
         m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
         m_tabs->setTabIcon(
             index,
@@ -1571,6 +1728,10 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     // While a statement runs, Run must be unavailable and Cancel available.
     // Deriving both from one signal is what stops them from disagreeing.
     connect(tab, &QueryTab::runningChanged, this, [this](bool) { m_commands.contextChanged(); });
+    connect(tab, &QueryTab::fileStateChanged, this, [this, tab] { updateTabPresentation(tab); });
+    connect(tab, &QueryTab::runAsScriptRequested, this, [this](const QString& path) {
+        runSqlFile(path);
+    });
 
     // Recorded by the window, not the tab: whether a statement is kept is a
     // preference about the workspace, and a tab has no business knowing that
@@ -1808,8 +1969,28 @@ void MainWindow::restoreWorkspace() {
         m_settings->restoreTabs() && m_settings->rememberSqlEditorContents()
             ? m_workspace.tabs()
             : QList<app::TabState>{};
+    QStringList missing;
     for (const app::TabState& tab : savedTabs) {
-        QueryTab* restored = addQueryTab(byId.value(tab.connectionId), tab.sql);
+        QueryTab* restored = nullptr;
+        if (tab.filePath.isEmpty()) {
+            restored = addQueryTab(byId.value(tab.connectionId), tab.sql);
+        } else {
+            // Read even when the edits were kept: the file says how it is
+            // laid out on disk and whether it is large.
+            const app::SqlFileRead read = app::SqlFile::read(tab.filePath);
+            if (!read.ok() && tab.sql.isEmpty()) {
+                missing.append(QDir::toNativeSeparators(tab.filePath));
+                continue;
+            }
+            const qint64 bytes = read.ok() ? read.bytes : tab.sql.toUtf8().size();
+            restored = addQueryTab(byId.value(tab.connectionId));
+            restored->setFile(tab.filePath,
+                              read.ok() ? read.format : app::SqlFileFormat{},
+                              app::SqlFile::isLarge(bytes));
+            restored->setText(tab.sql.isEmpty() ? read.text : tab.sql);
+            restored->setModified(!tab.sql.isEmpty());
+            updateTabPresentation(restored);
+        }
         restored->setCursorPosition(tab.cursorPosition);
         restored->restoreSplitterState(tab.splitterState);
         if (tab.isCurrent) {
@@ -1818,6 +1999,11 @@ void MainWindow::restoreWorkspace() {
     }
     if (currentIndex >= 0) {
         m_tabs->setCurrentIndex(currentIndex);
+    }
+    if (!missing.isEmpty()) {
+        statusBar()->showMessage(
+            tr("Not reopened, could not be read: %1").arg(missing.join(QStringLiteral(", "))),
+            15000);
     }
 
     updateEmptyState();
@@ -1850,11 +2036,15 @@ bool MainWindow::saveWorkspace() {
             if (tab == nullptr) {
                 continue;
             }
+            // A file tab that is saved is its file: only the path is kept.
+            // Unsaved edits are kept the way a console's text is.
+            const bool fileIsTheRecord = !tab->filePath().isEmpty() && !tab->isModified();
             tabs.append(app::TabState{.connectionId = tab->connection() != nullptr
                                                           ? tab->connection()->config().id
                                                           : QString(),
                                       .position = index,
-                                      .sql = tab->text(),
+                                      .sql = fileIsTheRecord ? QString() : tab->text(),
+                                      .filePath = tab->filePath(),
                                       .cursorPosition = tab->cursorPosition(),
                                       .splitterState = tab->splitterState(),
                                       .isCurrent = index == m_tabs->currentIndex()});
@@ -1886,6 +2076,29 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             QMessageBox::Cancel | QMessageBox::Discard,
             QMessageBox::Cancel);
         if (answer != QMessageBox::Discard) {
+            event->ignore();
+            return;
+        }
+    }
+
+    // Unsaved edits to a file survive a restart only when editor text is
+    // remembered; otherwise quitting is where they would quietly go.
+    if (m_settings == nullptr || !m_settings->rememberSqlEditorContents() ||
+        !m_settings->restoreTabs()) {
+        QStringList unsaved;
+        for (int index = 0; index < m_tabs->count(); ++index) {
+            const auto* tab = qobject_cast<QueryTab*>(m_tabs->widget(index));
+            if (tab != nullptr && !tab->filePath().isEmpty() && tab->isModified()) {
+                unsaved.append(QFileInfo(tab->filePath()).fileName());
+            }
+        }
+        if (!unsaved.isEmpty() &&
+            QMessageBox::question(this,
+                                  tr("Unsaved files"),
+                                  tr("Changes to %1 are not saved and will be lost.")
+                                      .arg(unsaved.join(QStringLiteral(", "))),
+                                  QMessageBox::Discard | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Discard) {
             event->ignore();
             return;
         }

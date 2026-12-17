@@ -75,6 +75,8 @@ struct ScriptProgress {
     qint64 sent = 0;
     /// Statements the server has answered.
     qint64 done = 0;
+    /// The run's own backend, for asking the server what it is waiting on.
+    int backendPid = 0;
     /// The log since the previous report. Merge it; do not replace with it.
     core::ScriptLog log;
     /// Notices and warnings since the previous report. Merge these too.

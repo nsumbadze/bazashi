@@ -73,6 +73,20 @@ public:
 
     QueryTab* addQueryTab(app::Connection* connection, const QString& sql = {});
 
+    // Not slots: moc would want QueryTab complete to describe them.
+    /// Opens a .sql file in an editor tab -- `path`, or one the user picks.
+    /// A file already open is brought to the front instead of opened twice.
+    /// Returns the tab, or null when nothing was opened.
+    QueryTab* openSqlFile(const QString& path = QString());
+    /// Writes the tab to its file, asking for a name when it has none or when
+    /// `askForPath`. Returns false when nothing was written.
+    bool saveTab(QueryTab* tab, bool askForPath);
+    /// Closes the tab at `index` after asking whatever must be asked: a
+    /// running script, or a file with unsaved changes. False when kept.
+    bool closeTabAt(int index);
+    /// A file tab's label is its file name, marked while unsaved.
+    void updateTabPresentation(QueryTab* tab);
+
     /// Opens a browse tab for one relation. Returns null when there is no
     /// connection to browse it on.
     TableTab* addTableTab(app::Connection* connection,
@@ -138,6 +152,8 @@ public slots:
     /// Browses the relation selected in the sidebar.
     void browseSelectedRelation();
     void closeCurrentTab();
+    /// The connection a new console or a newly opened file uses.
+    [[nodiscard]] app::Connection* connectionForNewTab() const;
 
     /// Opens a script tab on the selected connection for `path`, or for a
     /// file the user picks when it is empty. The tab checks the file at once;

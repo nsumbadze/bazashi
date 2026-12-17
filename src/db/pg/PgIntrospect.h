@@ -55,6 +55,14 @@ namespace bazashi::db::pg::introspect {
 /// key" -- following the second by one column would land on the wrong row.
 [[nodiscard]] QString foreignKeysQuery(QStringView schema, QStringView relation);
 
+/// The sessions holding up backend `$1`, one row each: pid, user, state,
+/// seconds in that state (-1 when unknown) and the start of their query.
+///
+/// pg_blocking_pids is the server's own answer -- it knows lock queues, group
+/// locking and which waits are on whom -- so nothing here re-derives it from
+/// pg_locks. Its argument is bound, never interpolated.
+[[nodiscard]] QString blockersQuery();
+
 /// Human label for a pg_class.relkind value.
 [[nodiscard]] QString relationKindLabel(QChar relkind);
 

@@ -41,6 +41,10 @@ bazashi_add_test(NAME tst_scriptlog LABEL unit
     SOURCES tst_scriptlog.cpp
     LIBS bazashi_core)
 
+bazashi_add_test(NAME tst_lockwait LABEL unit
+    SOURCES tst_lockwait.cpp
+    LIBS bazashi_core)
+
 bazashi_add_test(NAME tst_scriptnotices LABEL unit
     SOURCES tst_scriptnotices.cpp
     LIBS bazashi_core)
@@ -52,6 +56,10 @@ bazashi_add_test(NAME tst_pgidentifier LABEL unit
 bazashi_add_test(NAME tst_workspacestore LABEL unit
     SOURCES tst_workspacestore.cpp
     LIBS bazashi_app bazashi_db bazashi_core SQLite::SQLite3)
+
+bazashi_add_test(NAME tst_sqlfile LABEL unit
+    SOURCES tst_sqlfile.cpp
+    LIBS bazashi_app bazashi_core)
 
 bazashi_add_test(NAME tst_fuzzy LABEL unit
     SOURCES tst_fuzzy.cpp

@@ -39,6 +39,10 @@ public:
     /// Lets the editor stand aside while a completion popup is open: Enter,
     /// Tab and Escape belong to the list then, not to the text.
     void setCompleter(QCompleter* completer);
+    /// The highlighter re-scans every block it touches; on a file of tens of
+    /// megabytes that is seconds of frozen window on open and on every paste.
+    void setHighlighting(bool on);
+    [[nodiscard]] bool isHighlighting() const;
 
     [[nodiscard]] int lineNumberAreaWidth() const;
     void paintLineNumbers(QPaintEvent* event);

@@ -16,10 +16,12 @@
 #include <QScrollBar>
 #include <QSplitter>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <chrono>
 
+#include "app/BlockerProbe.h"
 #include "app/Connection.h"
 #include "app/ScriptRun.h"
 #include "core/sql/Classifier.h"
@@ -109,6 +111,23 @@ ScriptTab::ScriptTab(app::Connection* connection,
     makePlain(m_status);
     m_status->setObjectName(QStringLiteral("scriptStatus"));
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // A run that stops moving is usually waiting on somebody else's lock, and
+    // "sent 120k · done 118k" standing still says nothing about whose.
+    m_waiting = new QLabel(this);
+    makePlain(m_waiting);
+    m_waiting->setWordWrap(true);
+    m_waiting->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_waiting->setContentsMargins(12, 0, 12, 4);
+    m_waiting->setObjectName(QStringLiteral("scriptWaiting"));
+    m_waiting->hide();
+    m_stallTimer = new QTimer(this);
+    m_stallTimer->setInterval(500);
+    connect(m_stallTimer, &QTimer::timeout, this, &ScriptTab::checkForStall);
+    if (m_connection != nullptr) {
+        m_probe = new app::BlockerProbe(m_connection, this);
+        connect(m_probe, &app::BlockerProbe::blockersFound, this, &ScriptTab::onBlockers);
+    }
+
     m_progress = new QProgressBar(this);
     m_progress->setTextVisible(false);
     m_progress->setMaximumHeight(4);
@@ -196,6 +215,7 @@ ScriptTab::ScriptTab(app::Connection* connection,
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addLayout(top);
+    layout->addWidget(m_waiting);
     layout->addWidget(m_progress);
     layout->addWidget(splitter, 1);
 
@@ -339,6 +359,12 @@ void ScriptTab::start(db::ScriptMode mode) {
     m_startedAt = QDateTime::currentDateTime();
     m_log->clear();
     m_notices->clear();
+    m_waiting->hide();
+    m_lastDone = -1;
+    m_lastSent = 0;
+    m_backendPid = 0;
+    m_doneChangedAt.invalidate();
+    m_stallTimer->start();
     m_noticeTitle->hide();
     m_noticeView->hide();
     m_failure->hide();
@@ -382,6 +408,15 @@ void ScriptTab::onProgress(const db::ScriptProgress& progress) {
                                               1000 / m_check.statements));
     }
     setStatus(tr("sent %1 · done %2").arg(compact(progress.sent), compact(progress.done)));
+    if (progress.backendPid > 0) {
+        m_backendPid = progress.backendPid;
+    }
+    m_lastSent = progress.sent;
+    if (progress.done != m_lastDone || !m_doneChangedAt.isValid()) {
+        m_lastDone = progress.done;
+        m_doneChangedAt.start();
+        m_waiting->hide();
+    }
     m_log->merge(progress.log);
     if (!progress.notices.isEmpty()) {
         m_notices->merge(progress.notices);
@@ -453,6 +488,8 @@ QString ScriptTab::outcomeText(const db::ScriptSummary& summary) {
 void ScriptTab::onFinished(const db::ScriptSummary& summary) {
     m_summary = summary;
     m_running = false;
+    m_stallTimer->stop();
+    m_waiting->hide();
     m_progress->hide();
 
     QString text = QStringLiteral("%1 · %2 · %3")
@@ -502,6 +539,34 @@ void ScriptTab::showFailure(const db::ScriptSummary& summary) {
         m_statement->setPlainText(QString::fromUtf8(failure->statement));
         m_statement->show();
     }
+}
+
+bool ScriptTab::isStalled() const {
+    return !m_summary && m_backendPid > 0 && m_lastSent > m_lastDone && m_doneChangedAt.isValid() &&
+           m_doneChangedAt.elapsed() >= kStallMs;
+}
+
+void ScriptTab::checkForStall() {
+    // Asked again on every tick while stalled, so "idle in transaction for
+    // 3 min" keeps counting and a second blocker in the queue appears once
+    // the first lets go. The probe ignores a question while one is out.
+    if (m_running && m_probe != nullptr && isStalled()) {
+        (void)m_probe->probe(m_backendPid);
+    }
+}
+
+void ScriptTab::onBlockers(int backendPid, const QList<core::LockBlocker>& blockers) {
+    if (backendPid != m_backendPid || !isStalled()) {
+        return;
+    }
+    const QString text = core::describeBlockers(blockers);
+    if (text.isEmpty()) {
+        // Nothing holds it: the statement is just slow.
+        m_waiting->hide();
+        return;
+    }
+    m_waiting->setText(text);
+    m_waiting->show();
 }
 
 void ScriptTab::updateNoticeTitle() {

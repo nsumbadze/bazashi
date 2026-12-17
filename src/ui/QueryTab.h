@@ -4,10 +4,13 @@
 #include <QWidget>
 
 #include "app/SafetyPolicy.h"
+#include "app/SqlFile.h"
 #include "core/QuerySourceSpan.h"
 #include "db/api/ResultChunk.h"
 
+class QLabel;
 class QPoint;
+class QPushButton;
 class QSplitter;
 
 namespace bazashi::app {
@@ -65,6 +68,17 @@ public:
     void setCompletionCatalog(const app::CompletionCatalog& catalog);
     [[nodiscard]] SqlCompleter* completer() const noexcept { return m_completer; }
 
+    /// Makes this the editor of `path`, as read from disk in `format`. A
+    /// large file turns off highlighting and completion and says so, with a
+    /// way to run the file as a script instead.
+    void setFile(const QString& path, const app::SqlFileFormat& format, bool large);
+    [[nodiscard]] const QString& filePath() const noexcept { return m_filePath; }
+    [[nodiscard]] const app::SqlFileFormat& fileFormat() const noexcept { return m_fileFormat; }
+    [[nodiscard]] bool isLargeFile() const noexcept { return m_largeFile; }
+    /// Edited since it was opened or last saved.
+    [[nodiscard]] bool isModified() const;
+    void setModified(bool modified);
+
 public slots:
     void run();
     /// Lays out the statement under the cursor, or the selection.
@@ -86,6 +100,11 @@ signals:
     /// TableTab::exportRequested(): the window owns the command.
     void exportRequested();
     void titleHintChanged(const QString& hint);
+    /// The file, or whether it has unsaved changes, changed: the window
+    /// relabels the tab.
+    void fileStateChanged();
+    /// The large-file banner's button: run the file on disk with Run SQL file.
+    void runAsScriptRequested(const QString& path);
 
 private:
     /// Shows the confirmation and returns whether to go ahead.
@@ -93,6 +112,7 @@ private:
                                                  const QString& sql);
 
     void showResultMenu(const QPoint& position);
+    void updateLargeFileBanner();
 
     void onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns);
     void onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk);
@@ -106,6 +126,13 @@ private:
     ResultTableModel* m_model = nullptr;
     StatusStrip* m_status = nullptr;
     QSplitter* m_splitter = nullptr;
+    QWidget* m_largeBanner = nullptr;
+    QLabel* m_largeText = nullptr;
+    QPushButton* m_runAsScript = nullptr;
+
+    QString m_filePath;
+    app::SqlFileFormat m_fileFormat;
+    bool m_largeFile = false;
 
     bool m_confirmEveryWrite = false;
     /// Set while an EXPLAIN is in flight, so its single JSON row is read as a

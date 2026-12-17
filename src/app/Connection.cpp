@@ -98,9 +98,17 @@ void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
         m_open = false;
         m_openedSessions = 0;
         m_editStage = EditStage::Idle;
+        // An import in flight ends here, and says so: whoever is waiting for
+        // importFinished or importFailed would otherwise wait forever.
+        const bool importing = m_importStage != ImportStage::Idle;
         m_importStage = ImportStage::Idle;
         m_importSource.reset();
         setTransactionState(db::TransactionState::Idle);
+        if (importing) {
+            emit importFailed(core::Error(error).withNextAction(
+                QObject::tr("Nothing was imported: the server rolls back when the connection "
+                            "drops.")));
+        }
         emit connectionLost(error);
         emit closed();
     });
@@ -128,15 +136,17 @@ void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
             this,
             [this](quint64 id, const db::ResultChunkPtr& chunk) { emit rowsChunk(id, chunk); });
 
-    connect(session,
-            &db::pg::PgSession::resultFinished,
-            this,
-            [this, isQuerySession](quint64 id, const db::CommandSummary& summary) {
-                if (isQuerySession) {
-                    setTransactionState(summary.transactionState);
-                }
-                finishExecution(id, summary);
-            });
+    const auto finished = [this, isQuerySession](quint64 id, const db::CommandSummary& summary) {
+        if (isQuerySession) {
+            setTransactionState(summary.transactionState);
+        }
+        finishExecution(id, summary);
+    };
+    connect(session, &db::pg::PgSession::resultFinished, this, finished);
+    // A COPY ends like any statement: it frees the session, reports its
+    // transaction state and moves the import on.
+    connect(session, &db::pg::PgSession::copyFinished, this, finished);
+    connect(session, &db::pg::PgSession::copyWantsData, this, &Connection::feedImportCopy);
 }
 
 void Connection::setTransactionState(db::TransactionState state) {
@@ -485,7 +495,7 @@ db::ImportPlan Connection::previewImport(const db::ImportTarget& target,
 
 bool Connection::importRows(const db::ImportTarget& target,
                             std::shared_ptr<db::ImportSource> source,
-                            int rowsPerStatement) {
+                            int rowsPerBlock) {
     if (m_importStage != ImportStage::Idle || m_editStage != EditStage::Idle) {
         return false;
     }
@@ -496,7 +506,7 @@ bool Connection::importRows(const db::ImportTarget& target,
     // The mapping is checked before a single row is read. A file of a million
     // rows that fails on the target after twenty minutes of parsing is a
     // failure that could have been reported immediately.
-    const db::ImportPlan probe = db::pg::planImport(target, {});
+    const db::ImportPlan probe = db::pg::planCopy(target);
     if (!probe.isUsable()) {
         emit importFailed(core::Error(core::ErrorKind::Config,
                                       QObject::tr("This import cannot run: %1.")
@@ -516,42 +526,77 @@ bool Connection::importRows(const db::ImportTarget& target,
 
     m_importTarget = target;
     m_importSource = std::move(source);
-    m_importBatchRows = db::rowsPerBatch(static_cast<int>(target.columns.size()), rowsPerStatement);
+    m_importBatchRows = std::max(1, rowsPerBlock);
     m_importRows = 0;
-    m_importExpected = 0;
     m_importError = {};
     m_importStage = ImportStage::Beginning;
     m_importExecution = executeBound(QStringLiteral("BEGIN"), {});
     return true;
 }
 
-bool Connection::sendNextImportBatch(bool& finished) {
-    finished = false;
+void Connection::startImportCopy() {
+    m_importStage = ImportStage::Copying;
+    const db::ImportPlan plan = db::pg::planCopy(m_importTarget);
+    m_importExecution = m_nextExecutionId++;
+    // The COPY holds the query session from here to its end, as a statement
+    // would: anything queued behind it waits.
+    m_running = m_importExecution;
+    db::pg::PgSession* session = m_query;
+    const quint64 copyId = m_importExecution;
+    const QByteArray sql = plan.statement.sql.toUtf8();
+    QMetaObject::invokeMethod(
+        session, [session, copyId, sql] { session->runCopy(copyId, sql); }, Qt::QueuedConnection);
+}
+
+void Connection::feedImportCopy(quint64 copyId) {
+    if (m_importStage != ImportStage::Copying || copyId != m_importExecution ||
+        m_importSource == nullptr) {
+        return;
+    }
+    db::pg::PgSession* session = m_query;
+    const auto end = [session, copyId](const QString& failure) {
+        QMetaObject::invokeMethod(
+            session,
+            [session, copyId, failure] { session->endCopyInput(copyId, failure); },
+            Qt::QueuedConnection);
+    };
 
     QList<db::ImportRow> rows;
     if (!m_importSource->nextBatch(m_importBatchRows, rows)) {
-        failImport(core::Error(core::ErrorKind::Config, m_importSource->error())
-                       .withNextAction(QObject::tr("Fix the file and import it again. Nothing "
-                                                   "has been written.")));
-        return false;
+        // Kept here, and reported instead of whatever the server says about
+        // the aborted COPY: the file is what needs fixing.
+        m_importError = core::Error(core::ErrorKind::Config, m_importSource->error())
+                            .withNextAction(QObject::tr("Fix the file and import it again. Nothing "
+                                                        "has been written."));
+        end(m_importError.message());
+        return;
     }
     if (rows.isEmpty()) {
-        finished = true;
-        return false;
+        end({});
+        return;
     }
 
-    const db::ImportPlan plan = db::pg::planImport(m_importTarget, rows);
-    if (!plan.isUsable()) {
-        failImport(core::Error(core::ErrorKind::Config,
-                               QObject::tr("Row %1 cannot be imported: %2.")
-                                   .arg(m_importRows + 1)
-                                   .arg(QString::fromUtf8(db::toString(plan.refusal)))));
-        return false;
+    QByteArray block;
+    const db::ImportRefusal refusal = db::pg::encodeCopyRows(m_importTarget, rows, block);
+    if (refusal != db::ImportRefusal::None) {
+        m_importError = core::Error(core::ErrorKind::Config,
+                                    QObject::tr("Rows %1 to %2 cannot be imported: %3.")
+                                        .arg(m_importRows + 1)
+                                        .arg(m_importRows + rows.size())
+                                        .arg(QString::fromUtf8(db::toString(refusal))))
+                            .withNextAction(QObject::tr("Nothing has been written."));
+        end(m_importError.message());
+        return;
     }
 
-    m_importExpected = plan.expectedRows;
-    m_importExecution = executeBound(plan.statement.sql, plan.statement.parameters);
-    return true;
+    m_importRows += rows.size();
+    emit importProgress(m_importRows);
+    QMetaObject::invokeMethod(
+        session,
+        [session, copyId, block = std::move(block)]() mutable {
+            session->appendCopyData(copyId, std::move(block));
+        },
+        Qt::QueuedConnection);
 }
 
 void Connection::failImport(core::Error error) {
@@ -579,46 +624,53 @@ void Connection::advanceImport(quint64 executionId, const db::CommandSummary& su
             emit importFailed(summary.error);
             return;
         }
-        m_importStage = ImportStage::Inserting;
-        bool finished = false;
-        if (!sendNextImportBatch(finished) && finished) {
-            // An empty file. Committing an empty transaction is the honest
-            // outcome: nothing was wrong, and nothing was written.
-            m_importStage = ImportStage::Committing;
-            m_importExecution = executeBound(QStringLiteral("COMMIT"), {});
-        }
+        startImportCopy();
         return;
     }
 
-    case ImportStage::Inserting: {
+    case ImportStage::Copying: {
+        // An abort of our own -- the file failed -- is reported as itself; the
+        // server's answer to it only says that the COPY was abandoned.
+        if (m_importError.isError()) {
+            failImport(m_importError);
+            return;
+        }
+        if (summary.error.isError() && summary.error.kind() == core::ErrorKind::Connection) {
+            // No ROLLBACK to send: the session is gone, and the server rolls
+            // back a transaction whose connection drops.
+            finish(ImportStage::Idle);
+            emit importFailed(core::Error(summary.error)
+                                  .withNextAction(QObject::tr("Nothing was imported: the server "
+                                                              "rolls back when the connection "
+                                                              "drops.")));
+            return;
+        }
         if (summary.error.isError()) {
-            failImport(summary.error);
+            failImport(core::Error(summary.error)
+                           .withNextAction(QObject::tr("Nothing was imported: the whole file is "
+                                                       "rolled back.")));
             return;
         }
 
-        // The check that makes the import trustworthy. Fewer rows than the
-        // batch carried means a rule or a trigger dropped some, which is a
-        // different table than the file describes.
-        if (summary.affectedRows != m_importExpected) {
+        // The check that makes the import trustworthy. Fewer rows than were
+        // sent means a rule or a trigger dropped some, which is a different
+        // table than the file describes.
+        if (summary.affectedRows != m_importRows) {
             failImport(
                 core::Error(core::ErrorKind::Server,
-                            QObject::tr("A batch of %1 rows reported %2 inserted, so nothing was "
-                                        "imported.")
-                                .arg(m_importExpected)
+                            QObject::tr("%1 rows were sent and the server reported %2 imported, so "
+                                        "nothing was imported.")
+                                .arg(m_importRows)
                                 .arg(summary.affectedRows))
                     .withNextAction(QObject::tr("A rule or trigger on the table may be "
                                                 "redirecting rows.")));
             return;
         }
 
-        m_importRows += summary.affectedRows;
-        emit importProgress(m_importRows);
-
-        bool finished = false;
-        if (!sendNextImportBatch(finished) && finished) {
-            m_importStage = ImportStage::Committing;
-            m_importExecution = executeBound(QStringLiteral("COMMIT"), {});
-        }
+        // An empty file commits an empty transaction: nothing was wrong, and
+        // nothing was written.
+        m_importStage = ImportStage::Committing;
+        m_importExecution = executeBound(QStringLiteral("COMMIT"), {});
         return;
     }
 

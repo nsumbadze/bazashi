@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/QueryTab.h"
 
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSplitter>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 #include "app/Connection.h"
 #include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
 #include "core/sql/Formatter.h"
+#include "ui/PlainText.h"
 #include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -49,8 +53,41 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     resultsLayout->addWidget(m_grid, 1);
     resultsLayout->addWidget(m_plan, 1);
 
+    // Shown only for a large file: what is switched off, and the better tool
+    // for a file this size.
+    m_largeBanner = new QWidget(this);
+    m_largeBanner->setObjectName(QStringLiteral("largeFileBanner"));
+    auto* bannerLayout = new QHBoxLayout(m_largeBanner);
+    bannerLayout->setContentsMargins(12, 6, 12, 6);
+    m_largeText = new QLabel(m_largeBanner);
+    makePlain(m_largeText);
+    m_largeText->setWordWrap(true);
+    m_runAsScript = new QPushButton(tr("Run as script\u2026"), m_largeBanner);
+    m_runAsScript->setObjectName(QStringLiteral("runAsScript"));
+    m_runAsScript->setAutoDefault(false);
+    connect(m_runAsScript, &QPushButton::clicked, this, [this] {
+        if (!m_filePath.isEmpty() && !isModified()) {
+            emit runAsScriptRequested(m_filePath);
+        }
+    });
+    bannerLayout->addWidget(m_largeText, 1);
+    bannerLayout->addWidget(m_runAsScript);
+    m_largeBanner->hide();
+
+    auto* editorPane = new QWidget(this);
+    auto* editorLayout = new QVBoxLayout(editorPane);
+    editorLayout->setContentsMargins(0, 0, 0, 0);
+    editorLayout->setSpacing(0);
+    editorLayout->addWidget(m_largeBanner);
+    editorLayout->addWidget(m_editor, 1);
+
+    connect(m_editor->document(), &QTextDocument::modificationChanged, this, [this] {
+        updateLargeFileBanner();
+        emit fileStateChanged();
+    });
+
     m_splitter = new QSplitter(Qt::Vertical, this);
-    m_splitter->addWidget(m_editor);
+    m_splitter->addWidget(editorPane);
     m_splitter->addWidget(results);
     m_splitter->setStretchFactor(0, 2);
     m_splitter->setStretchFactor(1, 3);
@@ -290,8 +327,46 @@ void QueryTab::cancel() {
     m_connection->cancel(m_executionId);
 }
 
+void QueryTab::setFile(const QString& path, const app::SqlFileFormat& format, bool large) {
+    m_filePath = path;
+    m_fileFormat = format;
+    m_largeFile = large;
+    if (large) {
+        m_editor->setHighlighting(false);
+        // Deleting the completer removes its filters and connections with
+        // it; the Ctrl+Space shortcut checks for it before asking.
+        delete m_completer;
+        m_completer = nullptr;
+    }
+    updateLargeFileBanner();
+    emit fileStateChanged();
+}
+
+bool QueryTab::isModified() const {
+    return m_editor->document()->isModified();
+}
+
+void QueryTab::setModified(bool modified) {
+    m_editor->document()->setModified(modified);
+}
+
+void QueryTab::updateLargeFileBanner() {
+    m_largeBanner->setVisible(m_largeFile);
+    if (!m_largeFile) {
+        return;
+    }
+    m_largeText->setText(tr("Large file: highlighting and completion are off. To run all of "
+                            "it, Run as script streams it from disk instead."));
+    // The script runs the file as saved; with unsaved edits that is not what
+    // is on screen.
+    m_runAsScript->setEnabled(!isModified());
+    m_runAsScript->setToolTip(isModified() ? tr("Save the file first: a script runs what is "
+                                                "on disk.")
+                                           : QString());
+}
+
 void QueryTab::setCompletionCatalog(const app::CompletionCatalog& catalog) {
-    if (m_completer != nullptr) {
+    if (m_completer != nullptr || m_largeFile) {
         return;
     }
     m_completer = new SqlCompleter(*m_editor, catalog, this);
@@ -300,7 +375,11 @@ void QueryTab::setCompletionCatalog(const app::CompletionCatalog& catalog) {
     // other editor; typing opens it once there is enough to narrow by.
     auto* request = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space), m_editor);
     request->setContext(Qt::WidgetShortcut);
-    connect(request, &QShortcut::activated, this, [this] { m_completer->suggest(true); });
+    connect(request, &QShortcut::activated, this, [this] {
+        if (m_completer != nullptr) {
+            m_completer->suggest(true);
+        }
+    });
 }
 
 void QueryTab::showResultMenu(const QPoint& position) {

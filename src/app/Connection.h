@@ -161,17 +161,18 @@ public:
     /// nobody can reason about -- neither the old contents nor the new ones --
     /// and the row that failed is usually the one worth reading about.
     ///
-    /// Each batch must report inserting exactly the number of rows it carried.
-    /// Fewer means a rule or trigger silently dropped rows, which is a
-    /// different table than the file describes, so the whole import is rolled
-    /// back rather than committed as a partial success.
+    /// The rows stream through one `COPY … FROM STDIN`, which must report
+    /// exactly the number of rows sent. Fewer means a rule or trigger silently
+    /// dropped some, which is a different table than the file describes, so
+    /// the whole import is rolled back rather than committed as a partial
+    /// success.
     ///
     /// The connection holds `source` until the import ends. Reports
     /// `importProgress`, then `importFinished` or `importFailed`. Returns
     /// false when nothing was sent.
     bool importRows(const db::ImportTarget& target,
                     std::shared_ptr<db::ImportSource> source,
-                    int rowsPerStatement = kDefaultImportBatch);
+                    int rowsPerBlock = kDefaultImportBatch);
 
     /// The statement `importRows` would send for one batch, without sending
     /// it. For the preview: the interface shows what will run, and asking the
@@ -181,9 +182,10 @@ public:
 
     [[nodiscard]] bool isImporting() const noexcept { return m_importStage != ImportStage::Idle; }
 
-    /// Rows per INSERT. Large enough that a big file is not a round trip per
-    /// row, small enough that one failing batch names a narrow range of lines.
-    static constexpr int kDefaultImportBatch = 500;
+    /// Rows read from the source and sent as one block of COPY data. The file
+    /// is parsed on this thread, so a block is kept small enough to parse
+    /// between two frames; COPY itself makes no round trip per block.
+    static constexpr int kDefaultImportBatch = 2000;
 
     /// A table name quoted for this engine, for an export's INSERT statements.
     /// Here rather than in the interface because quoting is engine-specific.
@@ -294,16 +296,16 @@ private:
     /// can fail, at which point the answer is always ROLLBACK.
     enum class EditStage : std::uint8_t { Idle, Beginning, Applying, Committing, RollingBack };
 
-    /// Where an import transaction has got to. Same shape as an edit -- BEGIN,
-    /// statements, COMMIT -- but it *pulls* its statements from a source as it
-    /// goes, because the file is too big to plan up front.
-    enum class ImportStage : std::uint8_t { Idle, Beginning, Inserting, Committing, RollingBack };
+    /// Where an import transaction has got to: BEGIN, one COPY fed from the
+    /// source as the session asks for more, then COMMIT -- or ROLLBACK.
+    enum class ImportStage : std::uint8_t { Idle, Beginning, Copying, Committing, RollingBack };
 
     void advanceImport(quint64 executionId, const db::CommandSummary& summary);
     void failImport(core::Error error);
-    /// Pulls the next batch and sends it. False when the source is exhausted
-    /// or failed; `finished` says which.
-    bool sendNextImportBatch(bool& finished);
+    void startImportCopy();
+    /// The session has sent the previous block: pull the next and send it, or
+    /// end the COPY -- with a reason, when the source failed.
+    void feedImportCopy(quint64 copyId);
 
     void advanceEdit(quint64 executionId, const db::CommandSummary& summary);
     void failEdit(core::Error error);
@@ -341,7 +343,7 @@ private:
     db::ImportTarget m_importTarget;
     std::shared_ptr<db::ImportSource> m_importSource;
     int m_importBatchRows = kDefaultImportBatch;
-    int m_importExpected = 0;
+    /// Rows handed to the COPY so far: what the server must report at the end.
     qint64 m_importRows = 0;
     quint64 m_importExecution = 0;
     core::Error m_importError;

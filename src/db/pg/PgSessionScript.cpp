@@ -779,6 +779,7 @@ void PgSession::scriptEmitProgress() {
     ScriptProgress progress;
     progress.sent = run.sent;
     progress.done = run.done;
+    progress.backendPid = m_conn ? PQbackendPID(m_conn.get()) : 0;
     progress.log = run.log.take();
     progress.notices = run.notices.take();
     progress.results.reserve(run.finished.size());

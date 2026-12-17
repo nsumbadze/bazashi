@@ -27,4 +27,20 @@ namespace bazashi::db::pg {
 /// do what it said, and the whole import is rolled back.
 [[nodiscard]] ImportPlan planImport(const ImportTarget& target, const QList<ImportRow>& rows);
 
+/// `COPY schema.relation (columns) FROM STDIN`, or the reason there is none.
+///
+/// What an import actually sends. COPY streams rows instead of carrying them
+/// as bound parameters, which costs one round trip for the whole file rather
+/// than one per batch -- and keeps planImport's properties: the columns are
+/// named, and values are data the server runs through each column's own input
+/// function, never text it parses as SQL.
+[[nodiscard]] ImportPlan planCopy(const ImportTarget& target);
+
+/// Appends `rows` to `out` in COPY's text format: one line per row, values
+/// separated by tabs, `\N` for NULL, and backslash, tab, newline and carriage
+/// return escaped so a value can hold any of them. Refuses a row whose length
+/// does not match the target's columns, appending nothing for the batch.
+[[nodiscard]] ImportRefusal
+encodeCopyRows(const ImportTarget& target, const QList<ImportRow>& rows, QByteArray& out);
+
 } // namespace bazashi::db::pg
