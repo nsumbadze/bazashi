@@ -70,7 +70,8 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
 
 * **done** — CSV and JSON export, with chosen columns, and the whole table or the page
 * **done** — SQL INSERT export
-* **done** — CSV import, all rows or none, with a column mapping
+* **done** — CSV import, all rows or none, with a column mapping, streamed through
+  `COPY … FROM STDIN`
 * **done** — Whole-database dump and restore through `pg_dump` / `pg_restore` / `psql`
 * in progress — Run SQL file: a large file as one checked transaction, dry run by
   default, statements pipelined. The splitter and the check pass exist (transaction
@@ -79,7 +80,7 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
   own, through a libpq pipeline (ADR-0014). The panel exists too: "Run SQL file…" opens
   a tab that checks the file, runs it, collapses the log and saves it owner-only, and
   shows the server's notices and warnings with the lines that raised them. Still to
-  come: "Waiting on", COPY import, and opening and saving large files
+  come: "Waiting on", and opening and saving large files
 * not yet — Open an export in another application
 * not yet — Copy data between databases
 

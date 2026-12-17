@@ -36,6 +36,21 @@ Recorded so far, 2026-12-16, without a database: the check pass takes **71 ms** 
 counting statement kinds) in a Release build and 343 ms in Debug. The budgets that need a
 server have **not been measured yet**; they are not claimed as met until they have.
 
+### CSV import
+
+An import streams the file through one `COPY … FROM STDIN` inside its transaction. The
+reference is the importer it replaced: multi-row `INSERT`s of 500 rows, one round trip
+and one parse-and-plan each, rebuilt inside the test from `planImport`. The fixture is
+100,000 rows of four typed columns, generated at run time.
+
+| Budget | Threshold | How it is measured |
+|---|---|---|
+| Import time | ≥ 5× faster than the `INSERT` batches | `tst_importbudgets`, same file, same table |
+| GUI event-loop gap during the import | ≤ 50 ms | 1 ms heartbeat on the GUI thread |
+
+**Not measured yet**: both need a server. The test fails only if COPY is slower than
+the batches it replaced, or if the interface stalls for two seconds.
+
 ## Enforced result storage limits
 
 Ordinary executions stop at **1,000,000 rows or 128 MiB** of owned chunk storage.
