@@ -226,6 +226,14 @@ std::optional<core::QuerySourceSpan> SqlEditor::statementToRun() const {
     return span;
 }
 
+void SqlEditor::setHighlighting(bool on) {
+    m_highlighter->setDocument(on ? document() : nullptr);
+}
+
+bool SqlEditor::isHighlighting() const {
+    return m_highlighter->document() != nullptr;
+}
+
 void SqlEditor::setCompleter(QCompleter* completer) {
     m_completer = completer;
 }
