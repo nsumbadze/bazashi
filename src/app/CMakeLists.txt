@@ -12,6 +12,7 @@ add_library(bazashi_app STATIC
     LibsecretStore.cpp
     SafetyPolicy.cpp
     SchemaCatalog.cpp
+    BlockerProbe.cpp
     ScriptRun.cpp
     Settings.cpp
     SshTunnel.cpp
