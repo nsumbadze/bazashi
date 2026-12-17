@@ -41,6 +41,10 @@ bazashi_add_test(NAME tst_scriptlog LABEL unit
     SOURCES tst_scriptlog.cpp
     LIBS bazashi_core)
 
+bazashi_add_test(NAME tst_lockwait LABEL unit
+    SOURCES tst_lockwait.cpp
+    LIBS bazashi_core)
+
 bazashi_add_test(NAME tst_scriptnotices LABEL unit
     SOURCES tst_scriptnotices.cpp
     LIBS bazashi_core)

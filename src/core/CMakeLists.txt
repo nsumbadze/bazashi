@@ -8,6 +8,7 @@ add_library(bazashi_core STATIC
     csv/CsvReader.cpp
     Fuzzy.cpp
     QuerySourceSpan.cpp
+    LockWait.cpp
     ScriptLog.cpp
     ScriptNotices.cpp
     sql/Classifier.cpp
