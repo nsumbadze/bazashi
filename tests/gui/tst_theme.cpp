@@ -88,6 +88,8 @@ private slots:
     void aTickedRowInAListShowsATickNotACross();
     void gridSelectionStaysSubtleAfterRepainting_data();
     void gridSelectionStaysSubtleAfterRepainting();
+    void theModeKeyDecidesLightOrDark();
+    void anOlderThemeIsResolvedTheWayOmarchyResolvesIt();
 };
 
 void TestTheme::gridSelectionStaysSubtleAfterRepainting_data() {
@@ -816,6 +818,53 @@ void TestTheme::aTickedRowInAListShowsATickNotACross() {
         QVERIFY2(!sheet.contains(selector),
                  qPrintable(QStringLiteral("%1 takes the mark away from AppStyle").arg(selector)));
     }
+}
+
+void TestTheme::theModeKeyDecidesLightOrDark() {
+    // Omarchy's order: the `mode` key wins over what the background looks
+    // like. A light theme with a dark-ish background is still light.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/colors.toml");
+    QVERIFY(writeFile(path,
+                      "mode = \"light\"\n"
+                      "background = \"#303030\"\n"
+                      "foreground = \"#f0f0f0\"\n"));
+    Palette palette;
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QVERIFY2(!palette.isDark, "mode = \"light\" must make the theme light");
+
+    // A light.mode file beside an older file without the key does the same.
+    QVERIFY(writeFile(path, "background = \"#303030\"\nforeground = \"#f0f0f0\"\n"));
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QVERIFY(palette.isDark);
+    QVERIFY(writeFile(dir.path() + QStringLiteral("/light.mode"), QByteArray()));
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QVERIFY(!palette.isDark);
+}
+
+void TestTheme::anOlderThemeIsResolvedTheWayOmarchyResolvesIt() {
+    // Before Omarchy 4 a theme was ANSI slots. Omarchy still reads those, with
+    // its own fallbacks: no `accent` means color4, no selection colours means
+    // color8 behind bright_foreground (color15).
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/colors.toml");
+    QVERIFY(writeFile(path,
+                      "background = \"#101010\"\n"
+                      "foreground = \"#d0d0d0\"\n"
+                      "color1 = \"#aa0000\"\n"
+                      "color4 = \"#0000aa\"\n"
+                      "color8 = \"#555555\"\n"
+                      "color15 = \"#ffffff\"\n"));
+    Palette palette;
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QCOMPARE(palette.accent.name(), QStringLiteral("#0000aa"));
+    QCOMPARE(palette.keyword.name(), QStringLiteral("#0000aa"));
+    QCOMPARE(palette.error.name(), QStringLiteral("#aa0000"));
+    QCOMPARE(palette.selectionBackground.name(), QStringLiteral("#555555"));
+    QCOMPARE(palette.selectionForeground.name(), QStringLiteral("#ffffff"));
+    QCOMPARE(palette.comment.name(), QStringLiteral("#555555"));
 }
 
 int main(int argc, char** argv) {

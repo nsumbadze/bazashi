@@ -177,6 +177,10 @@ public:
 
     /// Parses one Omarchy colours file. Returns false when the file is missing
     /// or has no usable colours, leaving the palette untouched.
+    ///
+    /// Both formats: Omarchy 4's named keys (`red`, `selection`, `mode`) and
+    /// the ANSI `color0`..`color15` of earlier releases, resolved the way
+    /// Omarchy's own `omarchy-theme-color` resolves them.
     [[nodiscard]] static bool parseOmarchyColors(const QString& path, Palette& palette);
 
     [[nodiscard]] static Palette builtInDark();

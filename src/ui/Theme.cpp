@@ -16,6 +16,7 @@
 #include <QTextStream>
 #include <QTimer>
 
+#include <initializer_list>
 #include <memory>
 
 #include "ui/AppStyle.h"
@@ -237,61 +238,108 @@ bool ThemeManager::parseOmarchyColors(const QString& path, Palette& palette) {
         return false;
     }
 
-    // The file is flat `key = "#rrggbb"` and nothing else, so a forty-line
-    // reader beats a TOML dependency for sixteen key-value pairs.
+    // The file is flat `key = "value"` and nothing else, so a short reader
+    // beats a TOML dependency. The value is what sits between the quotes;
+    // anything after them, an inline comment included, is ignored, as
+    // omarchy-theme-color ignores it.
     static const QRegularExpression entry(
         // Custom raw-string delimiter: the pattern itself contains )" which
         // would otherwise close a plain R"( ... )".
-        QStringLiteral(R"RX(^\s*([A-Za-z0-9_]+)\s*=\s*"([^"]*)"\s*$)RX"));
+        QStringLiteral(R"RX(^\s*([A-Za-z0-9_-]+)\s*=\s*["']([^"']*)["'])RX"));
 
-    QHash<QString, QColor> colors;
+    QHash<QString, QString> keys;
     QTextStream stream(&file);
     while (!stream.atEnd()) {
-        const QString line = stream.readLine();
-        const QRegularExpressionMatch match = entry.match(line);
-        if (!match.hasMatch()) {
-            continue;
-        }
-        const QColor color(match.captured(2));
-        if (color.isValid()) {
-            colors.insert(match.captured(1), color);
+        const QRegularExpressionMatch match = entry.match(stream.readLine());
+        if (match.hasMatch()) {
+            keys.insert(match.captured(1), match.captured(2).trimmed());
         }
     }
 
-    if (!colors.contains(QStringLiteral("background")) ||
-        !colors.contains(QStringLiteral("foreground"))) {
+    // Resolution, ported from Omarchy's bin/omarchy-theme-color, which every
+    // Omarchy consumer -- the templates, the terminal, Qt -- goes through. Two
+    // formats reach it: Omarchy 4's named palette (`red`, `selection`,
+    // `muted`, `mode`) and the ANSI `color0`..`color15` of earlier releases.
+    // Only the keys read below are resolved, in Omarchy's order.
+    const auto has = [&keys](const char* key) {
+        return !keys.value(QString::fromLatin1(key)).isEmpty();
+    };
+    const auto value = [&keys](const char* key) { return keys.value(QString::fromLatin1(key)); };
+    const auto fillFrom = [&](const char* key, std::initializer_list<const char*> sources) {
+        if (has(key)) {
+            return;
+        }
+        for (const char* source : sources) {
+            if (has(source)) {
+                keys.insert(QString::fromLatin1(key), value(source));
+                return;
+            }
+        }
+    };
+
+    fillFrom("background", {"bg", "color0"});
+    fillFrom("foreground", {"fg", "color7"});
+    fillFrom("dark_foreground", {"dark_fg"});
+    fillFrom("bright_foreground", {"bright_fg"});
+    fillFrom("red", {"color1"});
+    fillFrom("green", {"color2"});
+    fillFrom("yellow", {"color3"});
+    fillFrom("blue", {"color4"});
+    fillFrom("magenta", {"color5", "purple"});
+    fillFrom("cyan", {"color6"});
+    fillFrom("bright_foreground", {"color15", "foreground"});
+    fillFrom("dark_foreground", {"color8", "foreground"});
+    fillFrom("muted", {"color8", "dark_foreground"});
+    // color0 is overwritten with the resolved background before this runs.
+    fillFrom("selection", {"selection_background", "color8", "background"});
+    fillFrom("selection_background", {"selection"});
+    fillFrom("selection_foreground", {"bright_foreground"});
+    fillFrom("accent", {"color4", "blue"});
+
+    const QColor background(value("background"));
+    const QColor foreground(value("foreground"));
+    if (!background.isValid() || !foreground.isValid()) {
         // Without these two nothing else can be derived, and half a theme looks
         // worse than the fallback.
         return false;
     }
 
-    const auto colorOr = [&colors](const QString& key, const QColor& fallback) {
-        const auto it = colors.constFind(key);
-        return it != colors.constEnd() ? *it : fallback;
+    // Omarchy's precedence for light or dark: the `mode` key, the older
+    // `theme_type`, a light.mode file beside the colours, and only then the
+    // background itself -- light when its channels sum past 382.
+    fillFrom("mode", {"theme_type"});
+    bool light = false;
+    if (has("mode")) {
+        light = value("mode") == QStringLiteral("light");
+    } else if (QFileInfo::exists(QFileInfo(path).absolutePath() + QStringLiteral("/light.mode"))) {
+        light = true;
+    } else {
+        light = background.red() + background.green() + background.blue() > 382;
+    }
+
+    const auto colorOr = [&value](const char* key, const QColor& fallback) {
+        const QColor color(value(key));
+        return color.isValid() ? color : fallback;
     };
 
-    palette.background = colors.value(QStringLiteral("background"));
-    palette.foreground = colors.value(QStringLiteral("foreground"));
+    palette.background = background;
+    palette.foreground = foreground;
+    palette.isDark = !light;
 
-    // Light or dark is decided by the theme's own background, not by the
-    // marker file alone: a theme is light if its background is light.
-    palette.isDark = palette.background.lightnessF() < 0.5F;
-
-    palette.accent = colorOr(QStringLiteral("accent"), palette.foreground);
-    palette.selectionBackground = colorOr(QStringLiteral("selection_background"), palette.accent);
-    palette.selectionForeground =
-        colorOr(QStringLiteral("selection_foreground"), palette.background);
+    palette.accent = colorOr("accent", palette.foreground);
+    palette.selectionBackground = colorOr("selection_background", palette.accent);
+    palette.selectionForeground = colorOr("selection_foreground", palette.background);
 
     // The ANSI slots, used the way terminal themes intend them.
-    palette.error = colorOr(QStringLiteral("color1"), QColor(0xD0, 0x3A, 0x3A));
-    palette.success = colorOr(QStringLiteral("color2"), palette.accent);
-    palette.warning = colorOr(QStringLiteral("color3"), palette.accent);
-    palette.keyword = colorOr(QStringLiteral("color4"), palette.accent);
-    palette.function = colorOr(QStringLiteral("color6"), palette.accent);
-    palette.string = colorOr(QStringLiteral("color2"), palette.foreground);
-    palette.number = colorOr(QStringLiteral("color3"), palette.foreground);
-    palette.comment = colorOr(QStringLiteral("color8"), palette.foreground);
-    palette.operatorColor = colorOr(QStringLiteral("color5"), palette.foreground);
+    palette.error = colorOr("red", QColor(0xD0, 0x3A, 0x3A));
+    palette.success = colorOr("green", palette.accent);
+    palette.warning = colorOr("yellow", palette.accent);
+    palette.keyword = colorOr("blue", palette.accent);
+    palette.function = colorOr("cyan", palette.accent);
+    palette.string = colorOr("green", palette.foreground);
+    palette.number = colorOr("yellow", palette.foreground);
+    palette.comment = colorOr("muted", palette.foreground);
+    palette.operatorColor = colorOr("magenta", palette.foreground);
 
     deriveSurfaces(palette);
     return true;
@@ -413,11 +461,8 @@ void ThemeManager::reload() {
             }
             const QString colours = choice.directory + QStringLiteral("/colors.toml");
             Palette named;
+            // A light.mode marker beside the colours is read by the parser.
             if (parseOmarchyColors(colours, named)) {
-                if (QFileInfo::exists(choice.directory + QStringLiteral("/light.mode"))) {
-                    named.isDark = false;
-                    deriveSurfaces(named);
-                }
                 m_palette = named;
                 m_usingSystemTheme = false;
                 m_sourcePath = colours;
@@ -435,12 +480,6 @@ void ThemeManager::reload() {
 
     Palette parsed;
     if (parseOmarchyColors(colorsPath, parsed)) {
-        // The marker file is authoritative when present; the background
-        // lightness is the fallback signal.
-        if (QFileInfo::exists(directory + QStringLiteral("/light.mode"))) {
-            parsed.isDark = false;
-            deriveSurfaces(parsed);
-        }
         m_palette = parsed;
         m_usingSystemTheme = true;
         m_sourcePath = colorsPath;
