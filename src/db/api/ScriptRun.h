@@ -13,6 +13,7 @@
 
 #include "core/Error.h"
 #include "core/ScriptLog.h"
+#include "core/ScriptNotices.h"
 #include "core/sql/ScriptSplitter.h"
 #include "db/api/ResultChunk.h"
 #include "db/api/ResultMemory.h"
@@ -76,6 +77,8 @@ struct ScriptProgress {
     qint64 done = 0;
     /// The log since the previous report. Merge it; do not replace with it.
     core::ScriptLog log;
+    /// Notices and warnings since the previous report. Merge these too.
+    core::ScriptNotices notices;
     /// SELECT results completed since the previous report, oldest first, at
     /// most `keptResults` of them.
     std::vector<ScriptResult> results;

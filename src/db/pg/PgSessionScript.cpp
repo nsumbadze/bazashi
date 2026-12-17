@@ -114,6 +114,10 @@ void PgSession::runScript(bazashi::db::ScriptRunRequest request) {
     m_script->timer.start();
     m_job = Job::Script;
     setState(State::ReadingResults);
+    // Without a receiver of its own, libpq prints every notice to stderr --
+    // where nobody running a script would look, and where a migration that
+    // warns a thousand times would bury everything else.
+    m_previousNoticeReceiver = PQsetNoticeReceiver(m_conn.get(), &PgSession::scriptOnNotice, this);
 
     // A read-only connection opens a read-only transaction and then takes a
     // snapshot. After the first query, PostgreSQL refuses `SET TRANSACTION
@@ -211,6 +215,49 @@ void PgSession::scriptOnTick() {
         run.cancelSentAt.elapsed() >= kCancelRepeatMs) {
         scriptRequestServerCancel();
     }
+}
+
+void PgSession::scriptOnNotice(void* session, const PGresult* notice) {
+    // Called from inside libpq -- PQisBusy, PQgetResult -- on this session's
+    // thread. It records and returns: calling back into libpq from here is not
+    // allowed, and nothing here may block.
+    auto* self = static_cast<PgSession*>(session);
+    if (self == nullptr || !self->m_script || notice == nullptr) {
+        return;
+    }
+    PgScriptState& run = *self->m_script;
+
+    // The untranslated severity, so that WARNING is recognised whatever
+    // language the server speaks. Servers before 9.6 send only the translated
+    // one.
+    const char* severity = PQresultErrorField(notice, PG_DIAG_SEVERITY_NONLOCALIZED);
+    if (severity == nullptr) {
+        severity = PQresultErrorField(notice, PG_DIAG_SEVERITY);
+    }
+    const char* message = PQresultErrorField(notice, PG_DIAG_MESSAGE_PRIMARY);
+    if (message == nullptr) {
+        message = PQresultErrorMessage(notice);
+    }
+
+    // A notice comes before the result of the statement that raised it, and
+    // libpq parses no further than one finished result ahead, so the
+    // statement at the front of the queue is the one running. Anything else
+    // at the front -- BEGIN, a sync, COMMIT -- has no line in the file.
+    qint64 line = 0;
+    if (!run.inFlight.empty() && run.inFlight.front().kind == Sent::Statement) {
+        line = run.inFlight.front().statement.firstLine;
+    }
+    run.notices.append(QString::fromUtf8(severity != nullptr ? severity : ""),
+                       QString::fromUtf8(message != nullptr ? message : ""),
+                       line);
+}
+
+void PgSession::scriptRestoreNoticeReceiver() {
+    if (m_conn && m_previousNoticeReceiver != nullptr) {
+        // libpq's default receiver ignores its argument.
+        (void)PQsetNoticeReceiver(m_conn.get(), m_previousNoticeReceiver, nullptr);
+    }
+    m_previousNoticeReceiver = nullptr;
 }
 
 // --- the pump --------------------------------------------------------------
@@ -726,13 +773,14 @@ void PgSession::scriptEmitProgress() {
     }
     PgScriptState& run = *m_script;
     if (run.sent == run.reportedSent && run.done == run.reportedDone && run.log.isEmpty() &&
-        run.finished.empty()) {
+        run.notices.isEmpty() && run.finished.empty()) {
         return;
     }
     ScriptProgress progress;
     progress.sent = run.sent;
     progress.done = run.done;
     progress.log = run.log.take();
+    progress.notices = run.notices.take();
     progress.results.reserve(run.finished.size());
     for (ScriptResult& result : run.finished) {
         progress.results.push_back(std::move(result));
@@ -804,6 +852,7 @@ void PgSession::scriptFinish(bool connectionUsable) {
         }
     }
 
+    scriptRestoreNoticeReceiver();
     m_script.reset();
     m_job = Job::None;
     m_cancelDeadline.stop();
@@ -838,6 +887,7 @@ void PgSession::scriptAbandon(const core::Error& error) {
     const ScriptSummary summary = scriptSummary(outcome);
     const quint64 runId = run.request.runId;
 
+    scriptRestoreNoticeReceiver();
     m_script.reset();
     m_job = Job::None;
     teardown();
