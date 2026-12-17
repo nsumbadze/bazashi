@@ -57,6 +57,10 @@ bazashi_add_test(NAME tst_workspacestore LABEL unit
     SOURCES tst_workspacestore.cpp
     LIBS bazashi_app bazashi_db bazashi_core SQLite::SQLite3)
 
+bazashi_add_test(NAME tst_sqlfile LABEL unit
+    SOURCES tst_sqlfile.cpp
+    LIBS bazashi_app bazashi_core)
+
 bazashi_add_test(NAME tst_fuzzy LABEL unit
     SOURCES tst_fuzzy.cpp
     LIBS bazashi_core)
