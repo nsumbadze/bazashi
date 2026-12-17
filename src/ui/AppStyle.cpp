@@ -3,6 +3,7 @@
 
 #include <QPainter>
 #include <QPainterPath>
+#include <QStyleFactory>
 #include <QStyleOption>
 
 #include "ui/Theme.h"
@@ -53,6 +54,9 @@ void drawChevron(QPainter* painter, const QRect& rect, const QColor& color, int 
 }
 
 } // namespace
+
+AppStyle::AppStyle()
+    : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion"))) {}
 
 int AppStyle::styleHint(StyleHint hint,
                         const QStyleOption* option,

@@ -133,3 +133,9 @@ bazashi_add_test(NAME tst_typography LABEL gui
     LIBS bazashi_ui bazashi_core)
 target_compile_definitions(tst_typography PRIVATE
     "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+
+# Its own process because what it guards against is chosen before QApplication
+# exists: it starts with QT_STYLE_OVERRIDE naming a different style.
+bazashi_add_test(NAME tst_platformtheme LABEL gui
+    SOURCES tst_platformtheme.cpp
+    LIBS bazashi_ui bazashi_core)
