@@ -187,6 +187,21 @@ Palette ThemeManager::builtInHackerman() {
     return palette;
 }
 
+QString ThemeManager::displayName(const QString& directoryName) {
+    // omarchy-theme-list's `s/(^|-)([a-z])/\1\u\2/g; s/-/ /g`, so a theme is
+    // called the same thing here as in Omarchy's own picker.
+    QString label = directoryName;
+    bool wordStart = true;
+    for (QChar& character : label) {
+        if (wordStart && character >= QLatin1Char('a') && character <= QLatin1Char('z')) {
+            character = character.toUpper();
+        }
+        wordStart = character == QLatin1Char('-');
+    }
+    label.replace(QLatin1Char('-'), QLatin1Char(' '));
+    return label;
+}
+
 QList<ThemeManager::ThemeChoice> ThemeManager::builtInThemes() {
     // The colon prefix keeps these out of the namespace of Omarchy theme
     // directory names, so a theme called "hackerman" on disk stays reachable.
@@ -388,14 +403,9 @@ QList<ThemeManager::ThemeChoice> ThemeManager::availableThemes() {
             if (!QFileInfo::exists(entry.absoluteFilePath() + QStringLiteral("/colors.toml"))) {
                 continue;
             }
-            QString label = entry.fileName();
-            label.replace(QLatin1Char('-'), QLatin1Char(' '));
-            if (!label.isEmpty()) {
-                label[0] = label[0].toUpper();
-            }
             found.insert(entry.fileName(),
                          ThemeChoice{.name = entry.fileName(),
-                                     .label = label,
+                                     .label = displayName(entry.fileName()),
                                      .directory = entry.absoluteFilePath()});
         }
     }

@@ -133,6 +133,9 @@ public:
     /// The palette behind a built-in name, or nothing when the name is not one.
     [[nodiscard]] static std::optional<Palette> builtInPalette(const QString& name);
 
+    /// Omarchy's name for a theme directory: "tokyo-night" is "Tokyo Night".
+    [[nodiscard]] static QString displayName(const QString& directoryName);
+
     /// Every Omarchy theme installed on this machine, by name.
     ///
     /// Both the shipped set and anything the user dropped in their own themes

@@ -90,6 +90,7 @@ private slots:
     void gridSelectionStaysSubtleAfterRepainting();
     void theModeKeyDecidesLightOrDark();
     void anOlderThemeIsResolvedTheWayOmarchyResolvesIt();
+    void themeNamesAreTheOnesOmarchyShows();
 };
 
 void TestTheme::gridSelectionStaysSubtleAfterRepainting_data() {
@@ -865,6 +866,17 @@ void TestTheme::anOlderThemeIsResolvedTheWayOmarchyResolvesIt() {
     QCOMPARE(palette.selectionBackground.name(), QStringLiteral("#555555"));
     QCOMPARE(palette.selectionForeground.name(), QStringLiteral("#ffffff"));
     QCOMPARE(palette.comment.name(), QStringLiteral("#555555"));
+}
+
+void TestTheme::themeNamesAreTheOnesOmarchyShows() {
+    // omarchy-theme-list's own spelling, so the picker here and Omarchy's
+    // agree on what a theme is called.
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("tokyo-night")),
+             QStringLiteral("Tokyo Night"));
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("catppuccin-latte")),
+             QStringLiteral("Catppuccin Latte"));
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("retro-82")), QStringLiteral("Retro 82"));
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("nord")), QStringLiteral("Nord"));
 }
 
 int main(int argc, char** argv) {
