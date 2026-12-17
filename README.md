@@ -52,10 +52,10 @@ PostgreSQL first, through `libpq` directly.
 There are no packages yet. Build from source, as described below. An Arch package
 is planned; see the [roadmap](docs/04-roadmap.md).
 
-bazashi runs on Linux. It is developed and tested on Arch Linux under Hyprland
-(Wayland), and follows the Omarchy theme when there is one. It ships its own light
-and dark themes, so Omarchy is not required. Other desktops should work but have
-not been tested yet.
+bazashi runs on Linux. It is developed on Arch Linux under Hyprland (Wayland) and
+follows the Omarchy theme when there is one. Elsewhere it looks the same: every stock
+Omarchy theme and Omarchy's monospace font ship with it, and Tokyo Night, Omarchy's
+default, is the fallback. Other desktops should work but have not been tested yet.
 
 ## What it is not
 

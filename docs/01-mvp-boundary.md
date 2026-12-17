@@ -24,8 +24,9 @@ Workspace restoration is subject to the user's editor-persistence preferences.
    cursor positions.
 10. A read-only connection is enforced at the session level and re-asserted per execution.
 11. `Ctrl+Shift+P` opens a command palette over the live command registry.
-12. The Omarchy theme is applied automatically with live reload, with a built-in dark
-    fallback on other systems.
+12. The Omarchy theme is applied automatically with live reload. On other systems the
+    stock Omarchy themes ship with the application and Tokyo Night, Omarchy's default,
+    is the fallback.
 
 ## Explicitly not in v0.1
 
