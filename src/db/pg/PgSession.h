@@ -25,6 +25,33 @@ namespace bazashi::db::pg {
 
 struct PgScriptState;
 
+/// One COPY FROM STDIN in flight on a PgSession.
+///
+/// At namespace scope, not nested in PgSession: a nested struct with default
+/// member initializers is not default-constructible to clang until the
+/// enclosing class is complete, so std::optional<>::emplace() fails to compile
+/// on clang 17 while GCC accepts it.
+struct PgCopyState {
+    enum class Phase : std::uint8_t {
+        /// The COPY statement is on its way; the server has not yet said
+        /// it is ready for data.
+        Starting,
+        Sending,
+        /// The end of the data has been sent; waiting for the outcome.
+        Reading,
+    };
+    quint64 id = 0;
+    QElapsedTimer timer;
+    std::deque<QByteArray> queued;
+    QByteArray failure;
+    core::Error error;
+    QString commandTag;
+    long long affectedRows = -1;
+    Phase phase = Phase::Starting;
+    bool inputEnded = false;
+    bool dataRequested = false;
+};
+
 /// One PostgreSQL connection, driven entirely by socket readiness.
 ///
 /// A PgSession lives on a database I/O thread and is the *only* thing that ever
@@ -299,26 +326,7 @@ private:
     void scriptRequestServerCancel();
     void scriptEmitProgress();
     // COPY FROM STDIN; PgSessionCopy.cpp.
-    struct CopyState {
-        enum class Phase : std::uint8_t {
-            /// The COPY statement is on its way; the server has not yet said
-            /// it is ready for data.
-            Starting,
-            Sending,
-            /// The end of the data has been sent; waiting for the outcome.
-            Reading,
-        };
-        quint64 id = 0;
-        QElapsedTimer timer;
-        std::deque<QByteArray> queued;
-        QByteArray failure;
-        core::Error error;
-        QString commandTag;
-        long long affectedRows = -1;
-        Phase phase = Phase::Starting;
-        bool inputEnded = false;
-        bool dataRequested = false;
-    };
+    using CopyState = PgCopyState;
     void copyPump();
     [[nodiscard]] bool copyStart();
     [[nodiscard]] bool copySend();
