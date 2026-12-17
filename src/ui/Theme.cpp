@@ -1053,31 +1053,65 @@ QStatusBar::item { border: none; }
            images;
 }
 
+QPalette ThemeManager::qtPaletteFor(const Palette& palette) {
+    const Palette& p = palette;
+    QPalette qtPalette;
+
+    // Every role in every group first, so that none is left for
+    // QApplication::setPalette to fill from the platform theme. Those used to
+    // be Light, Midlight, Dark, Mid, Shadow, BrightText and LinkVisited --
+    // the bevel colours Fusion draws frame lines with -- and they came out as
+    // GTK's colours under the gtk3 platform theme and as Fusion's light greys
+    // everywhere else.
+    for (const QPalette::ColorGroup group :
+         {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        for (int role = 0; role < QPalette::NColorRoles; ++role) {
+            qtPalette.setColor(group, static_cast<QPalette::ColorRole>(role), p.foreground);
+        }
+    }
+
+    qtPalette.setColor(QPalette::Window, p.background);
+    qtPalette.setColor(QPalette::WindowText, p.foreground);
+    qtPalette.setColor(QPalette::Base, p.background);
+    qtPalette.setColor(QPalette::AlternateBase, p.surfaceAlt);
+    qtPalette.setColor(QPalette::Text, p.foreground);
+    qtPalette.setColor(QPalette::BrightText, p.selectionForeground);
+    qtPalette.setColor(QPalette::PlaceholderText, p.muted);
+    qtPalette.setColor(QPalette::Button, p.surface);
+    qtPalette.setColor(QPalette::ButtonText, p.foreground);
+    // Bevels from the surface, the way QPalette(const QColor&) derives them
+    // from a button colour, so a sunken line is a shade of the panel it is
+    // drawn on.
+    qtPalette.setColor(QPalette::Light, p.surface.lighter(150));
+    qtPalette.setColor(QPalette::Midlight, p.surface.lighter(125));
+    qtPalette.setColor(QPalette::Mid, p.border);
+    qtPalette.setColor(QPalette::Dark, p.surface.darker(150));
+    qtPalette.setColor(QPalette::Shadow, p.surface.darker(300));
+    qtPalette.setColor(QPalette::Highlight, p.selectionBackground);
+    qtPalette.setColor(QPalette::HighlightedText, p.selectionForeground);
+    qtPalette.setColor(QPalette::ToolTipBase, p.surface);
+    qtPalette.setColor(QPalette::ToolTipText, p.foreground);
+    qtPalette.setColor(QPalette::Link, p.accent);
+    // Omarchy's Qt colour scheme uses magenta for visited links.
+    qtPalette.setColor(QPalette::LinkVisited, p.operatorColor);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // The role only exists from 6.6; the loop above already covered it there,
+    // and this gives it the colour it means.
+    qtPalette.setColor(QPalette::Accent, p.accent);
+#endif
+    qtPalette.setColor(QPalette::Disabled, QPalette::WindowText, p.muted);
+    qtPalette.setColor(QPalette::Disabled, QPalette::Text, p.muted);
+    qtPalette.setColor(QPalette::Disabled, QPalette::ButtonText, p.muted);
+    return qtPalette;
+}
+
 void ThemeManager::apply() {
     auto* application = qobject_cast<QApplication*>(QCoreApplication::instance());
     if (application == nullptr) {
         return;
     }
 
-    const Palette& p = m_palette;
-    QPalette qtPalette;
-    qtPalette.setColor(QPalette::Window, p.background);
-    qtPalette.setColor(QPalette::WindowText, p.foreground);
-    qtPalette.setColor(QPalette::Base, p.background);
-    qtPalette.setColor(QPalette::AlternateBase, p.surfaceAlt);
-    qtPalette.setColor(QPalette::Text, p.foreground);
-    qtPalette.setColor(QPalette::PlaceholderText, p.muted);
-    qtPalette.setColor(QPalette::Button, p.surface);
-    qtPalette.setColor(QPalette::ButtonText, p.foreground);
-    qtPalette.setColor(QPalette::Highlight, p.selectionBackground);
-    qtPalette.setColor(QPalette::HighlightedText, p.selectionForeground);
-    qtPalette.setColor(QPalette::ToolTipBase, p.surface);
-    qtPalette.setColor(QPalette::ToolTipText, p.foreground);
-    qtPalette.setColor(QPalette::Link, p.accent);
-    qtPalette.setColor(QPalette::Disabled, QPalette::Text, p.muted);
-    qtPalette.setColor(QPalette::Disabled, QPalette::ButtonText, p.muted);
-
-    QApplication::setPalette(qtPalette);
+    QApplication::setPalette(qtPaletteFor(m_palette));
 
     // Installed once. The style draws the arrows, ticks and branches the
     // stylesheet cannot reach; the stylesheet does colours and geometry.

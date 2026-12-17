@@ -14,6 +14,7 @@
 
 #include "support/TestSupport.h"
 #include "ui/AppStyle.h"
+#include "ui/Theme.h"
 
 using namespace bazashi::ui;
 
@@ -23,6 +24,7 @@ class TestPlatformTheme : public QObject {
 private slots:
     void initTestCase();
     void theStyleUnderneathIsFusion();
+    void everyPaletteRoleIsTheApplicationsOwn();
 };
 
 void TestPlatformTheme::initTestCase() {
@@ -36,6 +38,33 @@ void TestPlatformTheme::theStyleUnderneathIsFusion() {
     const AppStyle style;
     QVERIFY(style.baseStyle() != nullptr);
     QCOMPARE(style.baseStyle()->name().toLower(), QStringLiteral("fusion"));
+}
+
+void TestPlatformTheme::everyPaletteRoleIsTheApplicationsOwn() {
+    // A role the application does not set is filled from the platform
+    // theme's palette, so it differs between GNOME, Omarchy and i3. Every
+    // role in every group has to be ours.
+    ThemeManager& manager = ThemeManager::shared();
+    manager.apply();
+    const QPalette expected = ThemeManager::qtPaletteFor(manager.palette());
+    const QPalette actual = QApplication::palette();
+
+    QStringList unset;
+    for (const QPalette::ColorGroup group :
+         {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        for (int index = 0; index < QPalette::NColorRoles; ++index) {
+            const auto role = static_cast<QPalette::ColorRole>(index);
+            if (role == QPalette::NoRole) {
+                continue;
+            }
+            if (!expected.isBrushSet(group, role) || !actual.isBrushSet(group, role) ||
+                actual.color(group, role) != expected.color(group, role)) {
+                unset.append(
+                    QStringLiteral("group %1 role %2").arg(static_cast<int>(group)).arg(index));
+            }
+        }
+    }
+    QVERIFY2(unset.isEmpty(), qPrintable(unset.join(QStringLiteral(", "))));
 }
 
 int main(int argc, char** argv) {

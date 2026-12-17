@@ -3,6 +3,7 @@
 
 #include <QColor>
 #include <QObject>
+#include <QPalette>
 #include <QString>
 #include <QStringList>
 
@@ -167,6 +168,13 @@ public:
 
     /// Omarchy's name for a theme directory: "tokyo-night" is "Tokyo Night".
     [[nodiscard]] static QString displayName(const QString& directoryName);
+
+    /// The full Qt palette for one of ours: every role, in every group.
+    ///
+    /// A role left unset is filled from the platform theme's palette, which is
+    /// a different colour under GNOME's gtk3 theme than anywhere else -- so
+    /// nothing is left unset.
+    [[nodiscard]] static QPalette qtPaletteFor(const Palette& palette);
 
     /// Every Omarchy theme installed on this machine, by name.
     ///
