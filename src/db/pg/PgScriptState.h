@@ -10,6 +10,7 @@
 
 #include "core/Error.h"
 #include "core/ScriptLog.h"
+#include "core/ScriptNotices.h"
 #include "core/sql/ScriptSplitter.h"
 #include "db/api/ScriptRun.h"
 #include "db/pg/PgRows.h"
@@ -74,6 +75,9 @@ struct PgScriptState {
     qint64 reportedSent = -1;
     qint64 reportedDone = -1;
     core::ScriptLog log;
+    /// Filled by the notice receiver, which libpq calls from inside
+    /// PQisBusy and PQgetResult -- on this thread, so no lock is needed.
+    core::ScriptNotices notices;
 
     /// The SELECT whose rows are arriving.
     std::optional<ScriptResult> current;

@@ -31,6 +31,7 @@ struct RunResult {
     bool finished = false;
     db::ScriptSummary summary;
     core::ScriptLog log;
+    core::ScriptNotices notices;
     std::vector<db::ScriptResult> results;
     qint64 lastSent = 0;
     qint64 lastDone = 0;
@@ -101,6 +102,7 @@ RunResult runScript(db::pg::PgSession& session,
                                         result.lastSent = progress.sent;
                                         result.lastDone = progress.done;
                                         result.log.merge(progress.log);
+                                        result.notices.merge(progress.notices);
                                         result.mostResultsInOneReport = std::max(
                                             result.mostResultsInOneReport, progress.results.size());
                                         for (const db::ScriptResult& kept : progress.results) {
@@ -168,6 +170,7 @@ private slots:
     void onlyTheNewestResultsAreKept();
     void copyFromStdinFailsAndSavesNothing();
     void aSecondRunWhileBusyIsRefused();
+    void noticesArriveWithTheLinesThatRaisedThem();
 
 private:
     qint64 rowCount();
@@ -418,6 +421,56 @@ void TestScriptPipeline::aSecondRunWhileBusyIsRefused() {
     QVERIFY(test::waitForCount(finished, 2, 10000));
     QCOMPARE(qvariant_cast<db::ScriptSummary>(finished.at(1).at(1)).outcome,
              ScriptOutcome::Checked);
+}
+
+void TestScriptPipeline::noticesArriveWithTheLinesThatRaisedThem() {
+    test::SessionHarness harness;
+    QVERIFY(harness.open());
+    // Windows of four, so the notices fall in different windows and one of
+    // them is raised by the first statement after a sync.
+    const QByteArray sql =
+        QByteArray("SELECT 1;\n"                                                   // 1
+                   "DROP TABLE IF EXISTS app.script_notice_missing;\n"             // 2
+                   "DO $$BEGIN RAISE WARNING 'careful here'; END$$;\n") +          // 3
+        inserts(1, 5) +                                                            // 4-8
+        QByteArray("DROP TABLE IF EXISTS app.script_notice_missing;\n"             // 9
+                   "DO $$BEGIN RAISE NOTICE 'first line\nsecond line'; END$$;\n"); // 10-11
+    const RunResult run = runScript(harness.session(), sql, smallWindows(db::ScriptMode::DryRun));
+    QVERIFY(run.finished);
+    QCOMPARE(run.summary.outcome, ScriptOutcome::Checked);
+
+    QCOMPARE(run.notices.total(), 4);
+    QCOMPARE(run.notices.warnings(), 1);
+    QCOMPARE(run.notices.dropped(), 0);
+    QCOMPARE(run.notices.entries().size(), 3U);
+
+    // The same message twice is one entry spanning both lines. Matched on the
+    // table name: the rest of the text depends on the server's language.
+    const auto& entries = run.notices.entries();
+    const auto missing = std::ranges::find_if(entries, [](const core::ScriptNotice& notice) {
+        return notice.message.contains(QStringLiteral("script_notice_missing"));
+    });
+    QVERIFY(missing != entries.end());
+    QCOMPARE(missing->severity, QStringLiteral("NOTICE"));
+    QCOMPARE(missing->count, 2);
+    QCOMPARE(missing->firstLine, 2);
+    QCOMPARE(missing->lastLine, 9);
+
+    const auto warning = std::ranges::find_if(entries, [](const core::ScriptNotice& notice) {
+        return notice.severity == QStringLiteral("WARNING");
+    });
+    QVERIFY(warning != entries.end());
+    QCOMPARE(warning->message, QStringLiteral("careful here"));
+    QCOMPARE(warning->firstLine, 3);
+
+    const auto multiline = std::ranges::find_if(entries, [](const core::ScriptNotice& notice) {
+        return notice.message.startsWith(QStringLiteral("first line"));
+    });
+    QVERIFY(multiline != entries.end());
+    QCOMPARE(multiline->message, QStringLiteral("first line second line"));
+    QCOMPARE(multiline->firstLine, 10);
+
+    QCOMPARE(harness.session().state(), db::pg::PgSession::State::Idle);
 }
 
 BAZASHI_INTEGRATION_MAIN(TestScriptPipeline)

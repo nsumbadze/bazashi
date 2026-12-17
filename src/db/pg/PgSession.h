@@ -280,6 +280,9 @@ private:
     void scriptEmitProgress();
     /// The 100 ms tick: progress, and a repeated cancel when one is owed.
     void scriptOnTick();
+    /// libpq's notice receiver while a script runs. `session` is the PgSession.
+    static void scriptOnNotice(void* session, const PGresult* notice);
+    void scriptRestoreNoticeReceiver();
     void scriptFinish(bool connectionUsable);
     /// Never pass a reference into the run itself: it is destroyed mid-call.
     void scriptAbandon(const core::Error& error);
@@ -318,6 +321,9 @@ private:
     Job m_job = Job::None;
     std::optional<Execution> m_execution;
     std::unique_ptr<PgScriptState> m_script;
+    /// The receiver a script run replaced, put back when it ends: outside a
+    /// run this session behaves exactly as it did before.
+    PQnoticeReceiver m_previousNoticeReceiver = nullptr;
 
     /// A tuples result that has been fetched from libpq but not yet fully
     /// converted. Retaining it across continuations is what allows the reactor

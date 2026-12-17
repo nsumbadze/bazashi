@@ -30,6 +30,7 @@ add_library(bazashi_ui STATIC
     SchemaTreeDelegate.cpp
     SchemaTreeModel.cpp
     ScriptLogModel.cpp
+    ScriptNoticeModel.cpp
     ScriptTab.cpp
     SettingsDialog.cpp
     ShortcutHelp.cpp
