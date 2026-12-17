@@ -4,25 +4,75 @@
 #include <QSet>
 #include <QStringList>
 
+#include <algorithm>
+
 #include "db/pg/PgIdentifier.h"
 
 namespace bazashi::db::pg {
 
-ImportPlan planImport(const ImportTarget& target, const QList<ImportRow>& rows) {
-    ImportPlan plan;
+namespace {
 
+ImportRefusal checkTarget(const ImportTarget& target) {
     if (target.schema.isEmpty() || target.relation.isEmpty()) {
-        plan.refusal = ImportRefusal::NoTarget;
-        return plan;
+        return ImportRefusal::NoTarget;
     }
     if (target.columns.isEmpty()) {
-        plan.refusal = ImportRefusal::NoColumns;
-        return plan;
+        return ImportRefusal::NoColumns;
     }
-
     const QSet<QString> distinct(target.columns.begin(), target.columns.end());
     if (distinct.size() != target.columns.size()) {
-        plan.refusal = ImportRefusal::DuplicateColumn;
+        return ImportRefusal::DuplicateColumn;
+    }
+    return ImportRefusal::None;
+}
+
+QString columnList(const ImportTarget& target) {
+    QStringList quoted;
+    quoted.reserve(target.columns.size());
+    for (const QString& column : target.columns) {
+        quoted.append(quoteIdentifier(column));
+    }
+    return quoted.join(QStringLiteral(", "));
+}
+
+bool needsEscaping(char c) {
+    return c == '\\' || c == '\t' || c == '\n' || c == '\r';
+}
+
+void appendCopyValue(const QByteArray& value, QByteArray& out) {
+    // Most values need nothing; appending them whole is what keeps encoding a
+    // large file from costing more than reading it.
+    if (std::ranges::none_of(value, needsEscaping)) {
+        out += value;
+        return;
+    }
+    for (const char c : value) {
+        switch (c) {
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        default:
+            out += c;
+            break;
+        }
+    }
+}
+
+} // namespace
+
+ImportPlan planImport(const ImportTarget& target, const QList<ImportRow>& rows) {
+    ImportPlan plan;
+    plan.refusal = checkTarget(target);
+    if (plan.refusal != ImportRefusal::None) {
         return plan;
     }
     if (rows.isEmpty()) {
@@ -33,12 +83,6 @@ ImportPlan planImport(const ImportTarget& target, const QList<ImportRow>& rows) 
     if (rows.size() * columns > kMaxBoundParameters) {
         plan.refusal = ImportRefusal::TooManyParameters;
         return plan;
-    }
-
-    QStringList quotedColumns;
-    quotedColumns.reserve(columns);
-    for (const QString& column : target.columns) {
-        quotedColumns.append(quoteIdentifier(column));
     }
 
     QStringList tuples;
@@ -65,10 +109,52 @@ ImportPlan planImport(const ImportTarget& target, const QList<ImportRow>& rows) 
 
     plan.statement.sql = QStringLiteral("INSERT INTO %1 (%2) VALUES %3")
                              .arg(qualifiedName(target.schema, target.relation),
-                                  quotedColumns.join(QStringLiteral(", ")),
+                                  columnList(target),
                                   tuples.join(QStringLiteral(", ")));
     plan.expectedRows = static_cast<int>(rows.size());
     return plan;
+}
+
+ImportPlan planCopy(const ImportTarget& target) {
+    ImportPlan plan;
+    plan.refusal = checkTarget(target);
+    if (plan.refusal != ImportRefusal::None) {
+        return plan;
+    }
+    // Text format, the default: the server parses each value with the column
+    // type's input function, exactly as it does a bound text parameter.
+    plan.statement.sql =
+        QStringLiteral("COPY %1 (%2) FROM STDIN")
+            .arg(qualifiedName(target.schema, target.relation), columnList(target));
+    return plan;
+}
+
+ImportRefusal
+encodeCopyRows(const ImportTarget& target, const QList<ImportRow>& rows, QByteArray& out) {
+    const qsizetype columns = target.columns.size();
+    for (const ImportRow& row : rows) {
+        if (row.size() != columns) {
+            return ImportRefusal::RowLengthMismatch;
+        }
+    }
+    for (const ImportRow& row : rows) {
+        bool first = true;
+        for (const std::optional<QString>& value : row) {
+            if (!first) {
+                out += '\t';
+            }
+            first = false;
+            // NULL is \N; the empty string is nothing at all. The two stay
+            // distinct, which is the whole point of carrying optionals.
+            if (value.has_value()) {
+                appendCopyValue(value->toUtf8(), out);
+            } else {
+                out += "\\N";
+            }
+        }
+        out += '\n';
+    }
+    return ImportRefusal::None;
 }
 
 } // namespace bazashi::db::pg

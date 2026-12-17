@@ -47,6 +47,13 @@ private slots:
     void batchSizeStaysUnderTheProtocolLimit();
     void anOversizedBatchIsRefusedRatherThanSent();
     void noRowsIsNotAnError();
+
+    void copyNamesItsColumns();
+    void copyRefusesWhatTheInsertRefuses();
+    void copyRowsAreTabSeparatedLines();
+    void copyKeepsNullAndTheEmptyStringApart();
+    void copyEscapesEverythingThatCouldEndAValueOrARow();
+    void copyRefusesARaggedBatchWithoutWritingAnyOfIt();
 };
 
 void TestRowImport::oneRowBecomesOneNamedInsert() {
@@ -165,6 +172,70 @@ void TestRowImport::noRowsIsNotAnError() {
     QVERIFY(plan.isUsable());
     QCOMPARE(plan.expectedRows, 0);
     QVERIFY(plan.statement.sql.isEmpty());
+}
+
+void TestRowImport::copyNamesItsColumns() {
+    const ImportPlan plan =
+        pg::planCopy(targetOf({QStringLiteral("id"), QStringLiteral("we\"ird")}));
+    QVERIFY(plan.isUsable());
+    QCOMPARE(plan.statement.sql,
+             QStringLiteral("COPY \"app\".\"customer\" (\"id\", \"we\"\"ird\") FROM STDIN"));
+    QVERIFY(plan.statement.parameters.isEmpty());
+}
+
+void TestRowImport::copyRefusesWhatTheInsertRefuses() {
+    ImportTarget noTable = targetOf({QStringLiteral("a")});
+    noTable.relation.clear();
+    QCOMPARE(pg::planCopy(noTable).refusal, ImportRefusal::NoTarget);
+    QCOMPARE(pg::planCopy(targetOf({})).refusal, ImportRefusal::NoColumns);
+    QCOMPARE(pg::planCopy(targetOf({QStringLiteral("a"), QStringLiteral("a")})).refusal,
+             ImportRefusal::DuplicateColumn);
+}
+
+void TestRowImport::copyRowsAreTabSeparatedLines() {
+    QByteArray out;
+    QCOMPARE(pg::encodeCopyRows(targetOf({QStringLiteral("a"), QStringLiteral("b")}),
+                                {rowOf({QStringLiteral("1"), QStringLiteral("one")}),
+                                 rowOf({QStringLiteral("2"), QStringLiteral("zwei ü")})},
+                                out),
+             ImportRefusal::None);
+    QCOMPARE(out, QByteArray("1\tone\n2\tzwei \xc3\xbc\n"));
+}
+
+void TestRowImport::copyKeepsNullAndTheEmptyStringApart() {
+    QByteArray out;
+    QCOMPARE(pg::encodeCopyRows(
+                 targetOf({QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}),
+                 {rowOf({std::nullopt, QString(), QStringLiteral("NULL")})},
+                 out),
+             ImportRefusal::None);
+    // \N is NULL; nothing is the empty string; the word is the word.
+    QCOMPARE(out, QByteArray("\\N\t\tNULL\n"));
+}
+
+void TestRowImport::copyEscapesEverythingThatCouldEndAValueOrARow() {
+    QByteArray out;
+    // A value that, unescaped, would split into a second column, a second row,
+    // a literal NULL marker and the end-of-data line.
+    const QString hostile = QStringLiteral("a\tb\nc\rd\\N\n\\.");
+    QCOMPARE(pg::encodeCopyRows(targetOf({QStringLiteral("a")}), {rowOf({hostile})}, out),
+             ImportRefusal::None);
+    QCOMPARE(out, QByteArray("a\\tb\\nc\\rd\\\\N\\n\\\\.\n"));
+    // One line, whatever the value held.
+    QCOMPARE(out.count('\n'), 1);
+    QCOMPARE(out.count('\t'), 0);
+}
+
+void TestRowImport::copyRefusesARaggedBatchWithoutWritingAnyOfIt() {
+    QByteArray out("earlier\n");
+    QCOMPARE(pg::encodeCopyRows(
+                 targetOf({QStringLiteral("a"), QStringLiteral("b")}),
+                 {rowOf({QStringLiteral("1"), QStringLiteral("x")}), rowOf({QStringLiteral("2")})},
+                 out),
+             ImportRefusal::RowLengthMismatch);
+    // The good first row was not appended either: a refused block is not
+    // half sent.
+    QCOMPARE(out, QByteArray("earlier\n"));
 }
 
 QTEST_GUILESS_MAIN(TestRowImport)
