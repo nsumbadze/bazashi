@@ -94,6 +94,7 @@ private slots:
     void everyBundledThemeIsOmarchysOwnFile();
     void theModeKeyDecidesLightOrDark();
     void anOlderThemeIsResolvedTheWayOmarchyResolvesIt();
+    void withNoOmarchyThemeTheFallbackIsOmarchysDefault();
     void theOldSettingNamesStillLoadTheirTheme_data();
     void theOldSettingNamesStillLoadTheirTheme();
     void themeNamesAreTheOnesOmarchyShows();
@@ -988,6 +989,40 @@ void TestTheme::anOlderThemeIsResolvedTheWayOmarchyResolvesIt() {
     QCOMPARE(palette.comment.name(), QStringLiteral("#555555"));
 }
 
+void TestTheme::withNoOmarchyThemeTheFallbackIsOmarchysDefault() {
+    // On Ubuntu there is no Omarchy theme on disk, and following the system
+    // theme used to mean a generic blue palette of our own. It has to mean
+    // what a fresh Omarchy install looks like: Tokyo Night.
+    bazashi::test::IsolatedHome home;
+    QVERIFY(!QFileInfo::exists(ThemeManager::omarchyThemeDirectory()));
+
+    QCOMPARE(ThemeManager::defaultThemeName(), QStringLiteral(":tokyo-night"));
+    const std::optional<Palette> expected =
+        ThemeManager::builtInPalette(ThemeManager::defaultThemeName());
+    QVERIFY(expected.has_value());
+
+    ThemeManager& manager = ThemeManager::shared();
+    manager.setForcedPalette(std::nullopt);
+    manager.setThemeName({});
+    manager.reload();
+    QVERIFY(!manager.usingSystemTheme());
+    QCOMPARE(manager.palette().background.name(), QStringLiteral("#1a1b26"));
+    QCOMPARE(manager.palette().background, expected->background);
+    QCOMPARE(manager.palette().foreground, expected->foreground);
+    QCOMPARE(manager.palette().accent, expected->accent);
+    QCOMPARE(manager.palette().keyword, expected->keyword);
+
+    // A pinned theme that is not installed falls through to the same place.
+    manager.setThemeName(QStringLiteral("not-installed-here"));
+    QCOMPARE(manager.palette().background, expected->background);
+    manager.setThemeName({});
+
+    // "Always dark" is still the application's own dark palette.
+    manager.setForcedPalette(true);
+    QCOMPARE(manager.palette().background, ThemeManager::builtInDark().background);
+    manager.setForcedPalette(std::nullopt);
+}
+
 void TestTheme::theOldSettingNamesStillLoadTheirTheme_data() {
     QTest::addColumn<QString>("name");
     QTest::addColumn<QString>("background");
@@ -1022,6 +1057,8 @@ void TestTheme::theOldSettingNamesStillLoadTheirTheme() {
     QCOMPARE(manager.palette().accent.name(), accent);
     QCOMPARE(manager.palette().selectionBackground, bundled->selectionBackground);
     QCOMPARE(manager.palette().comment, bundled->comment);
+    QVERIFY(manager.palette().background !=
+            ThemeManager::builtInPalette(ThemeManager::defaultThemeName())->background);
     manager.setThemeName({});
 }
 

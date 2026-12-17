@@ -96,8 +96,8 @@ struct Typography {
     [[nodiscard]] static const Typography& shared();
 };
 
-/// Loads the Omarchy theme, watches it, and falls back to a built-in dark
-/// palette everywhere else.
+/// Loads the Omarchy theme, watches it, and falls back to Omarchy's default
+/// theme, bundled with the application, everywhere else.
 ///
 /// Omarchy publishes a flat `key = "#rrggbb"` file, so this parses it directly
 /// rather than taking a TOML dependency for sixteen lines of key-value pairs.
@@ -134,6 +134,10 @@ public:
     [[nodiscard]] static QList<ThemeChoice> builtInThemes();
     /// The palette behind a built-in name, or nothing when the name is not one.
     [[nodiscard]] static std::optional<Palette> builtInPalette(const QString& name);
+
+    /// The built-in name of Omarchy's default theme, used whenever no Omarchy
+    /// theme is installed.
+    [[nodiscard]] static QString defaultThemeName();
 
     /// The resource a bundled theme's colors.toml is compiled to.
     [[nodiscard]] static QString bundledThemePath(const QString& directoryName);

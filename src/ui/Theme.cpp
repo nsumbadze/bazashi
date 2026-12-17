@@ -144,6 +144,12 @@ QString ThemeManager::bundledThemePath(const QString& directoryName) {
     return QStringLiteral(":/bazashi/themes/") + directoryName + QStringLiteral("/colors.toml");
 }
 
+QString ThemeManager::defaultThemeName() {
+    // Omarchy's default/regions/global/theme. Omarchy seeds a new user with
+    // the region's theme, and global is the region everywhere but China.
+    return QStringLiteral(":tokyo-night");
+}
+
 QString ThemeManager::displayName(const QString& directoryName) {
     // omarchy-theme-list's `s/(^|-)([a-z])/\1\u\2/g; s/-/ /g`, so a theme is
     // called the same thing here as in Omarchy's own picker.
@@ -460,7 +466,11 @@ void ThemeManager::reload() {
         return;
     }
 
-    m_palette = builtInDark();
+    // No Omarchy theme on this machine: use the one Omarchy itself starts a
+    // new user on, so a desktop without Omarchy looks like a fresh Omarchy
+    // install rather than like nothing in particular. builtInDark() only if
+    // the bundled file is somehow unreadable, which a test rules out.
+    m_palette = builtInPalette(defaultThemeName()).value_or(builtInDark());
     m_usingSystemTheme = false;
     m_sourcePath.clear();
 }

@@ -211,9 +211,13 @@ void SettingsDialog::applyTheme() {
     const ThemeManager& manager = ThemeManager::shared();
     switch (m_settings.themeSource()) {
     case app::ThemeSource::System:
-        m_themeHint->setText(manager.usingSystemTheme()
-                                 ? tr("Using %1").arg(manager.sourcePath())
-                                 : tr("No system theme found — using the built-in dark palette."));
+        // Without Omarchy the fallback is Omarchy's own default theme, and
+        // the hint names it, so the choice reads as what it is.
+        m_themeHint->setText(
+            manager.usingSystemTheme()
+                ? tr("Using %1").arg(manager.sourcePath())
+                : tr("No Omarchy theme found — using %1, Omarchy's default.")
+                      .arg(ThemeManager::displayName(ThemeManager::defaultThemeName().mid(1))));
         break;
     case app::ThemeSource::Named: {
         // A shipped palette needs no files, so "switching your desktop's

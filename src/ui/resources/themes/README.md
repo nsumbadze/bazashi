@@ -17,3 +17,7 @@ record that commit here.
 
 Omarchy's stock `anduril-bluechip` is left out on purpose: it carries a
 `hardware` file, and Omarchy itself only offers it on that machine.
+
+Omarchy's default theme is Tokyo Night (`default/regions/global/theme` at the
+same commit), which is why `ThemeManager` falls back to `tokyo-night` when no
+Omarchy theme is installed.

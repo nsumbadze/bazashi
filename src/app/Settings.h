@@ -12,9 +12,10 @@ class WorkspaceStore;
 
 /// Which palette the interface uses.
 enum class ThemeSource : std::uint8_t {
-    /// Follow the Omarchy theme, falling back to the built-in dark palette
-    /// when there is not one. The default, because matching the desktop the
-    /// user already configured beats any opinion of ours.
+    /// Follow the Omarchy theme, falling back to Omarchy's default theme
+    /// (bundled with the application) when there is not one. The default,
+    /// because matching the desktop the user already configured beats any
+    /// opinion of ours.
     System,
     Dark,
     Light,
