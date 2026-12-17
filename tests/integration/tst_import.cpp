@@ -55,6 +55,8 @@ private slots:
     void anEmptyFileImportsNothingAndIsNotAnError();
     void columnsAreFilledByTheMappingNotByPosition();
     void anOpenUserTransactionBlocksImporting();
+    void valuesThatLookLikeCopySyntaxSurviveIntact();
+    void aTriggerThatSkipsRowsFailsTheWholeImport();
 
 private:
     [[nodiscard]] std::unique_ptr<app::Connection> open();
@@ -382,6 +384,80 @@ void TestImport::anOpenUserTransactionBlocksImporting() {
     QVERIFY2(message.contains(QStringLiteral("transaction")), qPrintable(message));
 
     run(*connection, QStringLiteral("ROLLBACK"));
+}
+
+void TestImport::valuesThatLookLikeCopySyntaxSurviveIntact() {
+    auto connection = open();
+    QVERIFY(connection);
+
+    // Each of these means something to COPY's text format: a column break, a
+    // row break, an escape, the NULL marker and the end-of-data line. They
+    // arrive as data and must leave as the same data.
+    const QString path = fileWith("id,name\n"
+                                  "1,\"a\tb\"\n"
+                                  "2,\"line one\nline two\"\n"
+                                  "3,\"back\\slash\"\n"
+                                  "4,\\N\n"
+                                  "5,\\.\n");
+    QString message;
+    qint64 rows = 0;
+    QVERIFY2(importFile(*connection,
+                        path,
+                        {QStringLiteral("id"), QStringLiteral("name")},
+                        {0, 1},
+                        message,
+                        &rows),
+             qPrintable(message));
+    QCOMPARE(rows, qint64{5});
+
+    const auto nameOf = [&](int id) {
+        return readBack(
+            *connection,
+            QStringLiteral("SELECT name FROM app.%1 WHERE id = %2").arg(table()).arg(id));
+    };
+    QCOMPARE(nameOf(1), QStringLiteral("a\tb"));
+    QCOMPARE(nameOf(2), QStringLiteral("line one\nline two"));
+    QCOMPARE(nameOf(3), QStringLiteral("back\\slash"));
+    QCOMPARE(nameOf(4), QStringLiteral("\\N"));
+    QCOMPARE(nameOf(5), QStringLiteral("\\."));
+    QCOMPARE(
+        readBack(*connection,
+                 QStringLiteral("SELECT count(*) FROM app.%1 WHERE name IS NULL").arg(table())),
+        QStringLiteral("0"));
+}
+
+void TestImport::aTriggerThatSkipsRowsFailsTheWholeImport() {
+    auto connection = open();
+    QVERIFY(connection);
+
+    // A BEFORE trigger that returns NULL drops the row without an error. The
+    // server's count then disagrees with what was sent, and that is the only
+    // sign: the import must fail on it rather than commit two rows of three.
+    const QString function = QStringLiteral("app.%1_skip").arg(table());
+    QVERIFY(!run(*connection,
+                 QStringLiteral("CREATE OR REPLACE FUNCTION %1() RETURNS trigger LANGUAGE plpgsql "
+                                "AS $$BEGIN IF NEW.id = 2 THEN RETURN NULL; END IF; RETURN NEW; "
+                                "END$$")
+                     .arg(function))
+                 .error.isError());
+    QVERIFY(!run(*connection,
+                 QStringLiteral("CREATE TRIGGER skip_two BEFORE INSERT ON app.%1 FOR EACH ROW "
+                                "EXECUTE FUNCTION %2()")
+                     .arg(table(), function))
+                 .error.isError());
+
+    const QString path = fileWith("id,name\n1,one\n2,two\n3,three\n");
+    QString message;
+    const bool imported = importFile(
+        *connection, path, {QStringLiteral("id"), QStringLiteral("name")}, {0, 1}, message);
+    const QString left =
+        readBack(*connection, QStringLiteral("SELECT count(*) FROM app.%1").arg(table()));
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.%1").arg(table()));
+    run(*connection, QStringLiteral("DROP FUNCTION IF EXISTS %1()").arg(function));
+
+    QVERIFY2(!imported, "a skipped row must fail the import");
+    QVERIFY2(message.contains(QStringLiteral("3 rows were sent")), qPrintable(message));
+    QCOMPARE(left, QStringLiteral("0"));
 }
 
 BAZASHI_INTEGRATION_MAIN(TestImport)
