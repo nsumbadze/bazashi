@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QFontMetrics>
 #include <QHash>
 #include <QMap>
@@ -561,42 +562,78 @@ QString Typography::glyphOr(char32_t codePoint, const QString& fallback) const {
     return hasGlyph(codePoint) ? QString::fromUcs4(&codePoint, 1) : fallback;
 }
 
+namespace {
+
+QString firstInstalled(const QStringList& installed, const QStringList& wanted) {
+    for (const QString& family : wanted) {
+        if (installed.contains(family, Qt::CaseInsensitive)) {
+            return family;
+        }
+    }
+    return {};
+}
+
+/// A Nerd Font patch of a text face. "Symbols Nerd Font" carries only the
+/// icons, and would set SQL in whatever Qt substitutes for the letters.
+bool isNerdTextFont(const QString& family) {
+    return family.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive) &&
+           !family.startsWith(QStringLiteral("Symbols Nerd Font"), Qt::CaseInsensitive);
+}
+
+} // namespace
+
+QString Typography::pickNerdMonospace(const QStringList& installed,
+                                      const QString& systemMonospace) {
+    // The font the user chose on Omarchy (Appearance > Font sets fontconfig's
+    // `monospace`), so that the grid matches the terminal beside it.
+    if (isNerdTextFont(systemMonospace) &&
+        installed.contains(systemMonospace, Qt::CaseInsensitive)) {
+        return systemMonospace;
+    }
+    // Otherwise Omarchy's default first, then the ones it offers to install.
+    return firstInstalled(installed,
+                          {QStringLiteral("JetBrainsMono Nerd Font"),
+                           QStringLiteral("CaskaydiaMono Nerd Font"),
+                           QStringLiteral("CaskaydiaCove Nerd Font"),
+                           QStringLiteral("FiraCode Nerd Font")});
+}
+
+QString Typography::pickInterface(const QStringList& installed) {
+    // Adwaita Sans first because it is what Omarchy hands every Qt
+    // application (config/qtengine/config.json). Ubuntu packages it as
+    // fonts-adwaita-sans.
+    return firstInstalled(installed,
+                          {QStringLiteral("Adwaita Sans"),
+                           QStringLiteral("Inter"),
+                           QStringLiteral("Cantarell"),
+                           QStringLiteral("Noto Sans"),
+                           QStringLiteral("DejaVu Sans")});
+}
+
 const Typography& Typography::shared() {
     static const Typography resolved = [] {
-        const QStringList installed = QFontDatabase::families();
-        const auto firstInstalled = [&installed](const QStringList& wanted) {
-            for (const QString& family : wanted) {
-                if (installed.contains(family, Qt::CaseInsensitive)) {
-                    return family;
-                }
-            }
-            return QString();
-        };
-
         Typography typography;
 
-        // CaskaydiaMono first because Omarchy ships it as the terminal font:
-        // matching the terminal the user already has open is worth more than
-        // any opinion of ours about typefaces.
-        typography.monoFamily = firstInstalled({QStringLiteral("CaskaydiaMono Nerd Font"),
-                                                QStringLiteral("CaskaydiaCove Nerd Font"),
-                                                QStringLiteral("JetBrainsMono Nerd Font"),
-                                                QStringLiteral("FiraCode Nerd Font"),
-                                                QStringLiteral("JetBrains Mono"),
-                                                QStringLiteral("iA Writer Mono S"),
-                                                QStringLiteral("Fira Code"),
-                                                QStringLiteral("DejaVu Sans Mono")});
-        if (typography.monoFamily.isEmpty()) {
-            typography.monoFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
-        }
-        typography.monoHasNerdGlyphs =
-            typography.monoFamily.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive);
+        // What fontconfig calls `monospace`, asked of fontconfig itself rather
+        // than of the platform theme: under GNOME's gtk3 theme
+        // QFontDatabase::systemFont would answer with GNOME's setting instead.
+        const QString systemMonospace = QFontInfo(QFont(QStringLiteral("monospace"))).family();
 
-        typography.uiFamily = firstInstalled({QStringLiteral("Inter"),
-                                              QStringLiteral("Adwaita Sans"),
-                                              QStringLiteral("Cantarell"),
-                                              QStringLiteral("Noto Sans"),
-                                              QStringLiteral("DejaVu Sans")});
+        const QStringList installed = QFontDatabase::families();
+        typography.monoFamily = pickNerdMonospace(installed, systemMonospace);
+        if (typography.monoFamily.isEmpty()) {
+            typography.monoFamily = firstInstalled(installed,
+                                                   {QStringLiteral("JetBrains Mono"),
+                                                    QStringLiteral("iA Writer Mono S"),
+                                                    QStringLiteral("Fira Code"),
+                                                    QStringLiteral("DejaVu Sans Mono")});
+        }
+        if (typography.monoFamily.isEmpty()) {
+            typography.monoFamily = systemMonospace;
+        }
+        typography.monoHasNerdGlyphs = isNerdTextFont(typography.monoFamily);
+
+        typography.uiFamily = pickInterface(installed);
         if (typography.uiFamily.isEmpty()) {
             typography.uiFamily = QApplication::font().family();
         }

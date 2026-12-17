@@ -124,3 +124,7 @@ bazashi_add_test(NAME tst_clipboard LABEL gui
 bazashi_add_test(NAME tst_scripttab LABEL gui
     SOURCES tst_scripttab.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_typography LABEL gui
+    SOURCES tst_typography.cpp
+    LIBS bazashi_ui bazashi_core)

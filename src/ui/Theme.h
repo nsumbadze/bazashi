@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 #include <optional>
@@ -94,6 +95,18 @@ struct Typography {
     /// exists wins; the platform default is the last resort, so a machine with
     /// none of the preferred fonts still gets something legible.
     [[nodiscard]] static const Typography& shared();
+
+    /// The Nerd Font to use, or empty when none of `installed` is one.
+    ///
+    /// `systemMonospace` is what fontconfig resolves `monospace` to. On
+    /// Omarchy that is the font chosen under Appearance > Font -- Omarchy's own
+    /// `omarchy-font-current` asks the same question -- so it comes first.
+    [[nodiscard]] static QString pickNerdMonospace(const QStringList& installed,
+                                                   const QString& systemMonospace);
+
+    /// The proportional family for the interface, or empty when none of the
+    /// preferred ones is installed.
+    [[nodiscard]] static QString pickInterface(const QStringList& installed);
 };
 
 /// Loads the Omarchy theme, watches it, and falls back to Omarchy's default
