@@ -17,6 +17,12 @@ set(BAZASHI_ORGANIZATION      "bazashi"                CACHE STRING "QCoreApplic
 set(BAZASHI_ORG_DOMAIN        "nsumbadze.github.io"                CACHE STRING "Organization domain")
 set(BAZASHI_APP_ID            "io.github.nsumbadze.Bazashi"        CACHE STRING "Desktop/AppStream application id")
 set(BAZASHI_SECRET_SCHEMA     "io.github.nsumbadze.Bazashi.Connection" CACHE STRING "libsecret schema name")
+# The Maintainer: field of the Debian package. The project publishes no
+# contact address, so the default points at the issue tracker; a release
+# built for a repository should pass a real "Name <address>" here.
+set(BAZASHI_PACKAGE_MAINTAINER
+    "The ${BAZASHI_DISPLAY_NAME} contributors <${PROJECT_HOMEPAGE_URL}/issues>"
+    CACHE STRING "Debian Maintainer: field, \"Name <address>\"")
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/branding.h.in"
