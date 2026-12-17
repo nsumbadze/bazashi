@@ -332,6 +332,16 @@ passed clean. The first 1,000 different messages are kept and the rest only coun
 notice raised at `COMMIT` has no line to name. Notices are part of the saved log. Outside
 a script run, notices are handled as they were before.
 
+A run that stops moving is usually waiting for somebody else's lock. When no statement
+has been answered for a second while some are in flight, the panel asks the server --
+on the connection's catalog session, since the stuck one cannot answer -- which sessions
+the run's backend is waiting for, and says so under the status: "Waiting on pid 4821
+(alice, idle in transaction for 3 min): UPDATE accounts SET …". It asks again every half
+second while the run is stalled, and the line goes as soon as a statement is answered.
+The query is shown only when the server lets this user see it. Nothing is cancelled or
+terminated on anyone's behalf: the pid is what to ask about, or what to pass to
+`pg_cancel_backend` if that is the right call.
+
 ## Production safety in the interface
 
 `Environment` is a property of a connection, not a preference buried in settings:
