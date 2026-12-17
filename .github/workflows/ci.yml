@@ -303,53 +303,181 @@ jobs:
             build/legacy-cancel/cores/*.backtrace.txt
           retention-days: 7
 
-  # The desktop entry and AppStream metadata are generated from templates, so
-  # a broken one is only visible after installing. Validating the install tree
-  # is what keeps "it appears in the launcher" from being an assumption.
-  packaging:
-    name: packaging
+  # The .deb a user installs, built and installed on each supported Ubuntu.
+  #
+  # A package records the library versions of the machine that built it, so it
+  # is built inside ubuntu:<release> (there is no 26.04 runner image to rely on)
+  # and installed into a *fresh* container of the same release, which holds
+  # none of the build dependencies: a library missing from Depends: shows up as
+  # an install or launch failure here instead of on a user's machine.
+  #
+  # The desktop entry and AppStream metadata are generated from templates, so a
+  # broken one is only visible after installing. test-install.sh validates them
+  # in the installed package, which is why there is no separate job for that.
+  #
+  # The build runs in Docker through packaging/deb/build.sh, which neither
+  # installs nor forwards ccache, so this job sets no CMAKE_*_LAUNCHER and has
+  # no compiler cache: every run is a cold release build.
+  package-ubuntu:
+    name: package-ubuntu (${{ matrix.release }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Quoted: unquoted, YAML reads these as numbers and 24.10 becomes 24.1.
+        release: ['24.04', '26.04']
     env:
-      CCACHE_SLUG: packaging
-      # Only in the jobs that install ccache. Set for the whole workflow, this
-      # reached clang-tidy -- which configures CMake but never builds, and so
-      # has no reason to install ccache -- and broke its configure step with
-      # "ccache: not found" before a single check ran.
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CCACHE_MAXSIZE: 500M
-      # The compiler is reinstalled from apt on every run, so its mtime is new
-      # every time and the default check would call it a different compiler and
-      # miss on everything. Hash the binary instead.
-      CCACHE_COMPILERCHECK: content
+      RELEASE: ${{ matrix.release }}
+    # Named explicitly for pipefail: the default "bash -e" lets a failing
+    # docker run in "docker ... | tee" pass as tee's success.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build cmake ccache qt6-base-dev libpq-dev \
-            libsqlite3-dev libsecret-1-dev pkg-config desktop-file-utils appstream
 
-      - name: Cache the compiler's output
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ccache
-          key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
-          restore-keys: ccache-${{ env.CCACHE_SLUG }}-
-      - name: Configure
-        run: cmake --preset ci
-      - name: Build
-        run: cmake --build --preset ci
-      - name: Install into a staging tree
-        run: DESTDIR="$PWD/stage" cmake --install build/ci --prefix /usr
-      - name: Validate the desktop entry
-        run: desktop-file-validate stage/usr/share/applications/*.desktop
-      - name: Validate the AppStream metadata
-        run: appstreamcli validate --no-net stage/usr/share/metainfo/*.metainfo.xml
-      - name: The icon the desktop entry names must exist
+      - name: Build the package (release preset, cpack -G DEB)
+        id: build
         run: |
-          icon=$(sed -n 's/^Icon=//p' stage/usr/share/applications/*.desktop)
-          test -f "stage/usr/share/icons/hicolor/scalable/apps/$icon.svg"
+          packaging/deb/build.sh "$RELEASE"
+          shopt -s nullglob
+          debs=(build/deb-"$RELEASE"/package/*.deb)
+          if [ "${#debs[@]}" -ne 1 ]; then
+            echo "::error::expected one .deb in build/deb-$RELEASE/package, found ${#debs[@]}"
+            exit 1
+          fi
+          echo "DEB=${debs[0]}" >> "$GITHUB_ENV"
+          dpkg-deb --info "${debs[0]}"
+
+      # Lintian from the release the package targets, not the runner's: its
+      # checks move between versions. Every tag is printed. Errors fail the job
+      # except the ones allowed below; warnings never do, and are annotated.
+      #
+      # Allowed errors, each with its reason:
+      #   malformed-contact Maintainer
+      #       BAZASHI_PACKAGE_MAINTAINER defaults to a placeholder that points
+      #       at the issue tracker, because the project publishes no contact
+      #       address (cmake/Branding.cmake). A build for a real repository
+      #       passes -DBAZASHI_PACKAGE_MAINTAINER="Name <address>"; delete this
+      #       entry once the default is a real address.
+      #   bogus-mail-host-in-debian-changelog
+      #       The same placeholder, in the changelog's signature line. Delete it
+      #       together with the entry above.
+      - name: Lintian
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker run --rm -i -e DEBIAN_FRONTEND=noninteractive \
+              -v "$PWD/$(dirname "$DEB"):/pkg:ro" "ubuntu:$RELEASE" \
+              bash -s "$(basename "$DEB")" <<'IN_CONTAINER' | tee lintian.txt
+          set -euo pipefail
+          apt-get update -qq >/dev/null
+          apt-get install -y -qq --no-install-recommends lintian >/dev/null
+          lintian --version
+          # As nobody: lintian refuses to be trusted with root, and says so.
+          runuser -u nobody -- lintian --fail-on none --display-info \
+              --tag-display-limit 0 "/pkg/$1"
+          IN_CONTAINER
+          allowed='^E: [^ ]+: (malformed-contact Maintainer|bogus-mail-host-in-debian-changelog) '
+          grep -E "$allowed" lintian.txt | sed 's/^/::notice title=lintian (allowed)::/' || true
+          grep '^W: ' lintian.txt | sed 's/^/::warning title=lintian::/' || true
+          errors="$(grep '^E: ' lintian.txt | grep -Ev "$allowed" || true)"
+          if [ -n "$errors" ]; then
+            echo "$errors" | sed 's/^/::error title=lintian::/'
+            exit 1
+          fi
+
+      # Steps 3 and 4 of a user's first minute: apt-get install of the file in
+      # a clean container (apt resolves Depends: and Recommends: from the
+      # archive), then a launch with throwaway state, as an ordinary user.
+      #
+      # Pass: still running after five seconds, and gone within five more of
+      # SIGTERM, either by the default action (143) or by exiting 0. Fail: an
+      # early exit (a missing library is 127 from the loader), a crash, a hang
+      # on SIGTERM, or any output that names a missing font or resource.
+      #
+      # The application has no --version or --help: src/main.cpp hands argv to
+      # QApplication and parses nothing, so there is no flag to exercise.
+      - name: Install into a clean container and launch offscreen
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker run --rm -i -e DEBIAN_FRONTEND=noninteractive \
+              -v "$PWD/$(dirname "$DEB"):/pkg:ro" -w /pkg "ubuntu:$RELEASE" \
+              bash -s "$(basename "$DEB")" <<'IN_CONTAINER'
+          set -euo pipefail
+          apt-get update -qq >/dev/null
+          apt-get install -y "./$1"
+          bin="$(dpkg -L "$(dpkg-deb --field "$1" Package)" | grep '^/usr/bin/' | head -1)"
+          useradd --create-home tester
+          cat > /tmp/launch.sh <<'LAUNCH'
+          set -uo pipefail
+          bin="$1"
+          state="$(mktemp -d)"
+          mkdir -p "$state/config" "$state/data" "$state/state" "$state/cache"
+          mkdir -m 700 "$state/runtime"
+          echo "== $bin, offscreen, state in $state"
+          # A desktop session always has a UTF-8 locale; the bare image has
+          # none, and Qt says so on every start.
+          LANG=C.UTF-8 \
+          XDG_CONFIG_HOME="$state/config" XDG_DATA_HOME="$state/data" \
+          XDG_STATE_HOME="$state/state" XDG_CACHE_HOME="$state/cache" \
+          XDG_RUNTIME_DIR="$state/runtime" QT_QPA_PLATFORM=offscreen \
+              "$bin" >"$state/run.log" 2>&1 &
+          pid=$!
+          sleep 5
+          if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid"; rc=$?
+            cat "$state/run.log"
+            echo "FAIL: exited with $rc before it was asked to"
+            exit 1
+          fi
+          kill -TERM "$pid"
+          for _ in $(seq 10); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+          if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid"; wait "$pid"
+            cat "$state/run.log"
+            echo "FAIL: still running five seconds after SIGTERM"
+            exit 1
+          fi
+          wait "$pid"; rc=$?
+          echo "== output"
+          cat "$state/run.log"
+          status=0
+          case "$rc" in
+            0|143) echo "exit status after SIGTERM: $rc" ;;
+            *) echo "FAIL: exit status $rc after SIGTERM (a crash on the way out?)"; status=1 ;;
+          esac
+          if grep -Ei 'font|resource|qrc:|cannot (find|load|open)|could not (find|load|open)|failed to load|not found|no such file' "$state/run.log"; then
+            echo "FAIL: the lines above name a missing font or resource"
+            status=1
+          fi
+          exit "$status"
+          LAUNCH
+          runuser -u tester -- bash /tmp/launch.sh "$bin"
+          IN_CONTAINER
+
+      # Without Recommends: is the only install that proves Depends: is
+      # complete on its own; the install above would hide a dependency that
+      # happens to arrive as a recommendation. test-install.sh also checks the
+      # licences, ldd of the binary and the xcb plugin, desktop-file-validate,
+      # appstreamcli, the icon, and launches under offscreen and Xvfb.
+      - name: Install without recommends and run the install checks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: packaging/deb/test-install.sh "$RELEASE" "$DEB" --no-install-recommends
+
+      # Uploaded whenever the build produced a package, so a failing check can
+      # be reproduced from the exact file; the run's status says whether it
+      # passed.
+      - name: Upload the package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: bazashi-deb-ubuntu${{ matrix.release }}
+          path: |
+            build/deb-${{ matrix.release }}/package/*.deb
+            build/deb-${{ matrix.release }}/package/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 14
 
   tidy:
     name: clang-tidy (${{ matrix.shard }}/4)
