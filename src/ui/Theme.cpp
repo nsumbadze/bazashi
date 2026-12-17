@@ -10,6 +10,7 @@
 #include <QFontInfo>
 #include <QFontMetrics>
 #include <QHash>
+#include <QIcon>
 #include <QMap>
 #include <QPalette>
 #include <QProcessEnvironment>
@@ -18,6 +19,7 @@
 #include <QTextStream>
 #include <QTimer>
 
+#include <algorithm>
 #include <initializer_list>
 #include <memory>
 
@@ -1105,6 +1107,18 @@ QPalette ThemeManager::qtPaletteFor(const Palette& palette) {
     return qtPalette;
 }
 
+namespace {
+
+/// Whether an icon theme of this name is on any of Qt's search paths.
+bool iconThemeInstalled(const QString& name) {
+    const QStringList roots = QIcon::themeSearchPaths();
+    return std::ranges::any_of(roots, [&name](const QString& root) {
+        return QFileInfo::exists(root + QLatin1Char('/') + name + QStringLiteral("/index.theme"));
+    });
+}
+
+} // namespace
+
 void ThemeManager::apply() {
     auto* application = qobject_cast<QApplication*>(QCoreApplication::instance());
     if (application == nullptr) {
@@ -1112,6 +1126,27 @@ void ThemeManager::apply() {
     }
 
     QApplication::setPalette(qtPaletteFor(m_palette));
+
+    // The font every widget starts from before the sheet reaches it, and the
+    // one anything that never sees the sheet uses. Left alone it is the
+    // platform theme's: GNOME's interface font under gtk3, something else
+    // everywhere else.
+    const Typography& type = Typography::shared();
+    const QFont font(type.uiFamily,
+                     m_fontPointSizeOverride > 0 ? m_fontPointSizeOverride : type.basePointSize);
+    if (QApplication::font() != font) {
+        QApplication::setFont(font);
+    }
+
+    // Omarchy gives every Qt application the Adwaita icons, whatever the
+    // theme (bin/omarchy-theme-set-qt). QMessageBox takes its icons from the
+    // icon theme, so without this they are Yaru under GNOME's gtk3 platform
+    // theme and Qt's own bitmaps elsewhere. Only when it is installed: naming
+    // a theme that is not there leaves no icons at all.
+    const QString iconTheme = QStringLiteral("Adwaita");
+    if (QIcon::themeName() != iconTheme && iconThemeInstalled(iconTheme)) {
+        QIcon::setThemeName(iconTheme);
+    }
 
     // Installed once. The style draws the arrows, ticks and branches the
     // stylesheet cannot reach; the stylesheet does colours and geometry.
