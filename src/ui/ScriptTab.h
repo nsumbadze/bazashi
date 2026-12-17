@@ -26,6 +26,7 @@ class ScriptRun;
 namespace bazashi::ui {
 
 class ScriptLogModel;
+class ScriptNoticeModel;
 
 /// One SQL file, checked and run against one connection.
 ///
@@ -57,6 +58,7 @@ public:
     [[nodiscard]] bool isRunning() const noexcept;
     [[nodiscard]] QString statusText() const;
     [[nodiscard]] const ScriptLogModel& log() const noexcept { return *m_log; }
+    [[nodiscard]] const ScriptNoticeModel& notices() const noexcept { return *m_notices; }
 
     /// What "Save log" writes: the file, the connection, the outcome, the
     /// collapsed log and the failing statement.
@@ -80,6 +82,11 @@ public slots:
     void cancel();
     void saveLog();
 
+    /// What the run reports. Connected to app::ScriptRun; public so that the
+    /// panel can be shown a run without a server behind it.
+    void onProgress(const db::ScriptProgress& progress);
+    void onFinished(const db::ScriptSummary& summary);
+
 signals:
     void runningChanged(bool running);
 
@@ -87,8 +94,6 @@ private:
     void start(db::ScriptMode mode);
     void onCheckProgress(qint64 bytesRead, qint64 totalBytes);
     void onChecked(const core::sql::ScriptCheck& check);
-    void onProgress(const db::ScriptProgress& progress);
-    void onFinished(const db::ScriptSummary& summary);
     void addResult(const db::ScriptResult& result);
     void showFailure(const db::ScriptSummary& summary);
     void setStatus(const QString& text);
@@ -96,6 +101,7 @@ private:
     [[nodiscard]] bool isProduction() const;
     [[nodiscard]] QString productionConfirmationText() const;
     [[nodiscard]] static QString outcomeText(const db::ScriptSummary& summary);
+    void updateNoticeTitle();
 
     app::Connection* m_connection;
     QString m_path;
@@ -121,6 +127,9 @@ private:
     QPushButton* m_save = nullptr;
     ScriptLogModel* m_log = nullptr;
     QListView* m_logView = nullptr;
+    ScriptNoticeModel* m_notices = nullptr;
+    QLabel* m_noticeTitle = nullptr;
+    QListView* m_noticeView = nullptr;
     QLabel* m_failure = nullptr;
     QPlainTextEdit* m_statement = nullptr;
     QTabWidget* m_results = nullptr;

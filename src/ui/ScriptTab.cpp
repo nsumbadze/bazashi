@@ -27,6 +27,7 @@
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/ScriptLogModel.h"
+#include "ui/ScriptNoticeModel.h"
 
 namespace bazashi::ui {
 
@@ -146,6 +147,21 @@ ScriptTab::ScriptTab(app::Connection* connection,
     m_logView->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_logView->setObjectName(QStringLiteral("scriptLog"));
 
+    // Hidden until the server says something: most runs have no notices, and
+    // an empty box would be a question with no answer.
+    m_notices = new ScriptNoticeModel(this);
+    m_noticeTitle = new QLabel(this);
+    makePlain(m_noticeTitle);
+    m_noticeTitle->setContentsMargins(12, 6, 12, 2);
+    m_noticeTitle->setObjectName(QStringLiteral("scriptNoticesTitle"));
+    m_noticeTitle->hide();
+    m_noticeView = new QListView(this);
+    m_noticeView->setModel(m_notices);
+    m_noticeView->setUniformItemSizes(true);
+    m_noticeView->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_noticeView->setObjectName(QStringLiteral("scriptNotices"));
+    m_noticeView->hide();
+
     m_failure = new QLabel(this);
     makePlain(m_failure);
     m_failure->setWordWrap(true);
@@ -162,6 +178,8 @@ ScriptTab::ScriptTab(app::Connection* connection,
     logLayout->setContentsMargins(0, 0, 0, 0);
     logLayout->setSpacing(0);
     logLayout->addWidget(m_logView, 3);
+    logLayout->addWidget(m_noticeTitle);
+    logLayout->addWidget(m_noticeView, 1);
     logLayout->addWidget(m_failure);
     logLayout->addWidget(m_statement, 1);
 
@@ -320,6 +338,9 @@ void ScriptTab::start(db::ScriptMode mode) {
     m_summary.reset();
     m_startedAt = QDateTime::currentDateTime();
     m_log->clear();
+    m_notices->clear();
+    m_noticeTitle->hide();
+    m_noticeView->hide();
     m_failure->hide();
     m_statement->hide();
     m_statement->clear();
@@ -362,6 +383,12 @@ void ScriptTab::onProgress(const db::ScriptProgress& progress) {
     }
     setStatus(tr("sent %1 · done %2").arg(compact(progress.sent), compact(progress.done)));
     m_log->merge(progress.log);
+    if (!progress.notices.isEmpty()) {
+        m_notices->merge(progress.notices);
+        updateNoticeTitle();
+        m_noticeTitle->show();
+        m_noticeView->show();
+    }
     for (const db::ScriptResult& result : progress.results) {
         addResult(result);
     }
@@ -432,6 +459,14 @@ void ScriptTab::onFinished(const db::ScriptSummary& summary) {
                        .arg(outcomeText(summary),
                             tr("%1 statements").arg(QLocale().toString(summary.done)),
                             duration(summary.elapsed));
+    // Warnings go in the line everyone reads: a check that passed with
+    // warnings is not the same news as one that passed clean.
+    const qint64 warnings = m_notices->notices().warnings();
+    if (warnings > 0) {
+        text +=
+            QStringLiteral(" · ") +
+            (warnings == 1 ? tr("1 warning") : tr("%1 warnings").arg(QLocale().toString(warnings)));
+    }
     if (summary.outcome == db::ScriptOutcome::NotRun) {
         text = QStringLiteral("%1 · %2").arg(outcomeText(summary), summary.error.message());
     }
@@ -467,6 +502,28 @@ void ScriptTab::showFailure(const db::ScriptSummary& summary) {
         m_statement->setPlainText(QString::fromUtf8(failure->statement));
         m_statement->show();
     }
+}
+
+void ScriptTab::updateNoticeTitle() {
+    const core::ScriptNotices& notices = m_notices->notices();
+    const QLocale locale;
+    QString text = notices.total() == 1
+                       ? tr("Notices · 1 message")
+                       : tr("Notices · %1 messages").arg(locale.toString(notices.total()));
+    if (notices.warnings() > 0) {
+        text +=
+            QStringLiteral(" · ") +
+            (notices.warnings() == 1 ? tr("1 warning")
+                                     : tr("%1 warnings").arg(locale.toString(notices.warnings())));
+    }
+    if (notices.dropped() > 0) {
+        text += QStringLiteral(" · ") +
+                tr("%1 not shown: only the first %2 different messages "
+                   "are kept")
+                    .arg(locale.toString(notices.dropped()),
+                         locale.toString(static_cast<qint64>(core::ScriptNotices::kMaxDistinct)));
+    }
+    m_noticeTitle->setText(text);
 }
 
 void ScriptTab::setStatus(const QString& text) {
@@ -526,6 +583,21 @@ QString ScriptTab::logText() const {
     }
     for (const core::ScriptLogEntry& entry : m_log->entries()) {
         lines << ScriptLogModel::lineFor(entry);
+    }
+    const core::ScriptNotices& notices = m_notices->notices();
+    if (!notices.isEmpty()) {
+        lines << QString()
+              << tr("Notices: %1, warnings: %2")
+                     .arg(locale.toString(notices.total()), locale.toString(notices.warnings()));
+        if (notices.dropped() > 0) {
+            lines << tr("(%1 not kept: only the first %2 different messages are)")
+                         .arg(locale.toString(notices.dropped()),
+                              locale.toString(
+                                  static_cast<qint64>(core::ScriptNotices::kMaxDistinct)));
+        }
+        for (const core::ScriptNotice& notice : notices.entries()) {
+            lines << core::ScriptNotices::describe(notice, locale);
+        }
     }
     return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }

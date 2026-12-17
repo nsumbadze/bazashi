@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QListView>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -12,16 +13,20 @@
 
 #include "app/Connection.h"
 #include "core/ScriptLog.h"
+#include "core/ScriptNotices.h"
 #include "db/api/ConnectionConfig.h"
 #include "support/TestSupport.h"
 #include "ui/ScriptLogModel.h"
+#include "ui/ScriptNoticeModel.h"
 #include "ui/ScriptTab.h"
 
 #include <unistd.h>
 
 using bazashi::app::Connection;
 using bazashi::core::ScriptLog;
+using bazashi::core::ScriptNotices;
 using bazashi::ui::ScriptLogModel;
+using bazashi::ui::ScriptNoticeModel;
 using bazashi::ui::ScriptTab;
 
 namespace {
@@ -74,6 +79,9 @@ private slots:
 
     void logRowsContinueAcrossDeltas();
     void logKeepsOnlyTheNewestRows();
+    void noticeRowsGrowInPlace();
+    void aNoticeIsShownAsTextNeverAsMarkup();
+    void noticesAppearOnlyWhenThereAreSomeAndWarningsReachTheStatus();
     void aCleanFileIsCheckedAsSoonAsItOpens();
     void aRefusedFileNamesItsLineAndCannotRun();
     void aReadOnlyConnectionCanOnlyCheck();
@@ -137,6 +145,86 @@ void TestScriptTab::logKeepsOnlyTheNewestRows() {
     QCOMPARE(model.droppedEntries(), kExtra);
     QCOMPARE(model.entries().back().lastLine,
              100000 + static_cast<qint64>(ScriptLogModel::kMaxRows / 2) + kExtra);
+}
+
+void TestScriptTab::noticeRowsGrowInPlace() {
+    ScriptNoticeModel model;
+    QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+    QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+
+    ScriptNotices first;
+    first.append(QStringLiteral("NOTICE"), QStringLiteral("skipping"), 2);
+    first.append(QStringLiteral("WARNING"), QStringLiteral("careful"), 3);
+    model.merge(first);
+    ScriptNotices second;
+    second.append(QStringLiteral("NOTICE"), QStringLiteral("skipping"), 9);
+    second.append(QStringLiteral("NOTICE"), QStringLiteral("new"), 10);
+    model.merge(second);
+
+    QCOMPARE(model.rowCount(), 3);
+    // The repeat grew its row where it was, rather than adding one.
+    QVERIFY2(model.index(0).data().toString().startsWith(QStringLiteral("2–9 · NOTICE ×2")),
+             qPrintable(model.index(0).data().toString()));
+    QCOMPARE(model.notices().total(), 4);
+    QCOMPARE(model.notices().warnings(), 1);
+    QCOMPARE(inserted.count(), 2);
+    QCOMPARE(reset.count(), 0);
+    // A warning stands out without a colour of its own: it is bold.
+    QVERIFY(model.index(1).data(Qt::FontRole).value<QFont>().bold());
+    QVERIFY(!model.index(0).data(Qt::FontRole).isValid());
+}
+
+void TestScriptTab::aNoticeIsShownAsTextNeverAsMarkup() {
+    ScriptNoticeModel model;
+    ScriptNotices delta;
+    delta.append(QStringLiteral("NOTICE"), QStringLiteral("<img src=\"http://elsewhere/x\">"), 1);
+    model.merge(delta);
+    // Tooltips are rich text whatever the model says; the message is escaped.
+    const QString tooltip = model.index(0).data(Qt::ToolTipRole).toString();
+    QVERIFY2(!tooltip.contains(QStringLiteral("<img")), qPrintable(tooltip));
+    QVERIFY(tooltip.contains(QStringLiteral("elsewhere")));
+}
+
+void TestScriptTab::noticesAppearOnlyWhenThereAreSomeAndWarningsReachTheStatus() {
+    const QString path = writeFile(m_directory, QStringLiteral("noisy.sql"), "SELECT 1;\n");
+    int asked = 0;
+    ScriptTab tab(nullptr, path, noPasswords(&asked));
+    QVERIFY(waitForChecked(tab));
+    auto* view = tab.findChild<QListView*>(QStringLiteral("scriptNotices"));
+    auto* title = tab.findChild<QLabel*>(QStringLiteral("scriptNoticesTitle"));
+    QVERIFY(view != nullptr);
+    QVERIFY(title != nullptr);
+
+    bazashi::db::ScriptProgress quiet;
+    quiet.sent = 1;
+    tab.onProgress(quiet);
+    QVERIFY(view->isHidden());
+
+    bazashi::db::ScriptProgress noisy;
+    noisy.sent = 3;
+    noisy.done = 3;
+    noisy.notices.append(QStringLiteral("WARNING"), QStringLiteral("careful here"), 2);
+    noisy.notices.append(QStringLiteral("WARNING"), QStringLiteral("careful here"), 3);
+    noisy.notices.append(QStringLiteral("NOTICE"), QStringLiteral("skipping"), 1);
+    tab.onProgress(noisy);
+    QVERIFY(!view->isHidden());
+    QCOMPARE(tab.notices().rowCount(), 2);
+    QVERIFY2(title->text().contains(QStringLiteral("3 messages")), qPrintable(title->text()));
+    QVERIFY2(title->text().contains(QStringLiteral("2 warnings")), qPrintable(title->text()));
+
+    bazashi::db::ScriptSummary summary;
+    summary.outcome = bazashi::db::ScriptOutcome::Checked;
+    summary.sent = 3;
+    summary.done = 3;
+    tab.onFinished(summary);
+    QVERIFY2(tab.statusText().startsWith(QStringLiteral("Checked, nothing saved")),
+             qPrintable(tab.statusText()));
+    QVERIFY2(tab.statusText().endsWith(QStringLiteral("2 warnings")), qPrintable(tab.statusText()));
+
+    const QString log = tab.logText();
+    QVERIFY2(log.contains(QStringLiteral("Notices: 3, warnings: 2")), qPrintable(log));
+    QVERIFY(log.contains(QStringLiteral("2–3 · WARNING ×2 · careful here")));
+    QVERIFY(log.contains(QStringLiteral("1 · NOTICE · skipping")));
 }
 
 void TestScriptTab::aCleanFileIsCheckedAsSoonAsItOpens() {
