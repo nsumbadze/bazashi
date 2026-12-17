@@ -122,16 +122,21 @@ public:
         QString directory; ///< Where its colors.toml lives.
     };
 
-    /// The themes that ship with the application.
+    /// The themes that ship with the application: Omarchy's stock themes.
     ///
     /// Omarchy is where this started, and most Linux desktops are not it. A
-    /// user on plain Arch, Fedora or Ubuntu should still get a considered
-    /// palette to choose from rather than one built-in dark and nothing else.
-    /// Their names begin with a colon so that they cannot collide with an
-    /// Omarchy theme directory.
+    /// user on plain Arch, Fedora or Ubuntu should get the same palettes an
+    /// Omarchy user picks from. Each is Omarchy's own colors.toml, compiled in
+    /// as a resource and read by parseOmarchyColors, so it cannot drift from
+    /// the theme it is named after. Their names begin with a colon so that
+    /// they cannot collide with an Omarchy theme directory; `:osaka-jade` and
+    /// `:hackerman` are the names earlier versions stored, and still resolve.
     [[nodiscard]] static QList<ThemeChoice> builtInThemes();
     /// The palette behind a built-in name, or nothing when the name is not one.
     [[nodiscard]] static std::optional<Palette> builtInPalette(const QString& name);
+
+    /// The resource a bundled theme's colors.toml is compiled to.
+    [[nodiscard]] static QString bundledThemePath(const QString& directoryName);
 
     /// Omarchy's name for a theme directory: "tokyo-night" is "Tokyo Night".
     [[nodiscard]] static QString displayName(const QString& directoryName);
@@ -186,9 +191,9 @@ public:
     /// Omarchy's own `omarchy-theme-color` resolves them.
     [[nodiscard]] static bool parseOmarchyColors(const QString& path, Palette& palette);
 
+    /// The two palettes behind "Always dark" and "Always light". Not Omarchy
+    /// themes; every other shipped palette is.
     [[nodiscard]] static Palette builtInDark();
-    [[nodiscard]] static Palette builtInOsakaJade();
-    [[nodiscard]] static Palette builtInHackerman();
     [[nodiscard]] static Palette builtInLight();
 
     /// Where the Omarchy theme lives, honouring XDG_CONFIG_HOME.

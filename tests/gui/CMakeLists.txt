@@ -24,7 +24,8 @@ bazashi_add_test(NAME tst_theme LABEL gui
     SOURCES tst_theme.cpp
     LIBS bazashi_ui bazashi_core)
 target_compile_definitions(tst_theme PRIVATE
-    "BAZASHI_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\"")
+    "BAZASHI_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\""
+    "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
 # Needs a database, so it carries the integration label and its skip behaviour
 # rather than the gui one -- but it runs offscreen like every other GUI test.

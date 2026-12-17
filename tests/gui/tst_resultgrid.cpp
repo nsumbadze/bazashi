@@ -144,10 +144,16 @@ void TestResultGrid::noFillAViewLeavesOnTheScreenIsTranslucent() {
     static const QRegularExpression fill(
         QStringLiteral("(QTableView|QTreeView|QListView)::(item|branch)[^,{]*\\{([^}]*)\\}"));
 
-    for (const Palette& palette : {ThemeManager::builtInHackerman(),
-                                   ThemeManager::builtInOsakaJade(),
-                                   ThemeManager::builtInDark(),
-                                   ThemeManager::builtInLight()}) {
+    // Every palette that ships: each bundled Omarchy theme, plus the two
+    // behind "Always dark" and "Always light".
+    QList<Palette> palettes{ThemeManager::builtInDark(), ThemeManager::builtInLight()};
+    for (const ThemeManager::ThemeChoice& choice : ThemeManager::builtInThemes()) {
+        const std::optional<Palette> palette = ThemeManager::builtInPalette(choice.name);
+        QVERIFY2(palette.has_value(), qPrintable(choice.name));
+        palettes.append(*palette);
+    }
+    QVERIFY(palettes.size() > 2);
+    for (const Palette& palette : palettes) {
         const QString sheet = ThemeManager::styleSheetFor(palette);
         QRegularExpressionMatchIterator rules = fill.globalMatch(sheet);
         int checked = 0;

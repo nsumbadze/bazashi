@@ -140,51 +140,8 @@ Palette ThemeManager::builtInLight() {
     return palette;
 }
 
-Palette ThemeManager::builtInOsakaJade() {
-    // The colours from Omarchy's own osaka-jade, copied rather than
-    // approximated: a shipped palette called Osaka Jade that is a shade off
-    // the theme of the same name is worse than not shipping one.
-    Palette palette;
-    palette.isDark = true;
-    palette.background = QColor(0x11, 0x1c, 0x18);
-    palette.foreground = QColor(0xC1, 0xC4, 0x97);
-    palette.accent = QColor(0x50, 0x94, 0x75);
-    palette.selectionBackground = QColor(0x23, 0x37, 0x2B);
-    palette.selectionForeground = QColor(0xF6, 0xF5, 0xDD);
-    palette.error = QColor(0xFF, 0x53, 0x45);
-    palette.warning = QColor(0xE5, 0xC7, 0x36);
-    palette.success = QColor(0x63, 0xb0, 0x7a);
-    palette.keyword = QColor(0x2D, 0xD5, 0xB7);
-    palette.string = QColor(0x54, 0x9e, 0x6a);
-    palette.number = QColor(0xE5, 0xC7, 0x36);
-    palette.comment = QColor(0x53, 0x68, 0x5B);
-    palette.function = QColor(0x8C, 0xD3, 0xCB);
-    palette.operatorColor = QColor(0xD2, 0x68, 0x9C);
-    deriveSurfaces(palette);
-    return palette;
-}
-
-Palette ThemeManager::builtInHackerman() {
-    // Likewise from Omarchy's hackerman: near-black blue, phosphor green
-    // accent, and a pale cyan-white for text.
-    Palette palette;
-    palette.isDark = true;
-    palette.background = QColor(0x0B, 0x0C, 0x16);
-    palette.foreground = QColor(0xdd, 0xf7, 0xff);
-    palette.accent = QColor(0x82, 0xFB, 0x9C);
-    palette.selectionBackground = QColor(0x3E, 0x40, 0x58);
-    palette.selectionForeground = QColor(0xdd, 0xf7, 0xff);
-    palette.error = QColor(0xFF, 0x6B, 0x6B);
-    palette.warning = QColor(0xa4, 0xff, 0xec);
-    palette.success = QColor(0x50, 0xf8, 0x72);
-    palette.keyword = QColor(0x85, 0xE1, 0xFB);
-    palette.string = QColor(0x9c, 0xf7, 0xc2);
-    palette.number = QColor(0x7c, 0xf8, 0xf7);
-    palette.comment = QColor(0x6a, 0x6e, 0x95);
-    palette.function = QColor(0x50, 0xf7, 0xd4);
-    palette.operatorColor = QColor(0x86, 0xa7, 0xdf);
-    deriveSurfaces(palette);
-    return palette;
+QString ThemeManager::bundledThemePath(const QString& directoryName) {
+    return QStringLiteral(":/bazashi/themes/") + directoryName + QStringLiteral("/colors.toml");
 }
 
 QString ThemeManager::displayName(const QString& directoryName) {
@@ -203,32 +160,39 @@ QString ThemeManager::displayName(const QString& directoryName) {
 }
 
 QList<ThemeManager::ThemeChoice> ThemeManager::builtInThemes() {
-    // The colon prefix keeps these out of the namespace of Omarchy theme
-    // directory names, so a theme called "hackerman" on disk stays reachable.
-    return {
-        ThemeChoice{.name = QStringLiteral(":osaka-jade"),
-                    .label = QObject::tr("Osaka Jade (built in)"),
-                    .directory = {}},
-        ThemeChoice{.name = QStringLiteral(":hackerman"),
-                    .label = QObject::tr("Hackerman (built in)"),
-                    .directory = {}},
-    };
+    // Whatever the build compiled in, in Omarchy's own order (alphabetical,
+    // as omarchy-theme-list sorts). The colon prefix keeps these out of the
+    // namespace of Omarchy theme directory names, so a theme called
+    // "hackerman" on disk stays reachable.
+    QList<ThemeChoice> themes;
+    const QStringList directories = QDir(QStringLiteral(":/bazashi/themes"))
+                                        .entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString& directory : directories) {
+        themes.append(ThemeChoice{.name = QLatin1Char(':') + directory,
+                                  .label = QObject::tr("%1 (built in)").arg(displayName(directory)),
+                                  .directory = {}});
+    }
+    return themes;
 }
 
 std::optional<Palette> ThemeManager::builtInPalette(const QString& name) {
-    if (name == QStringLiteral(":osaka-jade")) {
-        return builtInOsakaJade();
-    }
-    if (name == QStringLiteral(":hackerman")) {
-        return builtInHackerman();
-    }
     if (name == QStringLiteral(":dark")) {
         return builtInDark();
     }
     if (name == QStringLiteral(":light")) {
         return builtInLight();
     }
-    return std::nullopt;
+    // Everything else is a bundled Omarchy theme, read from its own file.
+    // `:osaka-jade` and `:hackerman`, the names earlier versions stored, are
+    // simply two of them.
+    if (name.size() < 2 || !name.startsWith(QLatin1Char(':')) || name.contains(QLatin1Char('/'))) {
+        return std::nullopt;
+    }
+    Palette palette;
+    if (!parseOmarchyColors(bundledThemePath(name.mid(1)), palette)) {
+        return std::nullopt;
+    }
+    return palette;
 }
 
 QString ThemeManager::omarchyThemeDirectory() {
