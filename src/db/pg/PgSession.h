@@ -7,6 +7,7 @@
 #include <QTimer>
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -109,6 +110,19 @@ public slots:
     /// cancel racing a commit could only make its outcome harder to know.
     void cancelScript(quint64 runId);
 
+    /// Starts `COPY … FROM STDIN`. Rejected unless the session is idle. The
+    /// caller owns the transaction around it: an import sends BEGIN first and
+    /// COMMIT only after copyFinished reports the rows it expected.
+    ///
+    /// Data is pulled like a script's statements: copyWantsData asks for the
+    /// next block once the previous one has gone to the socket, so a large
+    /// file costs one block of memory however fast it is read.
+    void runCopy(quint64 copyId, const QByteArray& sql);
+    void appendCopyData(quint64 copyId, QByteArray data);
+    /// Ends the data. A non-empty `failure` aborts the COPY with that reason
+    /// instead: the server discards every row it was sent.
+    void endCopyInput(quint64 copyId, const QString& failure);
+
 signals:
     void opened(bazashi::db::Capabilities capabilities);
 
@@ -142,11 +156,17 @@ signals:
     /// Exactly once per runScript, including one that was refused.
     void scriptFinished(quint64 runId, bazashi::db::ScriptSummary summary);
 
+    /// The previous block has been handed to the socket: send the next one,
+    /// or endCopyInput.
+    void copyWantsData(quint64 copyId);
+    /// Exactly once per runCopy. `affectedRows` is the server's own count.
+    void copyFinished(quint64 copyId, bazashi::db::CommandSummary summary);
+
 private:
     /// What the statement pump is currently working for. Setup statements and
     /// user statements share the pump but end differently, and inferring which
     /// from the public State would tangle the two.
-    enum class Job : std::uint8_t { None, Setup, Execute, Script };
+    enum class Job : std::uint8_t { None, Setup, Execute, Script, Copy };
 
     /// The steps one execute() goes through. A read-only session re-asserts its
     /// GUC first, and any session that finds itself in a transaction afterwards
@@ -278,6 +298,34 @@ private:
     void scriptSelectRowMode();
     void scriptRequestServerCancel();
     void scriptEmitProgress();
+    // COPY FROM STDIN; PgSessionCopy.cpp.
+    struct CopyState {
+        enum class Phase : std::uint8_t {
+            /// The COPY statement is on its way; the server has not yet said
+            /// it is ready for data.
+            Starting,
+            Sending,
+            /// The end of the data has been sent; waiting for the outcome.
+            Reading,
+        };
+        quint64 id = 0;
+        QElapsedTimer timer;
+        std::deque<QByteArray> queued;
+        QByteArray failure;
+        core::Error error;
+        QString commandTag;
+        long long affectedRows = -1;
+        Phase phase = Phase::Starting;
+        bool inputEnded = false;
+        bool dataRequested = false;
+    };
+    void copyPump();
+    [[nodiscard]] bool copyStart();
+    [[nodiscard]] bool copySend();
+    void copyRead();
+    void copyFinish();
+    void copyAbandon(const core::Error& error);
+
     /// The 100 ms tick: progress, and a repeated cancel when one is owed.
     void scriptOnTick();
     /// libpq's notice receiver while a script runs. `session` is the PgSession.
@@ -321,6 +369,7 @@ private:
     Job m_job = Job::None;
     std::optional<Execution> m_execution;
     std::unique_ptr<PgScriptState> m_script;
+    std::optional<CopyState> m_copy;
     /// The receiver a script run replaced, put back when it ends: outside a
     /// run this session behaves exactly as it did before.
     PQnoticeReceiver m_previousNoticeReceiver = nullptr;

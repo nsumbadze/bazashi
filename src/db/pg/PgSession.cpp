@@ -438,6 +438,10 @@ void PgSession::readResults() {
         scriptPump();
         return;
     }
+    if (m_job == Job::Copy) {
+        copyPump();
+        return;
+    }
 
     // Finish whatever was left mid-conversion when the previous pass yielded.
     if (m_pendingRows) {
@@ -1199,6 +1203,7 @@ void PgSession::teardown() {
     m_continuationScheduled = false;
     m_scriptTick.stop();
     m_script.reset();
+    m_copy.reset();
     m_conn.reset();
 }
 
@@ -1284,6 +1289,10 @@ void PgSession::onMainChannelActivity() {
     // Flushing/Reading split of the statement pump.
     if (m_job == Job::Script) {
         scriptPump();
+        return;
+    }
+    if (m_job == Job::Copy) {
+        copyPump();
         return;
     }
 
