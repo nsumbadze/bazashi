@@ -19,6 +19,11 @@ struct TabState {
     QString connectionId;
     int position = 0;
     QString sql;
+    /// The file the tab edits, or empty for a console. A file tab stores its
+    /// text only while it has unsaved changes; otherwise the file is the record,
+    /// and a twenty-megabyte script is not copied into the workspace each time
+    /// it is saved.
+    QString filePath;
     int cursorPosition = 0;
     QByteArray splitterState;
     bool isCurrent = false;
@@ -79,7 +84,7 @@ struct HistoryEntry {
 class WorkspaceStore {
 public:
     /// The schema this build writes. Bumping it means adding a migration.
-    static constexpr int kSchemaVersion = 6;
+    static constexpr int kSchemaVersion = 7;
 
     /// Format version for the opaque blobs the schema cannot describe --
     /// layout state and settings values. The schema version governs tables;

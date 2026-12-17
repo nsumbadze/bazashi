@@ -52,6 +52,7 @@ private slots:
     void theTunnelSettingsRoundTripAndCarryNoSecret();
     void historyIsRedactedOnTheWayInAndCanBeCleared();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
+    void aVersionSixWorkspaceKeepsItsTabsAsConsoles();
 
 private:
     QTemporaryDir m_dir;
@@ -339,12 +340,14 @@ void TestWorkspaceStore::tabsRoundTripAndAreReplacedAtomically() {
         app::TabState{.connectionId = config.id,
                       .position = 0,
                       .sql = QStringLiteral("SELECT 'Привет 🐘';"),
+                      .filePath = {},
                       .cursorPosition = 12,
                       .splitterState = QByteArray("\x01\x02\x00\x03", 4),
                       .isCurrent = false},
         app::TabState{.connectionId = config.id,
                       .position = 1,
-                      .sql = QStringLiteral("SELECT 2"),
+                      .sql = {},
+                      .filePath = QStringLiteral("/srv/sql/Отчёт report.sql"),
                       .cursorPosition = 3,
                       .splitterState = {},
                       .isCurrent = true},
@@ -360,6 +363,10 @@ void TestWorkspaceStore::tabsRoundTripAndAreReplacedAtomically() {
     QCOMPARE(loaded.at(0).splitterState, QByteArray("\x01\x02\x00\x03", 4));
     QVERIFY(!loaded.at(0).isCurrent);
     QVERIFY(loaded.at(1).isCurrent);
+    // A file tab keeps its path, and a console has none.
+    QVERIFY(loaded.at(0).filePath.isEmpty());
+    QCOMPARE(loaded.at(1).filePath, QStringLiteral("/srv/sql/Отчёт report.sql"));
+    QVERIFY(loaded.at(1).sql.isEmpty());
 
     // Replacing is wholesale, not additive.
     QVERIFY(store.replaceTabs({tabs.first()}));
@@ -380,6 +387,7 @@ void TestWorkspaceStore::deletingAConnectionDetachesItsTabs() {
     QVERIFY(store.replaceTabs({app::TabState{.connectionId = config.id,
                                              .position = 0,
                                              .sql = QStringLiteral("SELECT 1"),
+                                             .filePath = {},
                                              .cursorPosition = 0,
                                              .splitterState = {},
                                              .isCurrent = true}}));
@@ -893,6 +901,40 @@ void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnectio
     updated.icon = QStringLiteral("star");
     QVERIFY(store.saveConnection(updated, 0));
     QCOMPARE(store.connections().first().icon, QStringLiteral("star"));
+}
+
+void TestWorkspaceStore::aVersionSixWorkspaceKeepsItsTabsAsConsoles() {
+    // Built through the store at the current version, then wound back by
+    // hand to what a schema-6 build wrote: no file_path column.
+    const QString file = path();
+    {
+        WorkspaceStore store;
+        QVERIFY(store.open(file).isUsable());
+        store.close();
+    }
+    {
+        sqlite3* raw = nullptr;
+        QCOMPARE(sqlite3_open(file.toUtf8().constData(), &raw), SQLITE_OK);
+        const char* backToSix = "ALTER TABLE tabs DROP COLUMN file_path;"
+                                "INSERT INTO tabs (connection_id, position, sql_text) "
+                                "VALUES (NULL, 0, 'SELECT 6');"
+                                "PRAGMA user_version = 6;";
+        char* message = nullptr;
+        const int rc = sqlite3_exec(raw, backToSix, nullptr, nullptr, &message);
+        const QString why = message != nullptr ? QString::fromUtf8(message) : QString();
+        sqlite3_free(message);
+        sqlite3_close(raw);
+        QVERIFY2(rc == SQLITE_OK, qPrintable(why));
+    }
+
+    WorkspaceStore store;
+    QVERIFY(store.open(file).isUsable());
+    QCOMPARE(store.schemaVersion(), WorkspaceStore::kSchemaVersion);
+    const QList<app::TabState> loaded = store.tabs();
+    QCOMPARE(loaded.size(), 1);
+    QCOMPARE(loaded.first().sql, QStringLiteral("SELECT 6"));
+    // A tab from before files existed is a console, not a file with no name.
+    QVERIFY(loaded.first().filePath.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestWorkspaceStore)

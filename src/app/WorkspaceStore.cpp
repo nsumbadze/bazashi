@@ -101,6 +101,11 @@ ALTER TABLE connections ADD COLUMN ssh_user TEXT NOT NULL DEFAULT '';
 ALTER TABLE connections ADD COLUMN ssh_key_file TEXT NOT NULL DEFAULT '';
 )SQL";
 
+/// Remembers which file an editor tab was opened from.
+constexpr const char* kMigration7 = R"SQL(
+ALTER TABLE tabs ADD COLUMN file_path TEXT NOT NULL DEFAULT '';
+)SQL";
+
 /// The statement history.
 ///
 /// Redacted before it is written, never after: a secret that reaches the file
@@ -346,6 +351,9 @@ bool WorkspaceStore::applyMigrations(QString* error) {
             break;
         case 6:
             ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration6), error);
+            break;
+        case 7:
+            ok = sqlite::exec(m_database.get(), QString::fromUtf8(kMigration7), error);
             break;
         default:
             ok = false;
@@ -715,8 +723,8 @@ bool WorkspaceStore::replaceTabs(const QList<TabState>& tabs) {
         sqlite::Statement statement(
             m_database.get(),
             QStringLiteral("INSERT INTO tabs (connection_id, position, sql_text, "
-                           "cursor_position, splitter_state, is_current) "
-                           "VALUES (?1, ?2, ?3, ?4, ?5, ?6)"));
+                           "cursor_position, splitter_state, is_current, file_path) "
+                           "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"));
         if (!statement.isValid()) {
             return fail();
         }
@@ -730,7 +738,8 @@ bool WorkspaceStore::replaceTabs(const QList<TabState>& tabs) {
             .bind(3, tab.sql)
             .bind(4, tab.cursorPosition)
             .bind(5, tab.splitterState)
-            .bind(6, tab.isCurrent);
+            .bind(6, tab.isCurrent)
+            .bind(7, tab.filePath);
 
         if (!statement.execute()) {
             return fail();
@@ -749,7 +758,7 @@ QList<TabState> WorkspaceStore::tabs() const {
     sqlite::Statement statement(
         m_database.get(),
         QStringLiteral("SELECT connection_id, position, sql_text, cursor_position, "
-                       "splitter_state, is_current FROM tabs ORDER BY position"));
+                       "splitter_state, is_current, file_path FROM tabs ORDER BY position"));
     if (!statement.isValid()) {
         return result;
     }
@@ -762,6 +771,7 @@ QList<TabState> WorkspaceStore::tabs() const {
         tab.cursorPosition = statement.columnInt(3);
         tab.splitterState = statement.columnBlob(4);
         tab.isCurrent = statement.columnBool(5);
+        tab.filePath = statement.columnText(6);
         result.append(tab);
     }
     return result;
