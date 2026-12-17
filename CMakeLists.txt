@@ -117,7 +117,7 @@ endif()
 # --- Install and packaging -------------------------------------------------
 # The executable is installed by src/CMakeLists.txt; the desktop entry,
 # metainfo and icon by cmake/Branding.cmake. This adds the licences and CPack
-# (`cpack -G DEB`).
+# (`cpack -G DEB`); see packaging/deb/build.sh for a per-release build.
 include(Packaging)
 
 # --- Summary ---------------------------------------------------------------

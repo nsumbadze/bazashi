@@ -12,8 +12,9 @@
 #   cmake --build build/deb-24.04
 #   cpack --config build/deb-24.04/CPackConfig.cmake -G DEB -B build/deb-24.04/package
 #
-# Run it on the release being targeted: a .deb carries the library versions of
-# the machine it was built on, so one built on 26.04 does not install on 24.04.
+# packaging/deb/build.sh runs exactly that inside a container of the release
+# being targeted. That matters: a .deb carries the library versions of the
+# machine it was built on, so one built on 26.04 does not install on 24.04.
 
 include_guard(GLOBAL)
 include(GNUInstallDirs)
