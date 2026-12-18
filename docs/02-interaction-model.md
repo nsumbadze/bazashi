@@ -25,7 +25,9 @@ workspace. The default layout is useful with no configuration at all.
 ## Running a query — the exact rule
 
 > **Run** (`Ctrl+Return`): if the selection is non-empty, run the selection.
-> Otherwise run the statement under the cursor. **Exactly one statement per invocation.**
+> Otherwise run the statement under the cursor. **Exactly one statement per execution.**
+> A selection of several statements runs each in turn, as its own execution;
+> **Run all statements** (`Ctrl+Alt+Return`) does the same for the whole editor.
 
 The statement boundary comes from a real SQL lexer that understands single and double
 quotes, dollar-quoting (`$tag$…$tag$`), line comments, nested block comments and `E''`
@@ -33,11 +35,30 @@ escapes. PostgreSQL is the second line of defence: v0.1 sends statements through
 extended protocol, which rejects multi-statement text outright, so a lexer bug cannot
 silently execute an extra statement.
 
-A selection that holds more than one statement is refused before anything is sent, and
-the status bar says how many it holds and what to do instead: select one, or save the
-file and use **Run SQL file…**, which runs every statement and keeps a result tab for each
-`SELECT`. EXPLAIN refuses the same way. Without this the server's own refusal reached the
-user as "[42601] cannot insert multiple commands into a prepared statement".
+### Several statements
+
+The lexer splits a selection of several statements, and the tab sends them one after
+another, each exactly as if Run had been pressed on it: one statement per execution, every
+read-only safeguard, each recorded in the history. The next is sent only when the one
+before it has finished. There is no transaction around them and no continue-on-error:
+**the first failure stops the run**, the status bar names the statement ("Statement 2 of
+3, on line 5. 1 statement after it was not sent."), and the error is marked on it in the
+editor. Esc cancels the statement in flight and sends nothing after it.
+
+Before anything is sent, every statement is checked against the safety policy, and if any
+needs confirming the tab asks **once**, listing only those; Cancel sends nothing. A run of
+SELECTs on a development connection asks nothing, as each would alone.
+
+Each statement that returns rows gets a result tab ("2 · line 5", the statement as its
+tooltip); statements without rows get none and are counted in the final status ("3
+statements · 2 results"). The first 20 results keep their rows. Everything that works on
+"the result" — Export result…, copying, the status strip — works on the tab in front, and
+**Export all results…** writes every tab, one file each, named after the file or
+`console`. A run of one statement looks exactly as it always did, with no tabs.
+
+EXPLAIN still takes one statement, and a selection of several says so rather than
+reaching the server, whose refusal reads "[42601] cannot insert multiple commands into a
+prepared statement".
 
 ## Cancelling — the exact rule
 
@@ -140,12 +161,13 @@ stale and the interface lies about what is possible.
 | Open SQL file… | `Ctrl+O` | always |
 | Save SQL file / Save SQL file as… | `Ctrl+S` / `Ctrl+Shift+S` | a query console is in front |
 | Run statement | `Ctrl+Return` | the tab has a connection and nothing running |
+| Run all statements | `Ctrl+Alt+Return` | the tab has a connection and nothing running |
 | Cancel | `Esc` | the tab is running something |
 | Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
 | Roll back transaction | `Ctrl+Shift+Backspace` | the tab's connection is in a transaction |
 | Browse data | `Ctrl+B` | a table is selected in the sidebar |
 | Export result… | `Ctrl+Shift+E`, `Ctrl+E` | the grid in front holds a result: a console's, a browse tab's or a SQL file run's |
-| Export all results… | `Ctrl+Alt+E` | a SQL file run is in front and holds at least one result |
+| Export all results… | `Ctrl+Alt+E` | a SQL file run holding a result, or a console whose run of several statements has finished with one, is in front |
 | Preferences… | `Ctrl+,` | always |
 | Command palette | `Ctrl+Shift+P` | always |
 

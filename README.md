@@ -31,7 +31,7 @@ PostgreSQL first, through `libpq` directly.
 
 | | |
 |---|---|
-| Run the statement under the cursor, or the selection | `Ctrl+Return` |
+| Run the statement under the cursor, or the selection; several statements run in turn, a result tab each | `Ctrl+Return`, `Ctrl+Alt+Return` for all |
 | Cancel the running query on the server | `Esc` |
 | Find any command | `Ctrl+Shift+P` |
 | Schema-aware completion: tables, columns, aliases | `Ctrl+Space` |
