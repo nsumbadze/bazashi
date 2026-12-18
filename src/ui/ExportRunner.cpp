@@ -198,7 +198,7 @@ void StreamingExport::onChunk(quint64 executionId, const db::ResultChunkPtr& chu
     if (executionId != m_executionId || m_done || m_exporter == nullptr) {
         return;
     }
-    if (!m_exporter->writeChunk(*chunk)) {
+    if (!m_exporter->writeChunk(chunk)) {
         fail(m_exporter->error());
         return;
     }
@@ -276,8 +276,8 @@ exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOpt
     if (!exporter.begin()) {
         return fail(file);
     }
-    for (const db::ResultChunk* chunk : model.chunks()) {
-        if (!exporter.writeChunk(*chunk)) {
+    for (const db::ResultChunkPtr& chunk : model.chunks()) {
+        if (!exporter.writeChunk(chunk)) {
             return fail(file);
         }
     }
