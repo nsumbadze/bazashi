@@ -3,7 +3,9 @@
 
 #include <QColor>
 #include <QObject>
+#include <QPalette>
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 #include <optional>
@@ -93,11 +95,33 @@ struct Typography {
     /// Resolves against the installed font list, once. The first family that
     /// exists wins; the platform default is the last resort, so a machine with
     /// none of the preferred fonts still gets something legible.
+    ///
+    /// When no installed Nerd Font is found, the copy of Omarchy's own that is
+    /// compiled into the application is registered first and used instead.
     [[nodiscard]] static const Typography& shared();
+
+    /// The monospace family Omarchy installs, and the one bundled here.
+    static constexpr const char* kBundledMonoFamily = "JetBrainsMono Nerd Font";
+
+    /// The Nerd Font to use, or empty when none of `installed` is one.
+    ///
+    /// `systemMonospace` is what fontconfig resolves `monospace` to. On
+    /// Omarchy that is the font chosen under Appearance > Font -- Omarchy's own
+    /// `omarchy-font-current` asks the same question -- so it comes first.
+    [[nodiscard]] static QString pickNerdMonospace(const QStringList& installed,
+                                                   const QString& systemMonospace);
+
+    /// The proportional family for the interface, or empty when none of the
+    /// preferred ones is installed.
+    [[nodiscard]] static QString pickInterface(const QStringList& installed);
+
+    /// Registers the bundled monospace font with Qt. Returns the families that
+    /// were added, which is empty when registration failed.
+    static QStringList registerBundledFonts();
 };
 
-/// Loads the Omarchy theme, watches it, and falls back to a built-in dark
-/// palette everywhere else.
+/// Loads the Omarchy theme, watches it, and falls back to Omarchy's default
+/// theme, bundled with the application, everywhere else.
 ///
 /// Omarchy publishes a flat `key = "#rrggbb"` file, so this parses it directly
 /// rather than taking a TOML dependency for sixteen lines of key-value pairs.
@@ -122,16 +146,35 @@ public:
         QString directory; ///< Where its colors.toml lives.
     };
 
-    /// The themes that ship with the application.
+    /// The themes that ship with the application: Omarchy's stock themes.
     ///
     /// Omarchy is where this started, and most Linux desktops are not it. A
-    /// user on plain Arch, Fedora or Ubuntu should still get a considered
-    /// palette to choose from rather than one built-in dark and nothing else.
-    /// Their names begin with a colon so that they cannot collide with an
-    /// Omarchy theme directory.
+    /// user on plain Arch, Fedora or Ubuntu should get the same palettes an
+    /// Omarchy user picks from. Each is Omarchy's own colors.toml, compiled in
+    /// as a resource and read by parseOmarchyColors, so it cannot drift from
+    /// the theme it is named after. Their names begin with a colon so that
+    /// they cannot collide with an Omarchy theme directory; `:osaka-jade` and
+    /// `:hackerman` are the names earlier versions stored, and still resolve.
     [[nodiscard]] static QList<ThemeChoice> builtInThemes();
     /// The palette behind a built-in name, or nothing when the name is not one.
     [[nodiscard]] static std::optional<Palette> builtInPalette(const QString& name);
+
+    /// The built-in name of Omarchy's default theme, used whenever no Omarchy
+    /// theme is installed.
+    [[nodiscard]] static QString defaultThemeName();
+
+    /// The resource a bundled theme's colors.toml is compiled to.
+    [[nodiscard]] static QString bundledThemePath(const QString& directoryName);
+
+    /// Omarchy's name for a theme directory: "tokyo-night" is "Tokyo Night".
+    [[nodiscard]] static QString displayName(const QString& directoryName);
+
+    /// The full Qt palette for one of ours: every role, in every group.
+    ///
+    /// A role left unset is filled from the platform theme's palette, which is
+    /// a different colour under GNOME's gtk3 theme than anywhere else -- so
+    /// nothing is left unset.
+    [[nodiscard]] static QPalette qtPaletteFor(const Palette& palette);
 
     /// Every Omarchy theme installed on this machine, by name.
     ///
@@ -177,11 +220,15 @@ public:
 
     /// Parses one Omarchy colours file. Returns false when the file is missing
     /// or has no usable colours, leaving the palette untouched.
+    ///
+    /// Both formats: Omarchy 4's named keys (`red`, `selection`, `mode`) and
+    /// the ANSI `color0`..`color15` of earlier releases, resolved the way
+    /// Omarchy's own `omarchy-theme-color` resolves them.
     [[nodiscard]] static bool parseOmarchyColors(const QString& path, Palette& palette);
 
+    /// The two palettes behind "Always dark" and "Always light". Not Omarchy
+    /// themes; every other shipped palette is.
     [[nodiscard]] static Palette builtInDark();
-    [[nodiscard]] static Palette builtInOsakaJade();
-    [[nodiscard]] static Palette builtInHackerman();
     [[nodiscard]] static Palette builtInLight();
 
     /// Where the Omarchy theme lives, honouring XDG_CONFIG_HOME.

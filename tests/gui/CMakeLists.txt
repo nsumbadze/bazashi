@@ -24,7 +24,8 @@ bazashi_add_test(NAME tst_theme LABEL gui
     SOURCES tst_theme.cpp
     LIBS bazashi_ui bazashi_core)
 target_compile_definitions(tst_theme PRIVATE
-    "BAZASHI_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\"")
+    "BAZASHI_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/fixtures\""
+    "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
 # Needs a database, so it carries the integration label and its skip behaviour
 # rather than the gui one -- but it runs offscreen like every other GUI test.
@@ -123,3 +124,18 @@ bazashi_add_test(NAME tst_clipboard LABEL gui
 bazashi_add_test(NAME tst_scripttab LABEL gui
     SOURCES tst_scripttab.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+
+# Its own process because Typography::shared() resolves once per process: this
+# one starts with no system fonts at all, the way Ubuntu has no Nerd Font, and
+# reads src/ui for every icon code point the interface draws.
+bazashi_add_test(NAME tst_typography LABEL gui
+    SOURCES tst_typography.cpp
+    LIBS bazashi_ui bazashi_core)
+target_compile_definitions(tst_typography PRIVATE
+    "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+
+# Its own process because what it guards against is chosen before QApplication
+# exists: it starts with QT_STYLE_OVERRIDE naming a different style.
+bazashi_add_test(NAME tst_platformtheme LABEL gui
+    SOURCES tst_platformtheme.cpp
+    LIBS bazashi_ui bazashi_core)

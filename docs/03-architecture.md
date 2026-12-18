@@ -276,8 +276,9 @@ an existing command look as though it does not exist.
 
 `ThemeManager` parses Omarchy's flat `key = "#rrggbb"` theme file into one `Palette`
 struct, from which both the `QPalette` and the generated stylesheet are produced. A
-built-in dark palette is the fallback, so the application is correct on plain Arch, GNOME
-or KDE.
+Every stock Omarchy theme is bundled as Omarchy's own `colors.toml`, and Tokyo Night,
+Omarchy's default, is the fallback, so the application looks the same on plain Arch,
+Ubuntu, GNOME or KDE as it does on Omarchy.
 
 Live reload watches four paths, not one: the theme directory, the directory it resolves
 to, its `colors.toml`, and **the parent the theme symlink lives in**. Omarchy switches

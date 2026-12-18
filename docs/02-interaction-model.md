@@ -80,9 +80,10 @@ Hybrid, and resolved against the installed font list rather than named and hoped
 
 * **Monospace** — SQL, identifiers, cell values, column headers, the header's target
   string. Alignment carries meaning in a grid, and a proportional face hides the
-  difference between `l` and `1` in an identifier. CaskaydiaMono Nerd Font first, because
-  Omarchy ships it as the terminal font and matching the terminal the user already has
-  open beats any opinion of ours.
+  difference between `l` and `1` in an identifier. The Nerd Font fontconfig resolves
+  `monospace` to comes first, because that is the user's Omarchy font choice; then any
+  installed Nerd Font; then JetBrainsMono Nerd Font, Omarchy's default, which is bundled
+  so that a desktop without it still gets the same face and the same icons.
 * **Proportional** — labels, buttons, dialog prose, tab titles. Prose set in a monospace
   face is slower to read, and this is a desktop application rather than a terminal.
 

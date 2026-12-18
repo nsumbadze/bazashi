@@ -7,15 +7,20 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QFontMetrics>
 #include <QHash>
+#include <QIcon>
 #include <QMap>
 #include <QPalette>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QResource>
 #include <QTextStream>
 #include <QTimer>
 
+#include <algorithm>
+#include <initializer_list>
 #include <memory>
 
 #include "ui/AppStyle.h"
@@ -139,80 +144,65 @@ Palette ThemeManager::builtInLight() {
     return palette;
 }
 
-Palette ThemeManager::builtInOsakaJade() {
-    // The colours from Omarchy's own osaka-jade, copied rather than
-    // approximated: a shipped palette called Osaka Jade that is a shade off
-    // the theme of the same name is worse than not shipping one.
-    Palette palette;
-    palette.isDark = true;
-    palette.background = QColor(0x11, 0x1c, 0x18);
-    palette.foreground = QColor(0xC1, 0xC4, 0x97);
-    palette.accent = QColor(0x50, 0x94, 0x75);
-    palette.selectionBackground = QColor(0x23, 0x37, 0x2B);
-    palette.selectionForeground = QColor(0xF6, 0xF5, 0xDD);
-    palette.error = QColor(0xFF, 0x53, 0x45);
-    palette.warning = QColor(0xE5, 0xC7, 0x36);
-    palette.success = QColor(0x63, 0xb0, 0x7a);
-    palette.keyword = QColor(0x2D, 0xD5, 0xB7);
-    palette.string = QColor(0x54, 0x9e, 0x6a);
-    palette.number = QColor(0xE5, 0xC7, 0x36);
-    palette.comment = QColor(0x53, 0x68, 0x5B);
-    palette.function = QColor(0x8C, 0xD3, 0xCB);
-    palette.operatorColor = QColor(0xD2, 0x68, 0x9C);
-    deriveSurfaces(palette);
-    return palette;
+QString ThemeManager::bundledThemePath(const QString& directoryName) {
+    return QStringLiteral(":/bazashi/themes/") + directoryName + QStringLiteral("/colors.toml");
 }
 
-Palette ThemeManager::builtInHackerman() {
-    // Likewise from Omarchy's hackerman: near-black blue, phosphor green
-    // accent, and a pale cyan-white for text.
-    Palette palette;
-    palette.isDark = true;
-    palette.background = QColor(0x0B, 0x0C, 0x16);
-    palette.foreground = QColor(0xdd, 0xf7, 0xff);
-    palette.accent = QColor(0x82, 0xFB, 0x9C);
-    palette.selectionBackground = QColor(0x3E, 0x40, 0x58);
-    palette.selectionForeground = QColor(0xdd, 0xf7, 0xff);
-    palette.error = QColor(0xFF, 0x6B, 0x6B);
-    palette.warning = QColor(0xa4, 0xff, 0xec);
-    palette.success = QColor(0x50, 0xf8, 0x72);
-    palette.keyword = QColor(0x85, 0xE1, 0xFB);
-    palette.string = QColor(0x9c, 0xf7, 0xc2);
-    palette.number = QColor(0x7c, 0xf8, 0xf7);
-    palette.comment = QColor(0x6a, 0x6e, 0x95);
-    palette.function = QColor(0x50, 0xf7, 0xd4);
-    palette.operatorColor = QColor(0x86, 0xa7, 0xdf);
-    deriveSurfaces(palette);
-    return palette;
+QString ThemeManager::defaultThemeName() {
+    // Omarchy's default/regions/global/theme. Omarchy seeds a new user with
+    // the region's theme, and global is the region everywhere but China.
+    return QStringLiteral(":tokyo-night");
+}
+
+QString ThemeManager::displayName(const QString& directoryName) {
+    // omarchy-theme-list's `s/(^|-)([a-z])/\1\u\2/g; s/-/ /g`, so a theme is
+    // called the same thing here as in Omarchy's own picker.
+    QString label = directoryName;
+    bool wordStart = true;
+    for (QChar& character : label) {
+        if (wordStart && character >= QLatin1Char('a') && character <= QLatin1Char('z')) {
+            character = character.toUpper();
+        }
+        wordStart = character == QLatin1Char('-');
+    }
+    label.replace(QLatin1Char('-'), QLatin1Char(' '));
+    return label;
 }
 
 QList<ThemeManager::ThemeChoice> ThemeManager::builtInThemes() {
-    // The colon prefix keeps these out of the namespace of Omarchy theme
-    // directory names, so a theme called "hackerman" on disk stays reachable.
-    return {
-        ThemeChoice{.name = QStringLiteral(":osaka-jade"),
-                    .label = QObject::tr("Osaka Jade (built in)"),
-                    .directory = {}},
-        ThemeChoice{.name = QStringLiteral(":hackerman"),
-                    .label = QObject::tr("Hackerman (built in)"),
-                    .directory = {}},
-    };
+    // Whatever the build compiled in, in Omarchy's own order (alphabetical,
+    // as omarchy-theme-list sorts). The colon prefix keeps these out of the
+    // namespace of Omarchy theme directory names, so a theme called
+    // "hackerman" on disk stays reachable.
+    QList<ThemeChoice> themes;
+    const QStringList directories = QDir(QStringLiteral(":/bazashi/themes"))
+                                        .entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString& directory : directories) {
+        themes.append(ThemeChoice{.name = QLatin1Char(':') + directory,
+                                  .label = QObject::tr("%1 (built in)").arg(displayName(directory)),
+                                  .directory = {}});
+    }
+    return themes;
 }
 
 std::optional<Palette> ThemeManager::builtInPalette(const QString& name) {
-    if (name == QStringLiteral(":osaka-jade")) {
-        return builtInOsakaJade();
-    }
-    if (name == QStringLiteral(":hackerman")) {
-        return builtInHackerman();
-    }
     if (name == QStringLiteral(":dark")) {
         return builtInDark();
     }
     if (name == QStringLiteral(":light")) {
         return builtInLight();
     }
-    return std::nullopt;
+    // Everything else is a bundled Omarchy theme, read from its own file.
+    // `:osaka-jade` and `:hackerman`, the names earlier versions stored, are
+    // simply two of them.
+    if (name.size() < 2 || !name.startsWith(QLatin1Char(':')) || name.contains(QLatin1Char('/'))) {
+        return std::nullopt;
+    }
+    Palette palette;
+    if (!parseOmarchyColors(bundledThemePath(name.mid(1)), palette)) {
+        return std::nullopt;
+    }
+    return palette;
 }
 
 QString ThemeManager::omarchyThemeDirectory() {
@@ -237,61 +227,108 @@ bool ThemeManager::parseOmarchyColors(const QString& path, Palette& palette) {
         return false;
     }
 
-    // The file is flat `key = "#rrggbb"` and nothing else, so a forty-line
-    // reader beats a TOML dependency for sixteen key-value pairs.
+    // The file is flat `key = "value"` and nothing else, so a short reader
+    // beats a TOML dependency. The value is what sits between the quotes;
+    // anything after them, an inline comment included, is ignored, as
+    // omarchy-theme-color ignores it.
     static const QRegularExpression entry(
         // Custom raw-string delimiter: the pattern itself contains )" which
         // would otherwise close a plain R"( ... )".
-        QStringLiteral(R"RX(^\s*([A-Za-z0-9_]+)\s*=\s*"([^"]*)"\s*$)RX"));
+        QStringLiteral(R"RX(^\s*([A-Za-z0-9_-]+)\s*=\s*["']([^"']*)["'])RX"));
 
-    QHash<QString, QColor> colors;
+    QHash<QString, QString> keys;
     QTextStream stream(&file);
     while (!stream.atEnd()) {
-        const QString line = stream.readLine();
-        const QRegularExpressionMatch match = entry.match(line);
-        if (!match.hasMatch()) {
-            continue;
-        }
-        const QColor color(match.captured(2));
-        if (color.isValid()) {
-            colors.insert(match.captured(1), color);
+        const QRegularExpressionMatch match = entry.match(stream.readLine());
+        if (match.hasMatch()) {
+            keys.insert(match.captured(1), match.captured(2).trimmed());
         }
     }
 
-    if (!colors.contains(QStringLiteral("background")) ||
-        !colors.contains(QStringLiteral("foreground"))) {
+    // Resolution, ported from Omarchy's bin/omarchy-theme-color, which every
+    // Omarchy consumer -- the templates, the terminal, Qt -- goes through. Two
+    // formats reach it: Omarchy 4's named palette (`red`, `selection`,
+    // `muted`, `mode`) and the ANSI `color0`..`color15` of earlier releases.
+    // Only the keys read below are resolved, in Omarchy's order.
+    const auto has = [&keys](const char* key) {
+        return !keys.value(QString::fromLatin1(key)).isEmpty();
+    };
+    const auto value = [&keys](const char* key) { return keys.value(QString::fromLatin1(key)); };
+    const auto fillFrom = [&](const char* key, std::initializer_list<const char*> sources) {
+        if (has(key)) {
+            return;
+        }
+        for (const char* source : sources) {
+            if (has(source)) {
+                keys.insert(QString::fromLatin1(key), value(source));
+                return;
+            }
+        }
+    };
+
+    fillFrom("background", {"bg", "color0"});
+    fillFrom("foreground", {"fg", "color7"});
+    fillFrom("dark_foreground", {"dark_fg"});
+    fillFrom("bright_foreground", {"bright_fg"});
+    fillFrom("red", {"color1"});
+    fillFrom("green", {"color2"});
+    fillFrom("yellow", {"color3"});
+    fillFrom("blue", {"color4"});
+    fillFrom("magenta", {"color5", "purple"});
+    fillFrom("cyan", {"color6"});
+    fillFrom("bright_foreground", {"color15", "foreground"});
+    fillFrom("dark_foreground", {"color8", "foreground"});
+    fillFrom("muted", {"color8", "dark_foreground"});
+    // color0 is overwritten with the resolved background before this runs.
+    fillFrom("selection", {"selection_background", "color8", "background"});
+    fillFrom("selection_background", {"selection"});
+    fillFrom("selection_foreground", {"bright_foreground"});
+    fillFrom("accent", {"color4", "blue"});
+
+    const QColor background(value("background"));
+    const QColor foreground(value("foreground"));
+    if (!background.isValid() || !foreground.isValid()) {
         // Without these two nothing else can be derived, and half a theme looks
         // worse than the fallback.
         return false;
     }
 
-    const auto colorOr = [&colors](const QString& key, const QColor& fallback) {
-        const auto it = colors.constFind(key);
-        return it != colors.constEnd() ? *it : fallback;
+    // Omarchy's precedence for light or dark: the `mode` key, the older
+    // `theme_type`, a light.mode file beside the colours, and only then the
+    // background itself -- light when its channels sum past 382.
+    fillFrom("mode", {"theme_type"});
+    bool light = false;
+    if (has("mode")) {
+        light = value("mode") == QStringLiteral("light");
+    } else if (QFileInfo::exists(QFileInfo(path).absolutePath() + QStringLiteral("/light.mode"))) {
+        light = true;
+    } else {
+        light = background.red() + background.green() + background.blue() > 382;
+    }
+
+    const auto colorOr = [&value](const char* key, const QColor& fallback) {
+        const QColor color(value(key));
+        return color.isValid() ? color : fallback;
     };
 
-    palette.background = colors.value(QStringLiteral("background"));
-    palette.foreground = colors.value(QStringLiteral("foreground"));
+    palette.background = background;
+    palette.foreground = foreground;
+    palette.isDark = !light;
 
-    // Light or dark is decided by the theme's own background, not by the
-    // marker file alone: a theme is light if its background is light.
-    palette.isDark = palette.background.lightnessF() < 0.5F;
-
-    palette.accent = colorOr(QStringLiteral("accent"), palette.foreground);
-    palette.selectionBackground = colorOr(QStringLiteral("selection_background"), palette.accent);
-    palette.selectionForeground =
-        colorOr(QStringLiteral("selection_foreground"), palette.background);
+    palette.accent = colorOr("accent", palette.foreground);
+    palette.selectionBackground = colorOr("selection_background", palette.accent);
+    palette.selectionForeground = colorOr("selection_foreground", palette.background);
 
     // The ANSI slots, used the way terminal themes intend them.
-    palette.error = colorOr(QStringLiteral("color1"), QColor(0xD0, 0x3A, 0x3A));
-    palette.success = colorOr(QStringLiteral("color2"), palette.accent);
-    palette.warning = colorOr(QStringLiteral("color3"), palette.accent);
-    palette.keyword = colorOr(QStringLiteral("color4"), palette.accent);
-    palette.function = colorOr(QStringLiteral("color6"), palette.accent);
-    palette.string = colorOr(QStringLiteral("color2"), palette.foreground);
-    palette.number = colorOr(QStringLiteral("color3"), palette.foreground);
-    palette.comment = colorOr(QStringLiteral("color8"), palette.foreground);
-    palette.operatorColor = colorOr(QStringLiteral("color5"), palette.foreground);
+    palette.error = colorOr("red", QColor(0xD0, 0x3A, 0x3A));
+    palette.success = colorOr("green", palette.accent);
+    palette.warning = colorOr("yellow", palette.accent);
+    palette.keyword = colorOr("blue", palette.accent);
+    palette.function = colorOr("cyan", palette.accent);
+    palette.string = colorOr("green", palette.foreground);
+    palette.number = colorOr("yellow", palette.foreground);
+    palette.comment = colorOr("muted", palette.foreground);
+    palette.operatorColor = colorOr("magenta", palette.foreground);
 
     deriveSurfaces(palette);
     return true;
@@ -340,14 +377,9 @@ QList<ThemeManager::ThemeChoice> ThemeManager::availableThemes() {
             if (!QFileInfo::exists(entry.absoluteFilePath() + QStringLiteral("/colors.toml"))) {
                 continue;
             }
-            QString label = entry.fileName();
-            label.replace(QLatin1Char('-'), QLatin1Char(' '));
-            if (!label.isEmpty()) {
-                label[0] = label[0].toUpper();
-            }
             found.insert(entry.fileName(),
                          ThemeChoice{.name = entry.fileName(),
-                                     .label = label,
+                                     .label = displayName(entry.fileName()),
                                      .directory = entry.absoluteFilePath()});
         }
     }
@@ -413,11 +445,8 @@ void ThemeManager::reload() {
             }
             const QString colours = choice.directory + QStringLiteral("/colors.toml");
             Palette named;
+            // A light.mode marker beside the colours is read by the parser.
             if (parseOmarchyColors(colours, named)) {
-                if (QFileInfo::exists(choice.directory + QStringLiteral("/light.mode"))) {
-                    named.isDark = false;
-                    deriveSurfaces(named);
-                }
                 m_palette = named;
                 m_usingSystemTheme = false;
                 m_sourcePath = colours;
@@ -435,19 +464,17 @@ void ThemeManager::reload() {
 
     Palette parsed;
     if (parseOmarchyColors(colorsPath, parsed)) {
-        // The marker file is authoritative when present; the background
-        // lightness is the fallback signal.
-        if (QFileInfo::exists(directory + QStringLiteral("/light.mode"))) {
-            parsed.isDark = false;
-            deriveSurfaces(parsed);
-        }
         m_palette = parsed;
         m_usingSystemTheme = true;
         m_sourcePath = colorsPath;
         return;
     }
 
-    m_palette = builtInDark();
+    // No Omarchy theme on this machine: use the one Omarchy itself starts a
+    // new user on, so a desktop without Omarchy looks like a fresh Omarchy
+    // install rather than like nothing in particular. builtInDark() only if
+    // the bundled file is somehow unreadable, which a test rules out.
+    m_palette = builtInPalette(defaultThemeName()).value_or(builtInDark());
     m_usingSystemTheme = false;
     m_sourcePath.clear();
 }
@@ -538,42 +565,115 @@ QString Typography::glyphOr(char32_t codePoint, const QString& fallback) const {
     return hasGlyph(codePoint) ? QString::fromUcs4(&codePoint, 1) : fallback;
 }
 
+namespace {
+
+QString firstInstalled(const QStringList& installed, const QStringList& wanted) {
+    for (const QString& family : wanted) {
+        if (installed.contains(family, Qt::CaseInsensitive)) {
+            return family;
+        }
+    }
+    return {};
+}
+
+/// A Nerd Font patch of a text face. "Symbols Nerd Font" carries only the
+/// icons, and would set SQL in whatever Qt substitutes for the letters.
+bool isNerdTextFont(const QString& family) {
+    return family.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive) &&
+           !family.startsWith(QStringLiteral("Symbols Nerd Font"), Qt::CaseInsensitive);
+}
+
+} // namespace
+
+QString Typography::pickNerdMonospace(const QStringList& installed,
+                                      const QString& systemMonospace) {
+    // The font the user chose on Omarchy (Appearance > Font sets fontconfig's
+    // `monospace`), so that the grid matches the terminal beside it.
+    if (isNerdTextFont(systemMonospace) &&
+        installed.contains(systemMonospace, Qt::CaseInsensitive)) {
+        return systemMonospace;
+    }
+    // Otherwise Omarchy's default first, then the ones it offers to install.
+    return firstInstalled(installed,
+                          {QString::fromLatin1(kBundledMonoFamily),
+                           QStringLiteral("CaskaydiaMono Nerd Font"),
+                           QStringLiteral("CaskaydiaCove Nerd Font"),
+                           QStringLiteral("FiraCode Nerd Font")});
+}
+
+QString Typography::pickInterface(const QStringList& installed) {
+    // Adwaita Sans first because it is what Omarchy hands every Qt
+    // application (config/qtengine/config.json). Ubuntu packages it as
+    // fonts-adwaita-sans.
+    return firstInstalled(installed,
+                          {QStringLiteral("Adwaita Sans"),
+                           QStringLiteral("Inter"),
+                           QStringLiteral("Cantarell"),
+                           QStringLiteral("Noto Sans"),
+                           QStringLiteral("DejaVu Sans")});
+}
+
+QStringList Typography::registerBundledFonts() {
+    QStringList families;
+    for (const char* style : {"Regular", "Bold", "Italic", "BoldItalic"}) {
+        const QResource resource(QStringLiteral(":/bazashi/fonts/JetBrainsMonoNerdFont-%1.ttf")
+                                     .arg(QLatin1String(style)));
+        if (!resource.isValid() || resource.data() == nullptr) {
+            continue;
+        }
+        // Handed to Qt in place: the fonts are stored uncompressed (see
+        // src/ui/CMakeLists.txt), so the ten megabytes stay in the binary's
+        // read-only pages rather than being copied to the heap.
+        // addApplicationFont(path) would read the whole file into memory.
+        const QByteArray data =
+            resource.compressionAlgorithm() == QResource::NoCompression
+                ? QByteArray::fromRawData(reinterpret_cast<const char*>(resource.data()),
+                                          static_cast<qsizetype>(resource.size()))
+                : resource.uncompressedData();
+        const int id = QFontDatabase::addApplicationFontFromData(data);
+        if (id < 0) {
+            continue;
+        }
+        for (const QString& family : QFontDatabase::applicationFontFamilies(id)) {
+            if (!families.contains(family)) {
+                families.append(family);
+            }
+        }
+    }
+    return families;
+}
+
 const Typography& Typography::shared() {
     static const Typography resolved = [] {
-        const QStringList installed = QFontDatabase::families();
-        const auto firstInstalled = [&installed](const QStringList& wanted) {
-            for (const QString& family : wanted) {
-                if (installed.contains(family, Qt::CaseInsensitive)) {
-                    return family;
-                }
-            }
-            return QString();
-        };
-
         Typography typography;
 
-        // CaskaydiaMono first because Omarchy ships it as the terminal font:
-        // matching the terminal the user already has open is worth more than
-        // any opinion of ours about typefaces.
-        typography.monoFamily = firstInstalled({QStringLiteral("CaskaydiaMono Nerd Font"),
-                                                QStringLiteral("CaskaydiaCove Nerd Font"),
-                                                QStringLiteral("JetBrainsMono Nerd Font"),
-                                                QStringLiteral("FiraCode Nerd Font"),
-                                                QStringLiteral("JetBrains Mono"),
-                                                QStringLiteral("iA Writer Mono S"),
-                                                QStringLiteral("Fira Code"),
-                                                QStringLiteral("DejaVu Sans Mono")});
-        if (typography.monoFamily.isEmpty()) {
-            typography.monoFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
-        }
-        typography.monoHasNerdGlyphs =
-            typography.monoFamily.contains(QStringLiteral("Nerd Font"), Qt::CaseInsensitive);
+        // What fontconfig calls `monospace`, asked of fontconfig itself rather
+        // than of the platform theme: under GNOME's gtk3 theme
+        // QFontDatabase::systemFont would answer with GNOME's setting instead.
+        const QString systemMonospace = QFontInfo(QFont(QStringLiteral("monospace"))).family();
 
-        typography.uiFamily = firstInstalled({QStringLiteral("Inter"),
-                                              QStringLiteral("Adwaita Sans"),
-                                              QStringLiteral("Cantarell"),
-                                              QStringLiteral("Noto Sans"),
-                                              QStringLiteral("DejaVu Sans")});
+        // An installed Nerd Font wins. The bundled copy of Omarchy's is only
+        // registered when there is none, so it can never shadow the user's
+        // and costs nothing on a machine that does not need it.
+        QStringList installed = QFontDatabase::families();
+        typography.monoFamily = pickNerdMonospace(installed, systemMonospace);
+        if (typography.monoFamily.isEmpty() && !registerBundledFonts().isEmpty()) {
+            installed = QFontDatabase::families();
+            typography.monoFamily = pickNerdMonospace(installed, systemMonospace);
+        }
+        if (typography.monoFamily.isEmpty()) {
+            typography.monoFamily = firstInstalled(installed,
+                                                   {QStringLiteral("JetBrains Mono"),
+                                                    QStringLiteral("iA Writer Mono S"),
+                                                    QStringLiteral("Fira Code"),
+                                                    QStringLiteral("DejaVu Sans Mono")});
+        }
+        if (typography.monoFamily.isEmpty()) {
+            typography.monoFamily = systemMonospace;
+        }
+        typography.monoHasNerdGlyphs = isNerdTextFont(typography.monoFamily);
+
+        typography.uiFamily = pickInterface(installed);
         if (typography.uiFamily.isEmpty()) {
             typography.uiFamily = QApplication::font().family();
         }
@@ -955,31 +1055,98 @@ QStatusBar::item { border: none; }
            images;
 }
 
+QPalette ThemeManager::qtPaletteFor(const Palette& palette) {
+    const Palette& p = palette;
+    QPalette qtPalette;
+
+    // Every role in every group first, so that none is left for
+    // QApplication::setPalette to fill from the platform theme. Those used to
+    // be Light, Midlight, Dark, Mid, Shadow, BrightText and LinkVisited --
+    // the bevel colours Fusion draws frame lines with -- and they came out as
+    // GTK's colours under the gtk3 platform theme and as Fusion's light greys
+    // everywhere else.
+    for (const QPalette::ColorGroup group :
+         {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        for (int role = 0; role < QPalette::NColorRoles; ++role) {
+            qtPalette.setColor(group, static_cast<QPalette::ColorRole>(role), p.foreground);
+        }
+    }
+
+    qtPalette.setColor(QPalette::Window, p.background);
+    qtPalette.setColor(QPalette::WindowText, p.foreground);
+    qtPalette.setColor(QPalette::Base, p.background);
+    qtPalette.setColor(QPalette::AlternateBase, p.surfaceAlt);
+    qtPalette.setColor(QPalette::Text, p.foreground);
+    qtPalette.setColor(QPalette::BrightText, p.selectionForeground);
+    qtPalette.setColor(QPalette::PlaceholderText, p.muted);
+    qtPalette.setColor(QPalette::Button, p.surface);
+    qtPalette.setColor(QPalette::ButtonText, p.foreground);
+    // Bevels from the surface, the way QPalette(const QColor&) derives them
+    // from a button colour, so a sunken line is a shade of the panel it is
+    // drawn on.
+    qtPalette.setColor(QPalette::Light, p.surface.lighter(150));
+    qtPalette.setColor(QPalette::Midlight, p.surface.lighter(125));
+    qtPalette.setColor(QPalette::Mid, p.border);
+    qtPalette.setColor(QPalette::Dark, p.surface.darker(150));
+    qtPalette.setColor(QPalette::Shadow, p.surface.darker(300));
+    qtPalette.setColor(QPalette::Highlight, p.selectionBackground);
+    qtPalette.setColor(QPalette::HighlightedText, p.selectionForeground);
+    qtPalette.setColor(QPalette::ToolTipBase, p.surface);
+    qtPalette.setColor(QPalette::ToolTipText, p.foreground);
+    qtPalette.setColor(QPalette::Link, p.accent);
+    // Omarchy's Qt colour scheme uses magenta for visited links.
+    qtPalette.setColor(QPalette::LinkVisited, p.operatorColor);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // The role only exists from 6.6; the loop above already covered it there,
+    // and this gives it the colour it means.
+    qtPalette.setColor(QPalette::Accent, p.accent);
+#endif
+    qtPalette.setColor(QPalette::Disabled, QPalette::WindowText, p.muted);
+    qtPalette.setColor(QPalette::Disabled, QPalette::Text, p.muted);
+    qtPalette.setColor(QPalette::Disabled, QPalette::ButtonText, p.muted);
+    return qtPalette;
+}
+
+namespace {
+
+/// Whether an icon theme of this name is on any of Qt's search paths.
+bool iconThemeInstalled(const QString& name) {
+    const QStringList roots = QIcon::themeSearchPaths();
+    return std::ranges::any_of(roots, [&name](const QString& root) {
+        return QFileInfo::exists(root + QLatin1Char('/') + name + QStringLiteral("/index.theme"));
+    });
+}
+
+} // namespace
+
 void ThemeManager::apply() {
     auto* application = qobject_cast<QApplication*>(QCoreApplication::instance());
     if (application == nullptr) {
         return;
     }
 
-    const Palette& p = m_palette;
-    QPalette qtPalette;
-    qtPalette.setColor(QPalette::Window, p.background);
-    qtPalette.setColor(QPalette::WindowText, p.foreground);
-    qtPalette.setColor(QPalette::Base, p.background);
-    qtPalette.setColor(QPalette::AlternateBase, p.surfaceAlt);
-    qtPalette.setColor(QPalette::Text, p.foreground);
-    qtPalette.setColor(QPalette::PlaceholderText, p.muted);
-    qtPalette.setColor(QPalette::Button, p.surface);
-    qtPalette.setColor(QPalette::ButtonText, p.foreground);
-    qtPalette.setColor(QPalette::Highlight, p.selectionBackground);
-    qtPalette.setColor(QPalette::HighlightedText, p.selectionForeground);
-    qtPalette.setColor(QPalette::ToolTipBase, p.surface);
-    qtPalette.setColor(QPalette::ToolTipText, p.foreground);
-    qtPalette.setColor(QPalette::Link, p.accent);
-    qtPalette.setColor(QPalette::Disabled, QPalette::Text, p.muted);
-    qtPalette.setColor(QPalette::Disabled, QPalette::ButtonText, p.muted);
+    QApplication::setPalette(qtPaletteFor(m_palette));
 
-    QApplication::setPalette(qtPalette);
+    // The font every widget starts from before the sheet reaches it, and the
+    // one anything that never sees the sheet uses. Left alone it is the
+    // platform theme's: GNOME's interface font under gtk3, something else
+    // everywhere else.
+    const Typography& type = Typography::shared();
+    const QFont font(type.uiFamily,
+                     m_fontPointSizeOverride > 0 ? m_fontPointSizeOverride : type.basePointSize);
+    if (QApplication::font() != font) {
+        QApplication::setFont(font);
+    }
+
+    // Omarchy gives every Qt application the Adwaita icons, whatever the
+    // theme (bin/omarchy-theme-set-qt). QMessageBox takes its icons from the
+    // icon theme, so without this they are Yaru under GNOME's gtk3 platform
+    // theme and Qt's own bitmaps elsewhere. Only when it is installed: naming
+    // a theme that is not there leaves no icons at all.
+    const QString iconTheme = QStringLiteral("Adwaita");
+    if (QIcon::themeName() != iconTheme && iconThemeInstalled(iconTheme)) {
+        QIcon::setThemeName(iconTheme);
+    }
 
     // Installed once. The style draws the arrows, ticks and branches the
     // stylesheet cannot reach; the stylesheet does colours and geometry.

@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QHash>
 #include <QImage>
 #include <QLabel>
 #include <QPainter>
@@ -88,6 +89,15 @@ private slots:
     void aTickedRowInAListShowsATickNotACross();
     void gridSelectionStaysSubtleAfterRepainting_data();
     void gridSelectionStaysSubtleAfterRepainting();
+    void everyOmarchyThemeInTheSourceTreeShips();
+    void everyBundledThemeIsOmarchysOwnFile_data();
+    void everyBundledThemeIsOmarchysOwnFile();
+    void theModeKeyDecidesLightOrDark();
+    void anOlderThemeIsResolvedTheWayOmarchyResolvesIt();
+    void withNoOmarchyThemeTheFallbackIsOmarchysDefault();
+    void theOldSettingNamesStillLoadTheirTheme_data();
+    void theOldSettingNamesStillLoadTheirTheme();
+    void themeNamesAreTheOnesOmarchyShows();
 };
 
 void TestTheme::gridSelectionStaysSubtleAfterRepainting_data() {
@@ -494,7 +504,7 @@ void TestTheme::shippedThemesWorkWithNoOmarchyInstalled() {
     // "dark or light" -- so the palettes that ship with the application must
     // resolve with nothing whatsoever on disk.
     const QList<ThemeManager::ThemeChoice> shipped = ThemeManager::builtInThemes();
-    QVERIFY2(shipped.size() >= 2, "at least Osaka Jade and Hackerman ship with the application");
+    QVERIFY2(shipped.size() >= 20, "Omarchy's stock themes ship with the application");
 
     for (const ThemeManager::ThemeChoice& choice : shipped) {
         QVERIFY2(choice.name.startsWith(QLatin1Char(':')),
@@ -598,10 +608,15 @@ void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
     // application sets it on qApp, so that is the only path worth asserting.
     const QString previous = qApp->styleSheet();
 
+    int dark = 0;
     for (const ThemeManager::ThemeChoice& choice : ThemeManager::builtInThemes()) {
         const std::optional<Palette> palette = ThemeManager::builtInPalette(choice.name);
         QVERIFY(palette.has_value());
-        QVERIFY2(palette->isDark, "both shipped palettes are dark");
+        // Omarchy ships light themes too, and white is right on those.
+        if (!palette->isDark) {
+            continue;
+        }
+        ++dark;
 
         qApp->setStyleSheet(ThemeManager::styleSheetFor(*palette));
 
@@ -624,6 +639,7 @@ void TestTheme::theEditorIsNotWhiteOnADarkTheme() {
                                 .arg(choice.name, sampled.name())
                                 .arg(sampled.lightness())));
     }
+    QVERIFY2(dark >= 15, qPrintable(QStringLiteral("only %1 dark themes were checked").arg(dark)));
 
     qApp->setStyleSheet(previous);
 }
@@ -638,9 +654,14 @@ void TestTheme::theEditorKeepsItsMonospaceFontUnderTheApplicationSheet() {
     // re-themed and one created while the application sheet is active.
     SqlEditor existing;
     existing.ensurePolished();
-    for (const Palette& palette : {ThemeManager::builtInOsakaJade(),
-                                   ThemeManager::builtInHackerman(),
-                                   ThemeManager::builtInLight()}) {
+    QList<Palette> palettes{ThemeManager::builtInLight()};
+    for (const QString& name :
+         {QStringLiteral(":osaka-jade"), QStringLiteral(":hackerman"), QStringLiteral(":white")}) {
+        const std::optional<Palette> palette = ThemeManager::builtInPalette(name);
+        QVERIFY2(palette.has_value(), qPrintable(name));
+        palettes.append(*palette);
+    }
+    for (const Palette& palette : palettes) {
         qApp->setStyleSheet(ThemeManager::styleSheetFor(palette));
         SqlEditor fresh;
         fresh.ensurePolished();
@@ -816,6 +837,240 @@ void TestTheme::aTickedRowInAListShowsATickNotACross() {
         QVERIFY2(!sheet.contains(selector),
                  qPrintable(QStringLiteral("%1 takes the mark away from AppStyle").arg(selector)));
     }
+}
+
+namespace {
+
+/// The directory holding the copies of Omarchy's theme files.
+QString vendoredThemes() {
+    return QStringLiteral(BAZASHI_SOURCE_DIR "/src/ui/resources/themes");
+}
+
+QStringList vendoredThemeNames() {
+    return QDir(vendoredThemes()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+}
+
+/// The raw `key = "value"` pairs of a colours file, read independently of the
+/// parser under test so that the two cannot share a mistake.
+QHash<QString, QString> rawKeys(const QString& path) {
+    QHash<QString, QString> keys;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return keys;
+    }
+    static const QRegularExpression line(QStringLiteral(R"RX(^([a-z_0-9]+) = "([^"]*)"$)RX"));
+    for (const QByteArray& raw : file.readAll().split('\n')) {
+        const QRegularExpressionMatch match = line.match(QString::fromUtf8(raw));
+        if (match.hasMatch()) {
+            keys.insert(match.captured(1), match.captured(2).toLower());
+        }
+    }
+    return keys;
+}
+
+QByteArray readAll(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+} // namespace
+
+void TestTheme::everyOmarchyThemeInTheSourceTreeShips() {
+    // A theme copied into the tree but missing from the resource list in
+    // src/ui/CMakeLists.txt would be a file nobody ever sees.
+    QStringList shipped;
+    for (const ThemeManager::ThemeChoice& choice : ThemeManager::builtInThemes()) {
+        shipped.append(choice.name.mid(1));
+    }
+    const QStringList vendored = vendoredThemeNames();
+    QVERIFY2(vendored.size() >= 20, qPrintable(vendored.join(QLatin1Char(' '))));
+    QCOMPARE(shipped, vendored);
+}
+
+void TestTheme::everyBundledThemeIsOmarchysOwnFile_data() {
+    QTest::addColumn<QString>("name");
+    for (const QString& name : vendoredThemeNames()) {
+        QTest::newRow(qPrintable(name)) << name;
+    }
+}
+
+void TestTheme::everyBundledThemeIsOmarchysOwnFile() {
+    // The point of bundling the files is that they are Omarchy's, so this
+    // checks the two things that could make them not be: a resource that is
+    // not the vendored file, and a parser that reads a key differently from
+    // the way Omarchy does. The mapping is the one Omarchy documents in
+    // docs/theming.md: selection_background is `selection`,
+    // selection_foreground is `bright_foreground`, `muted` is ANSI color8.
+    QFETCH(QString, name);
+    const QString source =
+        vendoredThemes() + QLatin1Char('/') + name + QStringLiteral("/colors.toml");
+    const QByteArray original = readAll(source);
+    QVERIFY(!original.isEmpty());
+    QCOMPARE(readAll(ThemeManager::bundledThemePath(name)), original);
+
+    const std::optional<Palette> palette = ThemeManager::builtInPalette(QLatin1Char(':') + name);
+    QVERIFY(palette.has_value());
+
+    const QHash<QString, QString> keys = rawKeys(source);
+    QStringList failures;
+    const auto expect = [&keys, &failures](const QColor& actual, const char* key) {
+        const QString wanted = keys.value(QString::fromLatin1(key));
+        if (wanted.isEmpty()) {
+            failures.append(QStringLiteral("%1 is missing from the file").arg(QLatin1String(key)));
+        } else if (actual.name() != wanted) {
+            failures.append(
+                QStringLiteral("%1: %2, not %3").arg(QLatin1String(key), actual.name(), wanted));
+        }
+    };
+    expect(palette->background, "background");
+    expect(palette->foreground, "foreground");
+    expect(palette->accent, "accent");
+    expect(palette->selectionBackground, "selection");
+    expect(palette->selectionForeground, "bright_foreground");
+    expect(palette->error, "red");
+    expect(palette->success, "green");
+    expect(palette->string, "green");
+    expect(palette->warning, "yellow");
+    expect(palette->number, "yellow");
+    expect(palette->keyword, "blue");
+    expect(palette->function, "cyan");
+    expect(palette->operatorColor, "magenta");
+    expect(palette->comment, "muted");
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("; "))));
+
+    QVERIFY(keys.contains(QStringLiteral("mode")));
+    QCOMPARE(palette->isDark, keys.value(QStringLiteral("mode")) != QStringLiteral("light"));
+}
+
+void TestTheme::theModeKeyDecidesLightOrDark() {
+    // Omarchy's order: the `mode` key wins over what the background looks
+    // like. A light theme with a dark-ish background is still light.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/colors.toml");
+    QVERIFY(writeFile(path,
+                      "mode = \"light\"\n"
+                      "background = \"#303030\"\n"
+                      "foreground = \"#f0f0f0\"\n"));
+    Palette palette;
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QVERIFY2(!palette.isDark, "mode = \"light\" must make the theme light");
+
+    // A light.mode file beside an older file without the key does the same.
+    QVERIFY(writeFile(path, "background = \"#303030\"\nforeground = \"#f0f0f0\"\n"));
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QVERIFY(palette.isDark);
+    QVERIFY(writeFile(dir.path() + QStringLiteral("/light.mode"), QByteArray()));
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QVERIFY(!palette.isDark);
+}
+
+void TestTheme::anOlderThemeIsResolvedTheWayOmarchyResolvesIt() {
+    // Before Omarchy 4 a theme was ANSI slots. Omarchy still reads those, with
+    // its own fallbacks: no `accent` means color4, no selection colours means
+    // color8 behind bright_foreground (color15).
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.path() + QStringLiteral("/colors.toml");
+    QVERIFY(writeFile(path,
+                      "background = \"#101010\"\n"
+                      "foreground = \"#d0d0d0\"\n"
+                      "color1 = \"#aa0000\"\n"
+                      "color4 = \"#0000aa\"\n"
+                      "color8 = \"#555555\"\n"
+                      "color15 = \"#ffffff\"\n"));
+    Palette palette;
+    QVERIFY(ThemeManager::parseOmarchyColors(path, palette));
+    QCOMPARE(palette.accent.name(), QStringLiteral("#0000aa"));
+    QCOMPARE(palette.keyword.name(), QStringLiteral("#0000aa"));
+    QCOMPARE(palette.error.name(), QStringLiteral("#aa0000"));
+    QCOMPARE(palette.selectionBackground.name(), QStringLiteral("#555555"));
+    QCOMPARE(palette.selectionForeground.name(), QStringLiteral("#ffffff"));
+    QCOMPARE(palette.comment.name(), QStringLiteral("#555555"));
+}
+
+void TestTheme::withNoOmarchyThemeTheFallbackIsOmarchysDefault() {
+    // On Ubuntu there is no Omarchy theme on disk, and following the system
+    // theme used to mean a generic blue palette of our own. It has to mean
+    // what a fresh Omarchy install looks like: Tokyo Night.
+    bazashi::test::IsolatedHome home;
+    QVERIFY(!QFileInfo::exists(ThemeManager::omarchyThemeDirectory()));
+
+    QCOMPARE(ThemeManager::defaultThemeName(), QStringLiteral(":tokyo-night"));
+    const std::optional<Palette> expected =
+        ThemeManager::builtInPalette(ThemeManager::defaultThemeName());
+    QVERIFY(expected.has_value());
+
+    ThemeManager& manager = ThemeManager::shared();
+    manager.setForcedPalette(std::nullopt);
+    manager.setThemeName({});
+    manager.reload();
+    QVERIFY(!manager.usingSystemTheme());
+    QCOMPARE(manager.palette().background.name(), QStringLiteral("#1a1b26"));
+    QCOMPARE(manager.palette().background, expected->background);
+    QCOMPARE(manager.palette().foreground, expected->foreground);
+    QCOMPARE(manager.palette().accent, expected->accent);
+    QCOMPARE(manager.palette().keyword, expected->keyword);
+
+    // A pinned theme that is not installed falls through to the same place.
+    manager.setThemeName(QStringLiteral("not-installed-here"));
+    QCOMPARE(manager.palette().background, expected->background);
+    manager.setThemeName({});
+
+    // "Always dark" is still the application's own dark palette.
+    manager.setForcedPalette(true);
+    QCOMPARE(manager.palette().background, ThemeManager::builtInDark().background);
+    manager.setForcedPalette(std::nullopt);
+}
+
+void TestTheme::theOldSettingNamesStillLoadTheirTheme_data() {
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("background");
+    QTest::addColumn<QString>("foreground");
+    QTest::addColumn<QString>("accent");
+    // The colours the hand-typed palettes these names used to mean had.
+    QTest::newRow("osaka jade") << QStringLiteral(":osaka-jade") << QStringLiteral("#111c18")
+                                << QStringLiteral("#c1c497") << QStringLiteral("#509475");
+    QTest::newRow("hackerman") << QStringLiteral(":hackerman") << QStringLiteral("#0b0c16")
+                               << QStringLiteral("#ddf7ff") << QStringLiteral("#82fb9c");
+}
+
+void TestTheme::theOldSettingNamesStillLoadTheirTheme() {
+    // A workspace that stored one of these must open in the same theme. If a
+    // name stopped resolving, the manager would quietly fall through to the
+    // default theme and the user's choice would be gone.
+    QFETCH(QString, name);
+    QFETCH(QString, background);
+    QFETCH(QString, foreground);
+    QFETCH(QString, accent);
+    bazashi::test::IsolatedHome home;
+
+    const std::optional<Palette> bundled = ThemeManager::builtInPalette(name);
+    QVERIFY(bundled.has_value());
+
+    ThemeManager& manager = ThemeManager::shared();
+    manager.setForcedPalette(std::nullopt);
+    manager.setThemeName({});
+    manager.setThemeName(name);
+    QCOMPARE(manager.palette().background.name(), background);
+    QCOMPARE(manager.palette().foreground.name(), foreground);
+    QCOMPARE(manager.palette().accent.name(), accent);
+    QCOMPARE(manager.palette().selectionBackground, bundled->selectionBackground);
+    QCOMPARE(manager.palette().comment, bundled->comment);
+    QVERIFY(manager.palette().background !=
+            ThemeManager::builtInPalette(ThemeManager::defaultThemeName())->background);
+    manager.setThemeName({});
+}
+
+void TestTheme::themeNamesAreTheOnesOmarchyShows() {
+    // omarchy-theme-list's own spelling, so the picker here and Omarchy's
+    // agree on what a theme is called.
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("tokyo-night")),
+             QStringLiteral("Tokyo Night"));
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("catppuccin-latte")),
+             QStringLiteral("Catppuccin Latte"));
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("retro-82")), QStringLiteral("Retro 82"));
+    QCOMPARE(ThemeManager::displayName(QStringLiteral("nord")), QStringLiteral("Nord"));
 }
 
 int main(int argc, char** argv) {

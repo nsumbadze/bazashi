@@ -114,6 +114,12 @@ if(BAZASHI_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
+# --- Install and packaging -------------------------------------------------
+# The executable is installed by src/CMakeLists.txt; the desktop entry,
+# metainfo and icon by cmake/Branding.cmake. This adds the licences and CPack
+# (`cpack -G DEB`); see packaging/deb/build.sh for a per-release build.
+include(Packaging)
+
 # --- Summary ---------------------------------------------------------------
 message(STATUS "")
 message(STATUS "${PROJECT_NAME} ${PROJECT_VERSION}")

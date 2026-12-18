@@ -21,6 +21,15 @@ class AppStyle : public QProxyStyle {
     Q_OBJECT
 
 public:
+    /// Always on top of Fusion, which is the style Omarchy gives Qt
+    /// applications (config/qtengine/config.json).
+    ///
+    /// Not on top of whatever the desktop would pick: QProxyStyle's default
+    /// base follows QT_STYLE_OVERRIDE and the platform theme's style list, so
+    /// the same build drew its frames and scroll bars with Breeze, Kvantum or
+    /// Windows depending on where it ran.
+    AppStyle();
+
     void drawPrimitive(PrimitiveElement element,
                        const QStyleOption* option,
                        QPainter* painter,
