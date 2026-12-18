@@ -81,12 +81,15 @@ void ResultGrid::applyTheme() {
 void ResultGrid::resetFitState() {
     m_fitted = false;
     m_keptWidths.clear();
+    m_fittedWidths.clear();
 }
 
 void ResultGrid::setModel(QAbstractItemModel* model) {
     disconnect(m_aboutToReset);
     disconnect(m_reset);
+    disconnect(m_headerChanged);
     m_keptWidths.clear();
+    m_fittedWidths.clear();
     QTableView::setModel(model);
     if (model == nullptr) {
         return;
@@ -116,6 +119,34 @@ void ResultGrid::setModel(QAbstractItemModel* model) {
         }
         m_keptWidths.clear();
     });
+    m_headerChanged = connect(model,
+                              &QAbstractItemModel::headerDataChanged,
+                              this,
+                              [this](Qt::Orientation orientation, int first, int last) {
+                                  if (orientation == Qt::Horizontal) {
+                                      widenForHeaders(first, last);
+                                  }
+                              });
+}
+
+void ResultGrid::widenForHeaders(int first, int last) {
+    if (!m_fitted) {
+        return; // The fit has not happened, and will measure the headers itself.
+    }
+    const int end = std::min<int>(last, static_cast<int>(m_fittedWidths.size()) - 1);
+    for (int column = std::max(0, first); column <= end; ++column) {
+        const int width = columnWidth(column);
+        if (width != m_fittedWidths.at(column)) {
+            continue; // Dragged since the fit: the user's width wins.
+        }
+        const int wanted = std::clamp(m_header->sectionSizeHint(column) + kColumnPadding,
+                                      kMinFittedColumnWidth,
+                                      kMaxFittedColumnWidth);
+        if (wanted > width) {
+            setColumnWidth(column, wanted);
+            m_fittedWidths[column] = wanted;
+        }
+    }
 }
 
 void ResultGrid::fitColumnsOnce() {
@@ -131,11 +162,14 @@ void ResultGrid::fitColumnsOnce() {
 
     // The measurement already covers the header label and its marks; padding
     // goes on before the clamp so a capped column is exactly the cap.
+    m_fittedWidths.clear();
+    m_fittedWidths.reserve(model()->columnCount());
     for (int column = 0; column < model()->columnCount(); ++column) {
         setColumnWidth(column,
                        std::clamp(columnWidth(column) + kColumnPadding,
                                   kMinFittedColumnWidth,
                                   kMaxFittedColumnWidth));
+        m_fittedWidths.append(columnWidth(column));
     }
 }
 

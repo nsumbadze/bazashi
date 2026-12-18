@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "app/ColumnFacts.h"
 #include "db/api/ResultChunk.h"
 #include "db/api/RowEdit.h"
 
@@ -35,6 +36,11 @@ public:
     static constexpr int kInvalidEncodingRole = Qt::UserRole + 2;
     /// True when the cell holds an unsaved edit.
     static constexpr int kIsDirtyRole = Qt::UserRole + 3;
+    /// Header roles. The column's type as the server names it, e.g.
+    /// "timestamp with time zone"; invalid while it is not known.
+    static constexpr int kColumnTypeRole = Qt::UserRole + 4;
+    /// The key mark the header shows, as an int of app::KeyMark.
+    static constexpr int kColumnKeyRole = Qt::UserRole + 5;
 
     explicit ResultTableModel(QObject* parent = nullptr);
 
@@ -54,6 +60,17 @@ public:
     [[nodiscard]] const db::CommandSummary& summary() const noexcept { return m_summary; }
     [[nodiscard]] const QList<db::ColumnMeta>& columns() const noexcept { return m_columns; }
     [[nodiscard]] int chunkCount() const noexcept { return static_cast<int>(m_chunks.size()); }
+
+    /// What the headers say besides each column's name: its type and its keys.
+    ///
+    /// Set after the result has started, whenever the catalog answers, and
+    /// cleared by the next beginResult(). Only the header roles read it: the
+    /// display role stays the bare name, so a copy with headers and every
+    /// export still write the column's name and nothing else.
+    void setColumnFacts(QList<app::ColumnFacts> facts);
+    [[nodiscard]] const QList<app::ColumnFacts>& columnFacts() const noexcept {
+        return m_columnFacts;
+    }
 
     /// The chunk backing a row, for tests that need to prove no copy happened.
     [[nodiscard]] const db::ResultChunk* chunkForRow(int row) const;
@@ -118,6 +135,7 @@ private:
 
     std::vector<ChunkEntry> m_chunks;
     QList<db::ColumnMeta> m_columns;
+    QList<app::ColumnFacts> m_columnFacts;
     db::CommandSummary m_summary;
     int m_rowCount = 0;
     bool m_finished = false;

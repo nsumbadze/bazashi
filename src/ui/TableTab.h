@@ -136,6 +136,10 @@ private:
     void rebuildFilterBar();
     /// Puts the arrow and the funnels on the header sections.
     void updateHeaderMarks();
+    /// Puts each column's type and keys on its header, from the column list
+    /// and foreign keys this tab loads anyway -- a browse tab knows its table,
+    /// so it asks the catalog nothing more for them.
+    void applyColumnFacts();
     /// Swaps the incoming page in, once. Called on the first chunk and again
     /// at the end for a result that had no rows.
     void swapInResult();
@@ -171,6 +175,14 @@ private:
     bool m_editable = false;
     QList<app::ForeignKeyInfo> m_foreignKeys;
     QList<db::ResultChunkPtr> m_foreignKeyChunks;
+    /// The table's columns as the catalog describes them, for the headers'
+    /// types and keys. Loaded once with the identity columns.
+    QList<app::ColumnInfo> m_tableColumns;
+    /// Asked and answered. Not "the list is non-empty": a table with no
+    /// primary key or no foreign keys would otherwise be asked again on every
+    /// page.
+    bool m_columnsLoaded = false;
+    bool m_foreignKeysLoaded = false;
     QString m_countText;
 
     /// The incoming result's columns, held until there is something to show.

@@ -13,6 +13,7 @@ add_library(bazashi_ui STATIC
     DatabasePicker.cpp
     DialogRunner.cpp
     EmptyState.cpp
+    ColumnFactsFeed.cpp
     GridHeader.cpp
     HeaderBar.cpp
     DumpDialog.cpp

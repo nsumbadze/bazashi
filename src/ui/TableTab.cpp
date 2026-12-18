@@ -18,6 +18,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "app/ColumnFacts.h"
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
 #include "ui/ColumnMenu.h"
@@ -288,6 +289,14 @@ void TableTab::rebuildFilterBar() {
     m_filterBar->setVisible(anything);
 }
 
+void TableTab::applyColumnFacts() {
+    if (m_model->columnCount() == 0 || (!m_columnsLoaded && !m_foreignKeysLoaded)) {
+        return;
+    }
+    m_model->setColumnFacts(
+        app::tableColumnFacts(m_model->columns(), m_tableColumns, m_foreignKeys));
+}
+
 void TableTab::updateHeaderMarks() {
     GridHeader* header = m_grid->columnHeader();
     if (header == nullptr) {
@@ -534,12 +543,12 @@ void TableTab::refresh() {
     // again on every page would be a catalog query per click of Next.
     // The primary key decides whether this grid can be edited at all, so it is
     // fetched once alongside the foreign keys.
-    if (m_identityColumns.isEmpty() && m_columnExecution == 0) {
+    if (!m_columnsLoaded && m_columnExecution == 0) {
         m_columnChunks.clear();
         m_columnExecution = m_connection->requestColumns(m_query.schema, m_query.relation);
     }
 
-    if (m_foreignKeys.isEmpty() && m_foreignKeyExecution == 0) {
+    if (!m_foreignKeysLoaded && m_foreignKeyExecution == 0) {
         m_foreignKeyChunks.clear();
         m_foreignKeyExecution = m_connection->requestForeignKeys(m_query.schema, m_query.relation);
     }
@@ -572,6 +581,7 @@ void TableTab::swapInResult() {
         m_grid->resetFitState();
     }
     m_model->beginResult(m_incomingColumns);
+    applyColumnFacts();
     m_export->setEnabled(m_model->columnCount() > 0);
     if (sameShape) {
         m_grid->horizontalScrollBar()->setValue(horizontal);
@@ -660,8 +670,10 @@ void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
     if (id == m_columnExecution) {
         m_columnExecution = 0;
         if (!summary.error.isError()) {
+            m_columnsLoaded = true;
+            m_tableColumns = app::parseColumns(m_columnChunks);
             m_identityColumns.clear();
-            for (const app::ColumnInfo& column : app::parseColumns(m_columnChunks)) {
+            for (const app::ColumnInfo& column : m_tableColumns) {
                 if (column.isPrimaryKey) {
                     m_identityColumns.append(column.name);
                 }
@@ -683,6 +695,7 @@ void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
                                              : QAbstractItemView::NoEditTriggers);
             m_editable = editable;
             refreshEditBar();
+            applyColumnFacts();
         }
         m_columnChunks.clear();
         return;
@@ -691,7 +704,9 @@ void TableTab::onResultFinished(quint64 id, const db::CommandSummary& summary) {
         m_foreignKeyExecution = 0;
         // A catalog query that failed costs the user the jump, not the page.
         if (!summary.error.isError()) {
+            m_foreignKeysLoaded = true;
             m_foreignKeys = app::parseForeignKeys(m_foreignKeyChunks);
+            applyColumnFacts();
         }
         m_foreignKeyChunks.clear();
         return;

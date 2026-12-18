@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <functional>
 
+#include "ui/PlainText.h"
+
 namespace bazashi::ui {
 namespace {
 
@@ -34,6 +36,7 @@ void ResultTableModel::beginResult(QList<db::ColumnMeta> columns) {
     m_finished = false;
     m_summary = db::CommandSummary{};
     m_columns = std::move(columns);
+    m_columnFacts.clear();
     endResetModel();
 }
 
@@ -62,6 +65,7 @@ void ResultTableModel::clear() {
     beginResetModel();
     m_chunks.clear();
     m_columns.clear();
+    m_columnFacts.clear();
     m_rowCount = 0;
     m_finished = false;
     m_summary = db::CommandSummary{};
@@ -333,7 +337,39 @@ QVariant ResultTableModel::headerData(int section, Qt::Orientation orientation, 
     if (role == Qt::DisplayRole) {
         return {m_columns.at(section).name};
     }
-    return {};
+    if (section >= m_columnFacts.size()) {
+        return {};
+    }
+    const app::ColumnFacts& facts = m_columnFacts.at(section);
+    switch (role) {
+    case kColumnTypeRole:
+        return facts.type.isEmpty() ? QVariant() : QVariant(facts.type);
+    case kColumnKeyRole:
+        return static_cast<int>(facts.key.mark());
+    case Qt::ToolTipRole: {
+        // Type and table names come from the server, and a tooltip is rich
+        // text whenever the string looks like it might be.
+        const QString description = app::describeColumn(facts);
+        return description.isEmpty() ? QVariant() : QVariant(escapeForTooltip(description));
+    }
+    default:
+        return {};
+    }
+}
+
+void ResultTableModel::setColumnFacts(QList<app::ColumnFacts> facts) {
+    // One per column or none: facts for another result's columns would put
+    // one table's keys on another table's headers.
+    if (facts.size() != m_columns.size()) {
+        facts.clear();
+    }
+    if (facts == m_columnFacts) {
+        return;
+    }
+    m_columnFacts = std::move(facts);
+    if (!m_columns.isEmpty()) {
+        emit headerDataChanged(Qt::Horizontal, 0, static_cast<int>(m_columns.size()) - 1);
+    }
 }
 
 } // namespace bazashi::ui

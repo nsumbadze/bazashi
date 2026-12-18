@@ -3,6 +3,7 @@
 # Orchestration and local state. Knows about db; knows nothing about widgets.
 
 add_library(bazashi_app STATIC
+    ColumnFacts.cpp
     CommandRegistry.cpp
     Connection.cpp
     CompletionCatalog.cpp

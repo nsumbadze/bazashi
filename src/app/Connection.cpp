@@ -98,6 +98,8 @@ void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
         m_open = false;
         m_openedSessions = 0;
         m_editStage = EditStage::Idle;
+        m_columnFacts.clear();
+        m_columnFactLookups.clear();
         // An import in flight ends here, and says so: whoever is waiting for
         // importFinished or importFailed would otherwise wait forever.
         const bool importing = m_importStage != ImportStage::Idle;
@@ -134,13 +136,20 @@ void Connection::wireSession(db::pg::PgSession* session, bool isQuerySession) {
     connect(session,
             &db::pg::PgSession::rowsChunk,
             this,
-            [this](quint64 id, const db::ResultChunkPtr& chunk) { emit rowsChunk(id, chunk); });
+            [this](quint64 id, const db::ResultChunkPtr& chunk) {
+                if (const auto lookup = m_columnFactLookups.find(id);
+                    lookup != m_columnFactLookups.end()) {
+                    lookup->chunks.append(chunk);
+                }
+                emit rowsChunk(id, chunk);
+            });
 
     const auto finished = [this, isQuerySession](quint64 id, const db::CommandSummary& summary) {
         if (isQuerySession) {
             setTransactionState(summary.transactionState);
         }
         finishExecution(id, summary);
+        finishColumnFactLookup(id, summary);
     };
     connect(session, &db::pg::PgSession::resultFinished, this, finished);
     // A COPY ends like any statement: it frees the session, reports its
@@ -235,6 +244,10 @@ std::optional<db::ConnectionConfig> Connection::sessionTarget() const {
 void Connection::close() {
     m_queue.clear();
     m_metadataQueue.clear();
+    // What the catalog said belongs to that session's database: reopened, the
+    // connection may be looking at another one, or at tables recreated since.
+    m_columnFacts.clear();
+    m_columnFactLookups.clear();
     m_running = 0;
     m_metadataRunning = 0;
     m_open = false;
@@ -697,6 +710,70 @@ void Connection::advanceImport(quint64 executionId, const db::CommandSummary& su
 
 quint64 Connection::requestForeignKeys(const QString& schema, const QString& relation) {
     return executeMetadata(db::pg::introspect::foreignKeysQuery(schema, relation));
+}
+
+bool Connection::requestColumnFacts(const QList<db::ColumnMeta>& columns) {
+    if (!m_open) {
+        return false;
+    }
+    const QList<TypeRef> types = m_columnFacts.unaskedTypes(columns);
+    const QList<unsigned int> tables = m_columnFacts.unaskedTables(columns);
+    if (types.isEmpty() && tables.isEmpty()) {
+        // Everything has been asked about. Answered, or still on its way --
+        // in which case the answer already outstanding will announce itself.
+        return !m_columnFactLookups.isEmpty();
+    }
+    m_columnFacts.markAsked(types, tables);
+
+    // Bound as arrays, never spliced into the text: the values are numbers,
+    // and keeping it that way is the parameter's job, not ours.
+    const auto oidArray = [](const auto& values, auto&& toText) {
+        QStringList items;
+        items.reserve(values.size());
+        for (const auto& value : values) {
+            items.append(toText(value));
+        }
+        return std::optional<QByteArray>(
+            (QLatin1Char('{') + items.join(QLatin1Char(',')) + QLatin1Char('}')).toUtf8());
+    };
+
+    if (!types.isEmpty()) {
+        const quint64 id = executeMetadataBound(
+            db::pg::introspect::resultTypesQuery(),
+            {oidArray(types, [](const TypeRef& type) { return QString::number(type.oid); }),
+             oidArray(types, [](const TypeRef& type) { return QString::number(type.modifier); })});
+        m_columnFactLookups.insert(id, ColumnFactLookup{.keys = false, .tables = {}, .chunks = {}});
+        ++m_columnFactQueries;
+    }
+    if (!tables.isEmpty()) {
+        const quint64 id = executeMetadataBound(
+            db::pg::introspect::resultKeysQuery(),
+            {oidArray(tables, [](unsigned int table) { return QString::number(table); })});
+        m_columnFactLookups.insert(id,
+                                   ColumnFactLookup{.keys = true, .tables = tables, .chunks = {}});
+        ++m_columnFactQueries;
+    }
+    return true;
+}
+
+void Connection::finishColumnFactLookup(quint64 executionId, const db::CommandSummary& summary) {
+    const auto it = m_columnFactLookups.find(executionId);
+    if (it == m_columnFactLookups.end()) {
+        return;
+    }
+    const ColumnFactLookup lookup = std::move(*it);
+    m_columnFactLookups.erase(it);
+
+    // A failed lookup -- usually a role that cannot read the catalog -- leaves
+    // the headers as they were. It is not asked again on the next page.
+    if (!summary.error.isError()) {
+        if (lookup.keys) {
+            m_columnFacts.addKeys(lookup.tables, parseResultKeys(lookup.chunks));
+        } else {
+            m_columnFacts.addTypes(parseResultTypes(lookup.chunks));
+        }
+    }
+    emit columnFactsArrived();
 }
 
 quint64 Connection::browsePage(const db::TableQuery& query) {

@@ -321,6 +321,34 @@ disabled and says why, rather than copying a `CREATE TABLE` that would replay as
 local table. The definition is read in one statement, so the script describes one snapshot
 of the catalog; a read that fails shows the error, never part of a script.
 
+### What a result header says
+
+Every result grid — a console's, a browse tab's, a SQL file run's — names each column and,
+once the catalog has answered, says what it is: a key mark before the name when the column
+is part of a key of the table it came from, and the type after the name, smaller and
+dimmer, on the same line. A primary key is a key with a solid bow, a foreign key a key with
+an open one, a unique column a diamond — painted shapes, so no font has to have them. A
+column in more than one shows the first of those, and its tooltip names them all:
+`bigint · primary key`, `integer · foreign key → app.customer(id)`, `text · unique`, or only
+the type. A computed column has a type and no mark, because it belongs to no table.
+
+The type is the server's own `format_type`, never a table of OIDs kept here, so domains,
+enums and extension types read as they do in `psql`. The keys are `pg_constraint`'s
+primary, foreign and unique constraints for every table in the result, in one query; the
+types are one more. Both go to the metadata session after the rows have started, so they
+never delay a row, and the connection remembers the answers by table and by type: another
+page of the same result, running it again, or another query over the same tables asks
+nothing. Each result of a run of several statements gets its own headers. A browse tab
+already loads its table's columns and foreign keys, and builds its headers from those;
+another page asks for the page and its count and nothing else. A lookup the role is not allowed to
+make leaves the headers as plain names and says nothing — a header without a type is what
+there was before, not an error.
+
+Fitting a column counts the mark and the type as part of its header, within the same
+600 px cap; a column fitted before the answer arrived widens to show them, unless it has
+been dragged since. The type is the header's alone: copying with column headers and every
+export still write just the column's name.
+
 ### Exporting a result
 
 **Export result…** (`Ctrl+Shift+E`, the **Export…** button above the result, or the
