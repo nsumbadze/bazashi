@@ -44,7 +44,9 @@ a page instead of a memory error. Above the result, the browse tab's pager says 
 are on show ("Rows 1–500"), offers 100, 500, 1,000, 5,000 or all rows
 a page, and moves to the next and previous page. Another page runs the statement again
 with a new LIMIT and OFFSET; that is safe only because the statement is a read. The editor
-and the history keep the statement as written.
+and the history keep the statement as written. The same row carries **Export…**, so it is
+there for any result with columns, paged or not; a result that is not paged shows the
+button without the page controls.
 
 The page is a LIMIT rather than a cap on the rows received for a reason: a cap stops a
 statement by cancelling it, and cancelling a statement inside an open transaction aborts
@@ -80,7 +82,8 @@ parse, and an unusual statement can get a plain one. Statements without rows get
 are counted in the final status ("3 statements · 2 results"). The first 20 results keep their rows. Everything that works on
 "the result" — Export result…, copying, the status strip — works on the tab in front, and
 **Export all results…** writes every tab, one file each, named after the file or
-`console`. A run of one statement looks exactly as it always did, with no tabs.
+`console`. An **Export all…** button joins **Export…** above the results, greyed out until
+the run has finished. A run of one statement looks exactly as it always did, with no tabs.
 
 EXPLAIN still takes one statement, and a selection of several says so rather than
 reaching the server, whose refusal reads "[42601] cannot insert multiple commands into a
@@ -290,11 +293,11 @@ different row, and no row is better than the wrong one.
 
 ### Exporting a result
 
-**Export result…** (`Ctrl+Shift+E`, and the last entry on a result grid's right-click
-menu in a console or a browse tab) writes the loaded rows — or, from a browse tab, the
-whole table read again with the tab's filters and sort — as CSV, JSON, SQL INSERT
-statements, or **Pretty**: a bordered text table for reading, and for pasting into a
-chat or a ticket.
+**Export result…** (`Ctrl+Shift+E`, the last entry on a result grid's right-click menu
+in a console or a browse tab, or the **Export…** button above the result) writes the
+loaded rows — or, from a browse tab, the whole table read again with the tab's filters and
+sort — as CSV, JSON, SQL INSERT statements, or **Pretty**: a bordered text table for
+reading, and for pasting into a chat or a ticket.
 
 ```
 +----+----------+-----------------+
@@ -327,6 +330,13 @@ table of very wide rows can stop sooner, with the same advice.
 
 Every format is written through a temporary file created readable by its owner only,
 which replaces the destination only when the export is complete.
+
+The **Export…** buttons sit at the right end of the row above the result: the console's
+pager row, the browse tab's header beside its paging, and the corner of a SQL file run's
+result tabs. **Export all…** sits beside it after a console run of several statements and
+in a SQL file run. Each button asks the window for the same command as the menu and the
+shortcut, and is greyed out exactly when that command is: no result with columns in front,
+or, for Export all, a console run that is still going. Its tooltip names the shortcut.
 
 ### Editing rows
 
@@ -433,15 +443,16 @@ statement's number in the file and what it reads, "4 · changes". The run keeps 
 2 KB of each kept statement for this, not the statement, so a `WITH` whose final `SELECT`
 starts beyond that is named by its opening words. The tooltip gives the line and the
 statement number, says when only the first rows were kept, and quotes the statement.
-**Export result…** (`Ctrl+Shift+E`, or right-click the grid) writes the one in front, as it does
-for a console result: there is no table behind it, so there is no whole-table option, and
+**Export result…** (`Ctrl+Shift+E`, right-click the grid, or **Export…** in the corner of the
+result tabs) writes the one in front, as it does for a console result: there is no table behind it, so there is no whole-table option, and
 SQL INSERT statements need a table name typed in. The suggested name is the file's name
 and the line, `migrate-line-12.csv`, and if the run kept only the first rows of that
 result the dialog says so.
 
-**Export all results…** (`Ctrl+Alt+E`, or right-click any result grid) writes every kept
-result at once, one file each, into a folder: `migrate-line-12.csv`, and
-`migrate-line-12-statement-3.csv` when two results start on the same line. The formats
+**Export all results…** (`Ctrl+Alt+E`, right-click any result grid, or **Export all…**
+beside **Export…**) writes every kept result at once, one file each, into a folder:
+`migrate-line-12.csv`, and `migrate-line-12-statement-3.csv` when two results start on
+the same line. The formats
 and CSV options are the single export's; SQL INSERT is left out, because one table name
 cannot fit every result. Before the folder is chosen the dialog says how many results
 will be written, how many the run cut to their first rows, and how many more the run
