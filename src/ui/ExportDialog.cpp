@@ -131,9 +131,6 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_copy = m_buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
     m_copy->setAutoDefault(false);
     m_copy->setToolTip(tr("Put what Export would write on the clipboard instead of in a file."));
-    // A batch's results go to a folder, one file each; there is no one text
-    // to copy for them.
-    m_copy->setVisible(!m_subject.batch);
     connect(m_copy, &QPushButton::clicked, this, [this] {
         m_action = Action::Copy;
         accept();
@@ -199,6 +196,9 @@ void ExportDialog::validate() {
     if (m_subject.batch) {
         m_summary->setText(batchNotes(*m_subject.batch).join(QLatin1Char(' ')));
         m_buttons->button(QDialogButtonBox::Save)->setEnabled(!m_path->text().trimmed().isEmpty());
+        // The clipboard needs no folder, and every format a batch offers
+        // can be copied.
+        m_copy->setEnabled(true);
         return;
     }
     QStringList notes;
@@ -294,6 +294,8 @@ QStringList ExportDialog::batchNotes(const ExportBatch& batch) const {
     }
     notes.append(tr("A file of the same name is replaced only if you agree to it."));
     notes.append(tr("Each file is created readable by you only."));
+    notes.append(tr("Copy puts them all on the clipboard instead, one after another, each "
+                    "under its name."));
     return notes;
 }
 

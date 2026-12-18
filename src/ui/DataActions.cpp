@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPointer>
@@ -37,13 +39,11 @@ QString scriptResultName(const QString& scriptPath, qint64 line) {
         .arg(QFileInfo(scriptPath).completeBaseName(), QString::number(line));
 }
 
-/// One file name per result, in the same order. Two results can start on one
-/// line -- `SELECT 1; SELECT 2;` -- and then both carry their statement number
-/// too, so neither file overwrites the other.
-QStringList scriptResultFileNames(const QString& scriptPath,
-                                  const QList<ScriptTab::KeptResult>& results,
-                                  db::ExportFormat format) {
-    const QString extension = QString::fromLatin1(db::fileExtension(format));
+/// One name per result, in the same order, without an extension. Two results
+/// can start on one line -- `SELECT 1; SELECT 2;` -- and then both carry their
+/// statement number too, so neither file overwrites the other.
+QStringList scriptResultNames(const QString& scriptPath,
+                              const QList<ScriptTab::KeptResult>& results) {
     QStringList names;
     names.reserve(results.size());
     for (const ScriptTab::KeptResult& result : results) {
@@ -55,9 +55,29 @@ QStringList scriptResultFileNames(const QString& scriptPath,
         if (shared) {
             name += QStringLiteral("-statement-%1").arg(QString::number(result.ordinal));
         }
-        names.append(name + QLatin1Char('.') + extension);
+        names.append(name);
     }
     return names;
+}
+
+/// The file each result is written to, in the same order.
+QStringList scriptResultFileNames(const QString& scriptPath,
+                                  const QList<ScriptTab::KeptResult>& results,
+                                  db::ExportFormat format) {
+    const QString extension = QString::fromLatin1(db::fileExtension(format));
+    QStringList names = scriptResultNames(scriptPath, results);
+    for (QString& name : names) {
+        name += QLatin1Char('.') + extension;
+    }
+    return names;
+}
+
+/// `text` as a JSON string literal, quotes included.
+QString jsonString(const QString& text) {
+    const QByteArray array =
+        QJsonDocument(QJsonArray{QJsonValue(text)}).toJson(QJsonDocument::Compact);
+    // `["..."]`: the brackets are the array's, the rest is the string.
+    return QString::fromUtf8(array.mid(1, array.size() - 2));
 }
 
 /// The results "Export all results" writes, from the tab in front: a SQL
@@ -252,6 +272,10 @@ void DataActions::exportAllResults() {
     if (guard.isNull()) {
         return;
     }
+    if (dialog.action() == ExportDialog::Action::Copy) {
+        copyAllResults(*guard, dialog.options());
+        return;
+    }
     if (!QFileInfo(folder).isDir()) {
         QMessageBox::warning(&m_parent,
                              tr("Export failed"),
@@ -344,6 +368,70 @@ void DataActions::exportAllResults() {
             ? tr("Wrote 1 result (%1) to %2").arg(rowsText, folder)
             : tr("Wrote %1 results (%2) to %3").arg(QLocale().toString(written), rowsText, folder),
         8000);
+}
+
+void DataActions::copyAllResults(QWidget& front, const db::ExportOptions& options) {
+    // Read again rather than trusting what the dialog was shown: a run still
+    // going can replace results while the dialog is open. Nothing below spins
+    // an event loop, so these stay the results until the clipboard has them.
+    const QList<ScriptTab::KeptResult> results = resultsOf(&front);
+    if (results.isEmpty() || std::ranges::any_of(results, [](const ScriptTab::KeptResult& result) {
+            return result.model == nullptr;
+        })) {
+        QMessageBox::warning(&m_parent,
+                             tr("Copy failed"),
+                             tr("The results changed while you were choosing. Nothing was "
+                                "copied."));
+        return;
+    }
+    const QStringList names = scriptResultNames(sourcePathOf(&front), results);
+    const bool json = options.format == db::ExportFormat::Json;
+
+    // One after another, each under the name its file would have. JSON gets
+    // one object keyed by those names instead, so that what is copied is
+    // still JSON; a comment line would make it something nothing parses.
+    QStringList blocks;
+    blocks.reserve(results.size());
+    quint64 rows = 0;
+    for (qsizetype index = 0; index < results.size(); ++index) {
+        const ScriptTab::KeptResult& result = results.at(index);
+        const TextExport copied = exportResultToText(*result.model, options);
+        if (!copied.ok) {
+            // All or nothing: half the results on the clipboard looks like all
+            // of them once it is pasted.
+            QMessageBox::warning(&m_parent,
+                                 tr("Copy failed"),
+                                 tr("The result from line %1 (statement %2) could not be "
+                                    "copied.\n\n%3\n\nNothing was copied.")
+                                     .arg(QLocale().toString(result.line),
+                                          QLocale().toString(result.ordinal),
+                                          copied.error));
+            return;
+        }
+        rows += copied.rows;
+        QString text = copied.text;
+        if (json) {
+            while (text.endsWith(QLatin1Char('\n'))) {
+                text.chop(1);
+            }
+            blocks.append(jsonString(names.at(index)) + QStringLiteral(": ") + text);
+            continue;
+        }
+        if (!text.isEmpty() && !text.endsWith(QLatin1Char('\n'))) {
+            text += QLatin1Char('\n');
+        }
+        blocks.append(QStringLiteral("-- ") + names.at(index) + QLatin1Char('\n') + text);
+    }
+
+    QGuiApplication::clipboard()->setText(
+        json ? QStringLiteral("{\n") + blocks.join(QStringLiteral(",\n")) + QStringLiteral("\n}\n")
+             : blocks.join(QLatin1Char('\n')));
+    const QString rowsText = rowCountText(rows);
+    m_statusBar.showMessage(results.size() == 1
+                                ? tr("Copied 1 result (%1) to the clipboard").arg(rowsText)
+                                : tr("Copied %1 results (%2) to the clipboard")
+                                      .arg(QLocale().toString(results.size()), rowsText),
+                            8000);
 }
 
 void DataActions::exportWholeTable(TableTab& tab,

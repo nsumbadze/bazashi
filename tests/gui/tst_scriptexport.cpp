@@ -19,6 +19,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -209,6 +212,9 @@ private slots:
 
     void copyPutsTheExportOnTheClipboard_data();
     void copyPutsTheExportOnTheClipboard();
+    void copyAllPutsEveryResultUnderItsName_data();
+    void copyAllPutsEveryResultUnderItsName();
+    void copyAllAsJsonIsOneObjectKeyedByName();
 
 private:
     std::unique_ptr<QTemporaryDir> m_directory;
@@ -220,6 +226,12 @@ private:
     [[nodiscard]] ui::ScriptTab* addThreeResults(Surface& surface) const;
     /// Runs Export all results into `folder`, answering the dialog in CSV.
     static void exportAllTo(Surface& surface, const QString& folder, QString* notes = nullptr);
+    /// Runs Export all results in `format` and presses Copy, with no folder.
+    /// Returns whether Copy was enabled.
+    static bool copyAll(Surface& surface, db::ExportFormat format, QString* notes = nullptr);
+    /// Runs Export all results in `format` into `folder`, answering every
+    /// question with Yes.
+    static void exportAllAs(Surface& surface, db::ExportFormat format, const QString& folder);
 };
 
 void TestScriptExport::init() {
@@ -736,6 +748,127 @@ void TestScriptExport::copyPutsTheExportOnTheClipboard() {
     QCOMPARE(surface.status->currentMessage(), QStringLiteral("Copied 2 rows to the clipboard"));
     // Nothing went to disk on the way.
     QCOMPARE(QDir(m_directory->path()).entryList(QDir::Files).size(), 2);
+}
+
+bool TestScriptExport::copyAll(Surface& surface, db::ExportFormat format, QString* notes) {
+    bool enabled = false;
+    whenShown<ui::ExportDialog>(&surface.window,
+                                [format, notes, &enabled](ui::ExportDialog& dialog) {
+                                    if (notes != nullptr) {
+                                        *notes = dialog.summaryText();
+                                    }
+                                    dialog.setFormat(format);
+                                    // The clipboard needs no folder.
+                                    dialog.setFilePath(QString());
+                                    enabled = copyButton(dialog)->isEnabled();
+                                    copyButton(dialog)->click();
+                                });
+    surface.actions.exportAllResults();
+    return enabled;
+}
+
+void TestScriptExport::exportAllAs(Surface& surface,
+                                   db::ExportFormat format,
+                                   const QString& folder) {
+    whenShown<ui::ExportDialog>(&surface.window, [format, folder](ui::ExportDialog& dialog) {
+        dialog.setFormat(format);
+        dialog.setFilePath(folder);
+        dialog.accept();
+    });
+    surface.actions.exportAllResults();
+}
+
+void TestScriptExport::copyAllPutsEveryResultUnderItsName_data() {
+    QTest::addColumn<int>("format");
+    QTest::newRow("csv") << static_cast<int>(db::ExportFormat::Csv);
+    QTest::newRow("pretty") << static_cast<int>(db::ExportFormat::Pretty);
+}
+
+void TestScriptExport::copyAllPutsEveryResultUnderItsName() {
+    QFETCH(int, format);
+    const auto chosen = static_cast<db::ExportFormat>(format);
+    Surface surface;
+    static_cast<void>(addThreeResults(surface));
+
+    // The files first, to compare against: the clipboard must hold each of
+    // them, in the same order, under the name it was written to.
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    exportAllAs(surface, chosen, folder.path());
+    const QDir directory(folder.path());
+    const QString extension = QString::fromLatin1(db::fileExtension(chosen));
+    const QStringList names = {QStringLiteral("report.v2-line-3"),
+                               QStringLiteral("report.v2-line-7-statement-2"),
+                               QStringLiteral("report.v2-line-7-statement-3")};
+    QStringList blocks;
+    for (const QString& name : names) {
+        const QString file = contentsOf(directory.filePath(name + QLatin1Char('.') + extension));
+        QVERIFY2(file.endsWith(QLatin1Char('\n')), qPrintable(file));
+        blocks.append(QStringLiteral("-- %1\n%2").arg(name, file));
+    }
+
+    QApplication::clipboard()->setText(QStringLiteral("untouched"));
+    QString notes;
+    QVERIFY(copyAll(surface, chosen, &notes));
+    QVERIFY2(notes.contains(QStringLiteral("Copy puts them all on the clipboard")),
+             qPrintable(notes));
+    QCOMPARE(QApplication::clipboard()->text(), blocks.join(QLatin1Char('\n')));
+    if (chosen == db::ExportFormat::Csv) {
+        QCOMPARE(QApplication::clipboard()->text(),
+                 QStringLiteral("-- report.v2-line-3\n"
+                                "id,name\n1,one\n"
+                                "\n"
+                                "-- report.v2-line-7-statement-2\n"
+                                "id,name\n2,two\n3,\n"
+                                "\n"
+                                "-- report.v2-line-7-statement-3\n"
+                                "id,name\n4,\n"));
+    }
+    QCOMPARE(surface.status->currentMessage(),
+             QStringLiteral("Copied 3 results (4 rows) to the clipboard"));
+    // Copy wrote no file: the folder holds only what Export put there.
+    QCOMPARE(directory.entryList(QDir::Files).size(), 3);
+}
+
+void TestScriptExport::copyAllAsJsonIsOneObjectKeyedByName() {
+    Surface surface;
+    static_cast<void>(addThreeResults(surface));
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    exportAllAs(surface, db::ExportFormat::Json, folder.path());
+    const QDir directory(folder.path());
+
+    QVERIFY(copyAll(surface, db::ExportFormat::Json));
+    const QString copied = QApplication::clipboard()->text();
+    QJsonParseError error{};
+    const QJsonDocument document = QJsonDocument::fromJson(copied.toUtf8(), &error);
+    QVERIFY2(error.error == QJsonParseError::NoError, qPrintable(error.errorString() + copied));
+    QVERIFY(document.isObject());
+
+    const QStringList names = {QStringLiteral("report.v2-line-3"),
+                               QStringLiteral("report.v2-line-7-statement-2"),
+                               QStringLiteral("report.v2-line-7-statement-3")};
+    const QJsonObject object = document.object();
+    QCOMPARE(object.size(), names.size());
+    qsizetype previous = -1;
+    for (const QString& name : names) {
+        QVERIFY2(object.contains(name), qPrintable(name));
+        // Each value is that result's file, parsed the same way.
+        const QJsonDocument file = QJsonDocument::fromJson(
+            contentsOf(directory.filePath(name + QStringLiteral(".json"))).toUtf8());
+        QVERIFY(file.isArray());
+        QCOMPARE(object.value(name).toArray(), file.array());
+        // QJsonObject sorts its keys; the text keeps the files' order.
+        const qsizetype at = copied.indexOf(QLatin1Char('"') + name + QLatin1Char('"'));
+        QVERIFY2(at > previous, qPrintable(copied));
+        previous = at;
+    }
+    QCOMPARE(object.value(names.at(2)).toArray(),
+             QJsonArray({QJsonObject{{QStringLiteral("id"), QStringLiteral("4")},
+                                     {QStringLiteral("name"), QJsonValue::Null}}}));
+    QVERIFY(copied.startsWith(QStringLiteral("{\n\"report.v2-line-3\": [\n")));
+    QCOMPARE(surface.status->currentMessage(),
+             QStringLiteral("Copied 3 results (4 rows) to the clipboard"));
 }
 
 QTEST_MAIN(TestScriptExport)

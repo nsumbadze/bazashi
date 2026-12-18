@@ -83,7 +83,8 @@ public:
         /// Write the file, or the folder of files, the dialog names.
         Export,
         /// Put exactly what Export would write on the clipboard instead. Only
-        /// the loaded rows: the whole table is a file's job.
+        /// the loaded rows: the whole table is a file's job. For a batch,
+        /// every result, one after another.
         Copy,
     };
 
