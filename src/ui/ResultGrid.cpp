@@ -5,6 +5,8 @@
 #include <QMouseEvent>
 #include <QScrollBar>
 
+#include <algorithm>
+
 #include "ui/ClipboardCommands.h"
 #include "ui/GridHeader.h"
 #include "ui/Theme.h"
@@ -87,11 +89,13 @@ void ResultGrid::fitColumnsOnce() {
     // design exists to avoid.
     horizontalHeader()->resizeSections(QHeaderView::ResizeToContents);
 
-    constexpr int kMaxInitialWidth = 320;
+    // The measurement already covers the header label and its marks; padding
+    // goes on before the clamp so a capped column is exactly the cap.
     for (int column = 0; column < model()->columnCount(); ++column) {
-        if (columnWidth(column) > kMaxInitialWidth) {
-            setColumnWidth(column, kMaxInitialWidth);
-        }
+        setColumnWidth(column,
+                       std::clamp(columnWidth(column) + kColumnPadding,
+                                  kMinFittedColumnWidth,
+                                  kMaxFittedColumnWidth));
     }
 }
 

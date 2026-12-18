@@ -14,8 +14,12 @@
 // the colour does not depend on what is already underneath it, which is the
 // difference between a fill that converges on the accent and one that does
 // not.
+//
+// And how wide a column is when the grid first fits it: wide enough to read a
+// long value, never so narrow that a one-character value is a sliver.
 
 #include <QApplication>
+#include <QHeaderView>
 #include <QImage>
 #include <QPainter>
 #include <QRegularExpression>
@@ -105,6 +109,20 @@ ResultGrid* selectedGrid(QObject* parent, const QColor& underneath) {
     return grid;
 }
 
+/// A grid fitted over one row of `values`, under `headers`.
+ResultGrid* fittedGrid(QWidget* parent, const QStringList& headers, const QStringList& values) {
+    auto* grid = new ResultGrid(parent);
+    auto* model = new QStandardItemModel(1, static_cast<int>(headers.size()), grid);
+    model->setHorizontalHeaderLabels(headers);
+    for (int column = 0; column < values.size(); ++column) {
+        model->setItem(0, column, new QStandardItem(values.at(column)));
+    }
+    grid->setModel(model);
+    grid->resize(1600, 300);
+    grid->fitColumnsOnce();
+    return grid;
+}
+
 } // namespace
 
 class TestResultGrid : public QObject {
@@ -117,6 +135,10 @@ private slots:
     void theSelectionColourDoesNotDependOnWhatIsUnderneathIt();
     void aSelectedColumnIsNeverABlockOfTheAccent();
     void aSelectedCellIsStillVisiblySelected();
+
+    void aLongValueGetsAWideColumnUpToTheCap();
+    void aShortColumnIsStillWideEnoughToRead();
+    void aFittedColumnHasRoomBeyondItsContents();
 
 private:
     QWidget m_parent;
@@ -214,6 +236,47 @@ void TestResultGrid::aSelectedCellIsStillVisiblySelected() {
     QVERIFY2(before - after > 1000,
              qPrintable(
                  QStringLiteral("selecting a column changed only %1 pixels").arg(before - after)));
+}
+
+void TestResultGrid::aLongValueGetsAWideColumnUpToTheCap() {
+    // What was reported: a JSON value cut off after 320 px on a screen with
+    // room for far more of it.
+    const QString json = QStringLiteral("{\"events\": [{\"ac_event_id\": 57774734, \"ac_kind\": "
+                                        "\"page_view\"}, {\"ac_event_id\": 57774735, "
+                                        "\"ac_kind\": \"click\"}, {\"ac_event_id\": 57774736, "
+                                        "\"ac_kind\": \"scroll\"}]}");
+    ResultGrid* grid = fittedGrid(&m_parent, {QStringLiteral("payload")}, {json});
+
+    constexpr int kOldCap = 320;
+    QVERIFY2(grid->fontMetrics().horizontalAdvance(json) > ResultGrid::kMaxFittedColumnWidth,
+             "the value must be longer than the cap, or this tests nothing");
+    QVERIFY2(grid->columnWidth(0) > kOldCap,
+             qPrintable(QStringLiteral("a long value got only %1 px").arg(grid->columnWidth(0))));
+    QCOMPARE(grid->columnWidth(0), ResultGrid::kMaxFittedColumnWidth);
+}
+
+void TestResultGrid::aShortColumnIsStillWideEnoughToRead() {
+    ResultGrid* grid = fittedGrid(&m_parent, {QStringLiteral("id")}, {QStringLiteral("1")});
+
+    QVERIFY2(grid->columnWidth(0) >= ResultGrid::kMinFittedColumnWidth,
+             qPrintable(QStringLiteral("an id column got only %1 px").arg(grid->columnWidth(0))));
+    // And still no narrower than its header asks for.
+    QVERIFY(grid->columnWidth(0) >= grid->horizontalHeader()->sectionSizeHint(0));
+}
+
+void TestResultGrid::aFittedColumnHasRoomBeyondItsContents() {
+    // Neither capped nor at the minimum: the padding is the only thing that
+    // can put clear space after the text.
+    const QString text = QStringLiteral("a value of moderate length");
+    ResultGrid* grid = fittedGrid(&m_parent, {QStringLiteral("note")}, {text});
+
+    // sizeHintForColumn is protected in QTableView and public in its base.
+    const auto* view = static_cast<const QAbstractItemView*>(grid);
+    const int content =
+        qMax(view->sizeHintForColumn(0), grid->horizontalHeader()->sectionSizeHint(0));
+    QVERIFY(content + ResultGrid::kColumnPadding < ResultGrid::kMaxFittedColumnWidth);
+    QVERIFY(content + ResultGrid::kColumnPadding > ResultGrid::kMinFittedColumnWidth);
+    QCOMPARE(grid->columnWidth(0), content + ResultGrid::kColumnPadding);
 }
 
 QTEST_MAIN(TestResultGrid)
