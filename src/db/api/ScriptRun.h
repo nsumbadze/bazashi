@@ -84,6 +84,11 @@ struct ScriptProgress {
     /// SELECT results completed since the previous report, oldest first, at
     /// most `keptResults` of them.
     std::vector<ScriptResult> results;
+    /// SELECT results completed since the previous report that are not in
+    /// `results`: more than `keptResults` finished in between, and the oldest
+    /// were dropped. Counted so that "only the newest are kept" can say how
+    /// many were not.
+    qint64 resultsNotKept = 0;
 };
 
 enum class ScriptOutcome : std::uint8_t {
