@@ -45,6 +45,9 @@ public:
     void exportResult();
     void importInto(app::Connection& connection, const db::TableQuery& target);
     void showStructure(app::Connection& connection, const db::TableQuery& target);
+    /// Puts the relation's CREATE script on the clipboard, without opening
+    /// the structure view, and says so in the status bar -- or says why not.
+    void copyDdl(app::Connection& connection, const db::TableQuery& target);
     void dump(app::Connection& connection);
     void restore(app::Connection& connection);
 

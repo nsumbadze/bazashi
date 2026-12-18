@@ -37,6 +37,7 @@ PostgreSQL first, through `libpq` directly.
 | Schema-aware completion: tables, columns, aliases | `Ctrl+Space` |
 | EXPLAIN, and EXPLAIN ANALYZE with per-node timing | `Ctrl+Shift+X`, `Ctrl+Alt+X` |
 | Browse a table with server-side filters, sorting and paging | `Ctrl+B` |
+| A table's structure, and its `CREATE` script copied as DDL | `Ctrl+Shift+I` |
 | Edit cells; changes are applied together in one transaction | |
 | Follow foreign keys from a cell | |
 | Export to CSV, JSON, SQL or a pretty text table; import CSV, all rows or none | `Ctrl+Shift+E`, `Ctrl+I` |

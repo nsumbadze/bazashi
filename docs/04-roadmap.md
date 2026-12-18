@@ -92,6 +92,7 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
 * Graphical create and alter for tables and columns
 * Schema comparison
 * **done** (read-only) — Structure view: columns, indexes and constraints
+* **done** — Copy DDL: a relation's `CREATE` script from the catalog
 * Migration-ready SQL generation
 
 ## Phase 5 — connectivity and the second engine

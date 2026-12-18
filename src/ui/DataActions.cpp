@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DataActions.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -8,6 +10,7 @@
 #include <memory>
 
 #include "app/Connection.h"
+#include "app/SchemaCatalog.h"
 #include "app/SecretStore.h"
 #include "ui/DialogRunner.h"
 #include "ui/DumpDialog.h"
@@ -208,6 +211,59 @@ void DataActions::showStructure(app::Connection& connection, const db::TableQuer
     }
     StructureDialog dialog(connection, target.schema, target.relation, &m_parent);
     static_cast<void>(runDialog(dialog));
+}
+
+void DataActions::copyDdl(app::Connection& connection, const db::TableQuery& target) {
+    if (!connection.isOpen() || target.relation.isEmpty()) {
+        return;
+    }
+
+    // The connection reports every catalog result on the same two signals, so
+    // both listeners filter by this request's id and let go once it lands.
+    struct Pending {
+        quint64 executionId = 0;
+        QList<db::ResultChunkPtr> chunks;
+        QMetaObject::Connection rows;
+        QMetaObject::Connection finished;
+    };
+    auto pending = std::make_shared<Pending>();
+    const QString schema = target.schema;
+    const QString relation = target.relation;
+
+    pending->rows = connect(&connection,
+                            &app::Connection::rowsChunk,
+                            this,
+                            [pending](quint64 executionId, const db::ResultChunkPtr& chunk) {
+                                if (executionId == pending->executionId) {
+                                    pending->chunks.append(chunk);
+                                }
+                            });
+    pending->finished = connect(
+        &connection,
+        &app::Connection::resultFinished,
+        this,
+        [this, pending, schema, relation](quint64 executionId, const db::CommandSummary& summary) {
+            if (executionId != pending->executionId) {
+                return;
+            }
+            disconnect(pending->rows);
+            disconnect(pending->finished);
+
+            const core::sql::DdlScript script =
+                summary.error.isError()
+                    ? core::sql::DdlScript{.text = {}, .problem = summary.error.message()}
+                    : app::parseTableDdl(pending->chunks);
+            if (!script.isUsable()) {
+                m_statusBar.showMessage(
+                    tr("No DDL for %1.%2: %3").arg(schema, relation, script.problem), 12000);
+                return;
+            }
+            QGuiApplication::clipboard()->setText(script.text);
+            m_statusBar.showMessage(StructureDialog::copiedMessage(schema, relation), 6000);
+        });
+
+    pending->executionId = connection.requestTableDefinition(schema, relation);
+    m_statusBar.showMessage(tr("Reading the definition of %1.%2\u2026").arg(schema, relation));
 }
 
 void DataActions::dump(app::Connection& connection) {

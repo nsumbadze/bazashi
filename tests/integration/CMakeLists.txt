@@ -50,3 +50,7 @@ bazashi_add_test(NAME tst_scriptpipeline LABEL integration
 bazashi_add_test(NAME tst_scriptrun_file LABEL integration
     SOURCES tst_scriptrun.cpp PgSessionHarness.cpp PgTestFixture.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_tableddl_integration LABEL integration
+    SOURCES tst_tableddl.cpp PgTestFixture.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)

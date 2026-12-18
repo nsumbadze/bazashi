@@ -140,3 +140,7 @@ bazashi_add_test(NAME tst_scriptcheck LABEL unit
 bazashi_add_test(NAME tst_scriptrun LABEL unit
     SOURCES tst_scriptrun.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
+
+bazashi_add_test(NAME tst_tableddl LABEL unit
+    SOURCES tst_tableddl.cpp
+    LIBS bazashi_core)

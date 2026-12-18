@@ -19,6 +19,7 @@ add_library(bazashi_core STATIC
     sql/ScriptCheck.cpp
     sql/ScriptSplitter.cpp
     sql/Splitter.cpp
+    sql/TableDdl.cpp
     TextWidth.cpp
     Error.cpp
 )
