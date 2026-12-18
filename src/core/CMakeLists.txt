@@ -11,6 +11,7 @@ add_library(bazashi_core STATIC
     LockWait.cpp
     ScriptLog.cpp
     ScriptNotices.cpp
+    StatementBatch.cpp
     sql/Classifier.cpp
     sql/Completion.cpp
     sql/ExplainPlan.cpp
