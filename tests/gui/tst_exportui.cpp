@@ -16,6 +16,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -109,6 +110,25 @@ private:
     FileObservation& m_observation;
 };
 
+QPushButton* copyButton(const ui::ExportDialog& dialog) {
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("Copy")) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+ui::ExportSubject subjectOf(int rowsLoaded, long long totalRows) {
+    return ui::ExportSubject{.rowsLoaded = rowsLoaded,
+                             .complete = true,
+                             .pendingEdits = 0,
+                             .qualifiedTable = QStringLiteral("\"public\".\"t\""),
+                             .baseName = QStringLiteral("t"),
+                             .columnNames = {QStringLiteral("id"), QStringLiteral("name")},
+                             .totalRows = totalRows};
+}
+
 void addExportPaths() {
     QTest::addColumn<bool>("streaming");
     QTest::newRow("loaded rows") << false;
@@ -153,6 +173,12 @@ private slots:
     void prettyOverTheRowCapIsRefusedBeforeAFileIsChosen();
     void aStreamedPrettyOverTheMemoryLimitSaysUseCsv();
     void onlyAPrettyWholeTableReadIsLimited();
+
+    void copyNeedsNoPathAndIsNotTheDefault();
+    void copyIsRefusedForTheWholeTableAndSaysWhy();
+    void eachButtonSaysWhichClosedTheDialog();
+    void copiedTextIsTheExportedFile_data();
+    void copiedTextIsTheExportedFile();
 
 private:
     static void createPublicFile(const QString& path);
@@ -746,6 +772,12 @@ void TestExportUi::prettyOverTheRowCapIsRefusedBeforeAFileIsChosen() {
     QVERIFY2(whole.summaryText().contains(QStringLiteral("too many rows for Pretty")),
              qPrintable(whole.summaryText()));
     QVERIFY(!save->isEnabled());
+
+    // The clipboard gets the same cap: Copy is what Export would write.
+    loaded.setFormat(db::ExportFormat::Pretty);
+    QVERIFY(!copyButton(loaded)->isEnabled());
+    loaded.setFormat(db::ExportFormat::Csv);
+    QVERIFY(copyButton(loaded)->isEnabled());
 }
 
 void TestExportUi::aStreamedPrettyOverTheMemoryLimitSaysUseCsv() {
@@ -805,6 +837,138 @@ void TestExportUi::onlyAPrettyWholeTableReadIsLimited() {
     QCOMPARE(limits.maxRows, std::size_t{db::ResultExporter::kPrettyMaxRows + 1});
     QCOMPARE(limits.maxBytes, db::ResultLimits{}.maxBytes);
     QVERIFY(limits.maxBytes > 0);
+}
+
+void TestExportUi::copyNeedsNoPathAndIsNotTheDefault() {
+    ui::ExportDialog dialog(subjectOf(3, -1));
+    QPushButton* copy = copyButton(dialog);
+    QPushButton* save = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
+    QVERIFY(copy != nullptr && save != nullptr);
+
+    // Export is the action the dialog exists for; Copy is not, and must not
+    // take Enter or the accent outline when it has focus.
+    QVERIFY(save->property("primary").toBool());
+    QVERIFY(!copy->property("primary").toBool());
+    QVERIFY(!copy->autoDefault());
+    QVERIFY(!copy->isDefault());
+
+    // The clipboard needs no file name.
+    dialog.setFilePath(QString());
+    QVERIFY(!save->isEnabled());
+    QVERIFY(copy->isEnabled());
+
+    // Choices Export would refuse, Copy refuses too.
+    auto* columns = dialog.findChild<QListWidget*>();
+    QVERIFY(columns != nullptr);
+    columns->item(0)->setCheckState(Qt::Unchecked);
+    columns->item(1)->setCheckState(Qt::Unchecked);
+    QVERIFY(!copy->isEnabled());
+    columns->item(1)->setCheckState(Qt::Checked);
+    QVERIFY(copy->isEnabled());
+    dialog.setFormat(db::ExportFormat::SqlInsert);
+    QLineEdit* table = nullptr;
+    for (auto* edit : dialog.findChildren<QLineEdit*>()) {
+        if (edit->placeholderText() == QStringLiteral("schema.table")) {
+            table = edit;
+        }
+    }
+    QVERIFY(table != nullptr);
+    table->clear();
+    QVERIFY(!copy->isEnabled());
+}
+
+void TestExportUi::copyIsRefusedForTheWholeTableAndSaysWhy() {
+    ui::ExportDialog dialog(subjectOf(500, 20000));
+    QPushButton* copy = copyButton(dialog);
+    QPushButton* save = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
+    QComboBox* rows = nullptr;
+    for (auto* combo : dialog.findChildren<QComboBox*>()) {
+        if (combo->count() == 2 && combo->itemData(1).toBool()) {
+            rows = combo;
+        }
+    }
+    QVERIFY(copy != nullptr && rows != nullptr);
+    QVERIFY(copy->isEnabled());
+    QVERIFY(!dialog.summaryText().contains(QStringLiteral("Copy takes")));
+
+    rows->setCurrentIndex(1);
+    QVERIFY(dialog.exportsWholeTable());
+    QVERIFY(!copy->isEnabled());
+    QVERIFY(save->isEnabled());
+    QVERIFY2(dialog.summaryText().contains(
+                 QStringLiteral("Copy takes the loaded rows; export the whole table to a file")),
+             qPrintable(dialog.summaryText()));
+
+    rows->setCurrentIndex(0);
+    QVERIFY(copy->isEnabled());
+}
+
+void TestExportUi::eachButtonSaysWhichClosedTheDialog() {
+    ui::ExportDialog copied(subjectOf(3, -1));
+    QCOMPARE(copied.action(), ui::ExportDialog::Action::Export);
+    copyButton(copied)->click();
+    QCOMPARE(copied.result(), int{QDialog::Accepted});
+    QCOMPARE(copied.action(), ui::ExportDialog::Action::Copy);
+
+    ui::ExportDialog exported(subjectOf(3, -1));
+    exported.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(exported.result(), int{QDialog::Accepted});
+    QCOMPARE(exported.action(), ui::ExportDialog::Action::Export);
+}
+
+void TestExportUi::copiedTextIsTheExportedFile_data() {
+    QTest::addColumn<int>("format");
+    QTest::addColumn<QString>("delimiter");
+    QTest::addColumn<bool>("header");
+    QTest::addColumn<bool>("onlyName");
+
+    const auto csv = static_cast<int>(db::ExportFormat::Csv);
+    QTest::newRow("csv") << csv << QStringLiteral(",") << true << false;
+    QTest::newRow("csv, semicolon, no header") << csv << QStringLiteral(";") << false << false;
+    QTest::newRow("csv, one column") << csv << QStringLiteral("\t") << true << true;
+    QTest::newRow("json") << static_cast<int>(db::ExportFormat::Json) << QString() << true << false;
+    QTest::newRow("sql") << static_cast<int>(db::ExportFormat::SqlInsert) << QString() << true
+                         << false;
+    QTest::newRow("pretty") << static_cast<int>(db::ExportFormat::Pretty) << QString() << true
+                            << false;
+    QTest::newRow("pretty, one column")
+        << static_cast<int>(db::ExportFormat::Pretty) << QString() << true << true;
+}
+
+void TestExportUi::copiedTextIsTheExportedFile() {
+    // The same dialog choices through both routes: a file, and the text that
+    // goes on the clipboard. A second formatter would drift from the first;
+    // this is what catches it.
+    QFETCH(int, format);
+    QFETCH(QString, delimiter);
+    QFETCH(bool, header);
+    QFETCH(bool, onlyName);
+
+    ui::ResultTableModel model;
+    fill(model);
+    ui::ExportDialog dialog(subjectOf(model.rowCount(), -1));
+    dialog.setFormat(static_cast<db::ExportFormat>(format));
+    for (auto* combo : dialog.findChildren<QComboBox*>()) {
+        if (!delimiter.isEmpty() && combo->itemText(0).startsWith(QStringLiteral("Comma"))) {
+            combo->setCurrentIndex(combo->findData(delimiter));
+        }
+    }
+    dialog.findChild<QCheckBox*>()->setChecked(header);
+    if (onlyName) {
+        dialog.findChild<QListWidget*>()->item(0)->setCheckState(Qt::Unchecked);
+    }
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("out"));
+    const ui::ExportOutcome written = ui::exportResult(model, path, dialog.options());
+    QVERIFY2(written.ok, qPrintable(written.error));
+
+    const ui::TextExport copied = ui::exportResultToText(model, dialog.options());
+    QVERIFY2(copied.ok, qPrintable(copied.error));
+    QCOMPARE(copied.rows, written.rows);
+    QVERIFY(!copied.text.isEmpty());
+    QCOMPARE(copied.text, contentsOf(path));
 }
 
 QTEST_MAIN(TestExportUi)

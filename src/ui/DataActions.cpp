@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DataActions.h"
 
+#include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPointer>
@@ -89,6 +91,13 @@ QString sourcePathOf(QWidget* tab) {
     return QStringLiteral("console");
 }
 
+/// "1 row", "1,234 rows".
+QString rowCountText(quint64 rows) {
+    return rows == 1
+               ? DataActions::tr("1 row")
+               : DataActions::tr("%1 rows").arg(QLocale().toString(static_cast<qulonglong>(rows)));
+}
+
 } // namespace
 
 DataActions::DataActions(QTabWidget& tabs, QStatusBar& statusBar, QWidget& parent)
@@ -173,11 +182,29 @@ void DataActions::exportResult() {
     if (runDialog(dialog) != QDialog::Accepted) {
         return;
     }
+    const bool copy = dialog.action() == ExportDialog::Action::Copy;
     if (guard.isNull()) {
         QMessageBox::warning(&m_parent,
-                             tr("Export failed"),
-                             tr("The result is no longer there: a newer one replaced it while "
-                                "the dialog was open. Nothing was written."));
+                             copy ? tr("Copy failed") : tr("Export failed"),
+                             copy ? tr("The result is no longer there: a newer one replaced it "
+                                       "while the dialog was open. Nothing was copied.")
+                                  : tr("The result is no longer there: a newer one replaced it "
+                                       "while the dialog was open. Nothing was written."));
+        return;
+    }
+
+    // The loaded rows only, whatever the rows box says: the dialog does not
+    // offer Copy for the whole table, which is a file's job.
+    if (copy) {
+        const TextExport copied = exportResultToText(*model, dialog.options());
+        if (!copied.ok) {
+            QMessageBox::warning(
+                &m_parent, tr("Copy failed"), tr("Nothing was copied.\n\n%1").arg(copied.error));
+            return;
+        }
+        QGuiApplication::clipboard()->setText(copied.text);
+        m_statusBar.showMessage(tr("Copied %1 to the clipboard").arg(rowCountText(copied.rows)),
+                                6000);
         return;
     }
 
@@ -311,9 +338,7 @@ void DataActions::exportAllResults() {
         ++written;
     }
 
-    const QString rowsText =
-        rows == 1 ? tr("1 row")
-                  : tr("%1 rows").arg(QLocale().toString(static_cast<qulonglong>(rows)));
+    const QString rowsText = rowCountText(rows);
     m_statusBar.showMessage(
         written == 1
             ? tr("Wrote 1 result (%1) to %2").arg(rowsText, folder)

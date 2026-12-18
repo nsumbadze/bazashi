@@ -12,10 +12,14 @@
 // panel can be shown results without one, and that is how they arrive here.
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
@@ -137,6 +141,44 @@ QStringList formatsOffered(const ui::ExportDialog& dialog) {
     return {};
 }
 
+QPushButton* copyButton(const ui::ExportDialog& dialog) {
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("Copy")) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+/// One way of filling in the dialog: a format and the choices that go with it.
+struct Choices {
+    db::ExportFormat format = db::ExportFormat::Csv;
+    /// CSV's separator, as the dialog stores it. Empty leaves the default.
+    QString delimiter;
+    bool header = true;
+    /// Leave the first column out.
+    bool onlyName = false;
+};
+
+void choose(ui::ExportDialog& dialog, const Choices& choices) {
+    dialog.setFormat(choices.format);
+    for (auto* combo : dialog.findChildren<QComboBox*>()) {
+        if (!choices.delimiter.isEmpty() &&
+            combo->itemText(0).startsWith(QStringLiteral("Comma"))) {
+            combo->setCurrentIndex(combo->findData(choices.delimiter));
+        }
+    }
+    dialog.findChild<QCheckBox*>()->setChecked(choices.header);
+    for (auto* edit : dialog.findChildren<QLineEdit*>()) {
+        if (edit->placeholderText() == QStringLiteral("schema.table")) {
+            edit->setText(QStringLiteral("public.report"));
+        }
+    }
+    if (choices.onlyName) {
+        dialog.findChild<QListWidget*>()->item(0)->setCheckState(Qt::Unchecked);
+    }
+}
+
 /// The window a DataActions reports to, without a MainWindow around it.
 struct Surface {
     QWidget window;
@@ -164,6 +206,9 @@ private slots:
     void exportAllAsksOnceBeforeReplacingAndYesReplaces();
     void aFailurePartwayKeepsTheFilesWrittenBeforeIt();
     void exportAllIsEnabledOnlyForAScriptWithResults();
+
+    void copyPutsTheExportOnTheClipboard_data();
+    void copyPutsTheExportOnTheClipboard();
 
 private:
     std::unique_ptr<QTemporaryDir> m_directory;
@@ -621,6 +666,76 @@ void TestScriptExport::exportAllIsEnabledOnlyForAScriptWithResults() {
     QVERIFY(qobject_cast<ui::ScriptTab*>(tabs->currentWidget()) == nullptr);
     QVERIFY(!window.commands().isEnabled(id));
     QVERIFY(!window.commands().invoke(id));
+}
+
+void TestScriptExport::copyPutsTheExportOnTheClipboard_data() {
+    QTest::addColumn<int>("format");
+    QTest::addColumn<QString>("delimiter");
+    QTest::addColumn<bool>("header");
+    QTest::addColumn<bool>("onlyName");
+
+    const auto csv = static_cast<int>(db::ExportFormat::Csv);
+    QTest::newRow("csv") << csv << QString() << true << false;
+    QTest::newRow("csv, semicolon, no header") << csv << QStringLiteral(";") << false << false;
+    QTest::newRow("csv, tab, one column") << csv << QStringLiteral("\t") << true << true;
+    QTest::newRow("json") << static_cast<int>(db::ExportFormat::Json) << QString() << true << false;
+    QTest::newRow("json, one column")
+        << static_cast<int>(db::ExportFormat::Json) << QString() << true << true;
+    QTest::newRow("sql") << static_cast<int>(db::ExportFormat::SqlInsert) << QString() << true
+                         << false;
+    QTest::newRow("pretty") << static_cast<int>(db::ExportFormat::Pretty) << QString() << true
+                            << false;
+}
+
+void TestScriptExport::copyPutsTheExportOnTheClipboard() {
+    // Export to a file and Copy with the same choices, through DataActions
+    // both times, and the clipboard must hold the file's text exactly.
+    QFETCH(int, format);
+    QFETCH(QString, delimiter);
+    QFETCH(bool, header);
+    QFETCH(bool, onlyName);
+    const Choices choices{.format = static_cast<db::ExportFormat>(format),
+                          .delimiter = delimiter,
+                          .header = header,
+                          .onlyName = onlyName};
+
+    Surface surface;
+    ui::ScriptTab* tab = addScriptTab(surface);
+    db::ScriptProgress progress;
+    progress.results.push_back(resultOf(3,
+                                        1,
+                                        {{QStringLiteral("1"), QStringLiteral("one, \"quoted\"")},
+                                         {QStringLiteral("2"), QString()}}));
+    tab->onProgress(progress);
+
+    const QString target = m_directory->filePath(QStringLiteral("out"));
+    whenShown<ui::ExportDialog>(&surface.window, [&](ui::ExportDialog& dialog) {
+        choose(dialog, choices);
+        dialog.setFilePath(target);
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    });
+    surface.actions.exportResult();
+    const QString file = contentsOf(target);
+    QVERIFY(!file.isEmpty());
+    QVERIFY2(surface.status->currentMessage().startsWith(QStringLiteral("Wrote")),
+             qPrintable(surface.status->currentMessage()));
+
+    QApplication::clipboard()->setText(QStringLiteral("untouched"));
+    bool copyEnabled = false;
+    whenShown<ui::ExportDialog>(&surface.window, [&](ui::ExportDialog& dialog) {
+        choose(dialog, choices);
+        // No file is needed for the clipboard.
+        dialog.setFilePath(QString());
+        copyEnabled = copyButton(dialog)->isEnabled();
+        copyButton(dialog)->click();
+    });
+    surface.actions.exportResult();
+
+    QVERIFY(copyEnabled);
+    QCOMPARE(QApplication::clipboard()->text(), file);
+    QCOMPARE(surface.status->currentMessage(), QStringLiteral("Copied 2 rows to the clipboard"));
+    // Nothing went to disk on the way.
+    QCOMPARE(QDir(m_directory->path()).entryList(QDir::Files).size(), 2);
 }
 
 QTEST_MAIN(TestScriptExport)

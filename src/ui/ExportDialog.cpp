@@ -126,7 +126,22 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     run->setProperty("primary", true);
     run->setDefault(true);
     m_buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-    connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    // Copy is the other way out with the same choices, not the action the
+    // dialog exists for: Enter still exports.
+    m_copy = m_buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+    m_copy->setAutoDefault(false);
+    m_copy->setToolTip(tr("Put what Export would write on the clipboard instead of in a file."));
+    // A batch's results go to a folder, one file each; there is no one text
+    // to copy for them.
+    m_copy->setVisible(!m_subject.batch);
+    connect(m_copy, &QPushButton::clicked, this, [this] {
+        m_action = Action::Copy;
+        accept();
+    });
+    connect(m_buttons, &QDialogButtonBox::accepted, this, [this] {
+        m_action = Action::Export;
+        accept();
+    });
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto* layout = new QVBoxLayout(this);
@@ -231,15 +246,20 @@ void ExportDialog::validate() {
     if (ticked == 0 && m_columns->count() > 0) {
         notes.append(tr("Tick at least one column."));
     }
+    if (whole) {
+        notes.append(tr("Copy takes the loaded rows; export the whole table to a file."));
+    }
 
     notes.append(tr("The file is created readable by you only."));
     m_summary->setText(notes.join(QLatin1Char(' ')));
 
     const bool needsTable = currentFormat() == db::ExportFormat::SqlInsert;
-    const bool ready = !tooLargeForPretty && !m_path->text().trimmed().isEmpty() &&
-                       (ticked > 0 || m_columns->count() == 0) &&
-                       (!needsTable || !m_table->text().trimmed().isEmpty());
-    m_buttons->button(QDialogButtonBox::Save)->setEnabled(ready);
+    // Everything but the path: the clipboard needs no file name.
+    const bool choicesComplete = !tooLargeForPretty && (ticked > 0 || m_columns->count() == 0) &&
+                                 (!needsTable || !m_table->text().trimmed().isEmpty());
+    m_buttons->button(QDialogButtonBox::Save)
+        ->setEnabled(choicesComplete && !m_path->text().trimmed().isEmpty());
+    m_copy->setEnabled(choicesComplete && !whole);
 }
 
 QStringList ExportDialog::batchNotes(const ExportBatch& batch) const {
