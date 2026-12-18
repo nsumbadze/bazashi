@@ -63,6 +63,7 @@ private slots:
     void aTableWithAKeyLetsTheGridStartAnEdit();
     void closeTabWorksOnABrowseTabToo();
     void theWholeTableCanBeExportedNotJustThePage();
+    void theExportButtonAsksForTheRowsOnShow();
     void theStructureViewShowsIndexesAndConstraints();
     void tabsSayWhichDatabaseTheyRunAgainst();
 
@@ -260,6 +261,34 @@ db::CommandSummary TestBrowse::run(app::Connection& connection, const QString& s
         return {};
     }
     return finished.at(index).at(1).value<db::CommandSummary>();
+}
+
+void TestBrowse::theExportButtonAsksForTheRowsOnShow() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    // Outside the window, so that a click is only the request: inside it, the
+    // window would answer with the export dialog, which is the route the menu
+    // and the shortcut already take.
+    ui::TableTab tab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    tab.show();
+    QSignalSpy refreshed(&tab, &ui::TableTab::refreshed);
+    auto* button = tab.findChild<QToolButton*>(QStringLiteral("resultExport"));
+    QVERIFY(button != nullptr);
+    QVERIFY(button->toolTip().contains(QStringLiteral("Ctrl+Shift+E")));
+    // In the header, beside the paging, and with nothing to export yet.
+    auto* header = tab.findChild<QWidget*>(QStringLiteral("browseHeader"));
+    QVERIFY(header != nullptr && header->isAncestorOf(button));
+    QVERIFY(!button->isEnabled());
+
+    QVERIFY(settle(&tab, refreshed, 1));
+    QVERIFY(button->isVisible());
+    QVERIFY(button->isEnabled());
+
+    const QSignalSpy requested(&tab, &ui::TableTab::exportRequested);
+    button->click();
+    QCOMPARE(requested.count(), 1);
 }
 
 void TestBrowse::theStructureViewShowsIndexesAndConstraints() {
