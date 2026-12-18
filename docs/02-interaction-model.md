@@ -65,9 +65,19 @@ Before anything is sent, every statement is checked against the safety policy, a
 needs confirming the tab asks **once**, listing only those; Cancel sends nothing. A run of
 SELECTs on a development connection asks nothing, as each would alone.
 
-Each statement that returns rows gets a result tab ("2 · line 5", the statement as its
-tooltip); statements without rows get none and are counted in the final status ("3
-statements · 2 results"). The first 20 results keep their rows. Everything that works on
+Each statement that returns rows gets a result tab named for what it reads, after the
+statement's number in the run: "2 · changes". The name is the relation in the top-level
+`FROM`, without its schema or quotes; a join or a comma list reads "changes + activity_run",
+or "changes + 2 more" past two. A function in `FROM` gives its name (`generate_series`), a
+subquery gives the name of its own `FROM`, a `WITH` gives the `FROM` of the statement after
+it even when that names a CTE, and `INSERT`, `UPDATE`, `DELETE` and `MERGE` give their
+target. A statement that reads no relation (`SELECT 1`, `VALUES`, `SHOW`) is named by its
+opening words, cut at about 24 characters; no name is longer than 40. The number keeps two
+queries of one table apart, and the tooltip gives the line the statement starts on and then
+the statement. The name comes from the same lexer as the split, so a `FROM` in a string, a
+comment or a subquery among the columns does not count, but it is a label rather than a
+parse, and an unusual statement can get a plain one. Statements without rows get no tab and
+are counted in the final status ("3 statements · 2 results"). The first 20 results keep their rows. Everything that works on
 "the result" — Export result…, copying, the status strip — works on the tab in front, and
 **Export all results…** writes every tab, one file each, named after the file or
 `console`. A run of one statement looks exactly as it always did, with no tabs.
@@ -418,8 +428,12 @@ A read-only connection only checks: its writes would fail with 25006. Progress r
 "sent 120k · done 118k" and the log collapses repeats ("INSERT ×4,210 · 84,944 rows").
 A `SELECT` inside the file keeps its first 1,000 rows, and only the newest 20 results.
 
-Each kept result is a grid, labelled with the line its statement starts on. **Export
-result…** (`Ctrl+Shift+E`, or right-click the grid) writes the one in front, as it does
+Each kept result is a grid, in a tab named the way a console names its results: the
+statement's number in the file and what it reads, "4 · changes". The run keeps the first
+2 KB of each kept statement for this, not the statement, so a `WITH` whose final `SELECT`
+starts beyond that is named by its opening words. The tooltip gives the line and the
+statement number, says when only the first rows were kept, and quotes the statement.
+**Export result…** (`Ctrl+Shift+E`, or right-click the grid) writes the one in front, as it does
 for a console result: there is no table behind it, so there is no whole-table option, and
 SQL INSERT statements need a table name typed in. The suggested name is the file's name
 and the line, `migrate-line-12.csv`, and if the run kept only the first rows of that
