@@ -1110,6 +1110,11 @@ void MainWindow::runSqlFile(const QString& chosenPath) {
         },
         m_tabs);
     connect(tab, &ScriptTab::runningChanged, this, [this] { m_commands.contextChanged(); });
+    connect(tab, &ScriptTab::resultsChanged, this, [this] { m_commands.contextChanged(); });
+    connect(tab, &ScriptTab::exportRequested, this, [this, tab] {
+        m_tabs->setCurrentWidget(tab);
+        m_data->exportResult();
+    });
     const int index = m_tabs->addTab(tab, QFileInfo(path).fileName());
     m_tabs->setTabToolTip(index, escapeForTooltip(path));
     m_tabs->setCurrentIndex(index);

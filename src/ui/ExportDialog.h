@@ -42,6 +42,9 @@ struct ExportSubject {
     /// The relation's total row count, or -1 when it is not a relation or the
     /// count has not come back yet.
     long long totalRows = -1;
+    /// The rows are the first part of a longer result: a SQL file's run keeps
+    /// only the first rows of each SELECT, and the rest never reached us.
+    bool cutToFirstRows = false;
 };
 
 /// Choosing a format and a destination for a result.

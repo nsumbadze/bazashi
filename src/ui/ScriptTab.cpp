@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QListView>
 #include <QLocale>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -205,6 +206,7 @@ ScriptTab::ScriptTab(app::Connection* connection,
     m_results = new QTabWidget(this);
     m_results->setDocumentMode(true);
     m_results->hide();
+    connect(m_results, &QTabWidget::currentChanged, this, [this](int) { emit resultsChanged(); });
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
     splitter->addWidget(logSide);
@@ -240,7 +242,12 @@ ScriptTab::ScriptTab(app::Connection* connection,
 
 // Out of line: app::ScriptRun is incomplete in the header. Destroying it rolls
 // back a run still in flight, by closing its session.
-ScriptTab::~ScriptTab() = default;
+ScriptTab::~ScriptTab() {
+    // The result tabs go after the members do, and a tab widget losing its
+    // pages may say its current one changed. Nobody should hear about it from
+    // a panel that is already half gone.
+    m_results->disconnect(this);
+}
 
 bool ScriptTab::isRunning() const noexcept {
     return m_running;
@@ -370,12 +377,7 @@ void ScriptTab::start(db::ScriptMode mode) {
     m_failure->hide();
     m_statement->hide();
     m_statement->clear();
-    while (m_results->count() > 0) {
-        QWidget* page = m_results->widget(0);
-        m_results->removeTab(0);
-        delete page;
-    }
-    m_results->hide();
+    clearResults();
     m_progress->setRange(0, 0);
     m_progress->show();
     setStatus(tr("Connecting…"));
@@ -434,10 +436,25 @@ void ScriptTab::onProgress(const db::ScriptProgress& progress) {
     }
 }
 
+void ScriptTab::clearResults() {
+    m_held.clear();
+    while (m_results->count() > 0) {
+        QWidget* page = m_results->widget(0);
+        m_results->removeTab(0);
+        delete page;
+    }
+    m_results->hide();
+    emit resultsChanged();
+}
+
 void ScriptTab::addResult(const db::ScriptResult& result) {
     auto* grid = new ResultGrid(m_results);
     auto* model = new ResultTableModel(grid);
     grid->setModel(model);
+    grid->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(grid, &QWidget::customContextMenuRequested, this, [this, grid](const QPoint& position) {
+        showResultMenu(*grid, position);
+    });
     model->beginResult(result.columns);
     for (const db::ResultChunkPtr& chunk : result.chunks) {
         model->appendChunk(chunk);
@@ -447,6 +464,11 @@ void ScriptTab::addResult(const db::ScriptResult& result) {
     summary.producedRows = true;
     model->endResult(summary);
 
+    m_held.append(HeldResult{.grid = grid,
+                             .facts = KeptResult{.model = model,
+                                                 .line = result.line,
+                                                 .ordinal = result.ordinal,
+                                                 .truncated = result.truncated}});
     const QString label = tr("Line %1").arg(QLocale().toString(result.line));
     const int index = m_results->addTab(grid, label);
     m_results->setTabToolTip(
@@ -458,10 +480,32 @@ void ScriptTab::addResult(const db::ScriptResult& result) {
     // The run keeps only the newest results; so does the panel.
     while (m_results->count() > db::ScriptRunRequest().keptResults) {
         QWidget* oldest = m_results->widget(0);
+        m_held.removeFirst();
         m_results->removeTab(0);
         delete oldest;
     }
     m_results->show();
+    emit resultsChanged();
+}
+
+std::optional<ScriptTab::KeptResult> ScriptTab::currentResult() const {
+    QWidget* front = m_results->currentWidget();
+    for (const HeldResult& held : m_held) {
+        if (held.grid == front) {
+            return held.facts;
+        }
+    }
+    return std::nullopt;
+}
+
+void ScriptTab::showResultMenu(ResultGrid& grid, const QPoint& position) {
+    // The grid clicked is the one in front: the others are hidden tabs, and
+    // the export commands read the one in front.
+    QMenu menu(this);
+    QAction* exportResult = menu.addAction(tr("Export result\u2026"));
+    exportResult->setEnabled(grid.model() != nullptr && grid.model()->columnCount() > 0);
+    connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
+    menu.exec(grid.viewport()->mapToGlobal(position));
 }
 
 QString ScriptTab::outcomeText(const db::ScriptSummary& summary) {

@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "core/LockWait.h"
 #include "core/sql/ScriptCheck.h"
@@ -16,6 +17,7 @@
 class QLabel;
 class QListView;
 class QPlainTextEdit;
+class QPoint;
 class QProgressBar;
 class QPushButton;
 class QTabWidget;
@@ -29,6 +31,8 @@ class ScriptRun;
 
 namespace bazashi::ui {
 
+class ResultGrid;
+class ResultTableModel;
 class ScriptLogModel;
 class ScriptNoticeModel;
 
@@ -71,6 +75,21 @@ public:
     /// written: a log quotes the statement that failed, values and all.
     [[nodiscard]] bool saveLogTo(const QString& path, QString* error = nullptr) const;
 
+    /// A SELECT result the panel is holding, with what an export needs to say
+    /// about it. The model belongs to the panel and lives until the next run
+    /// starts or a newer result pushes it out.
+    struct KeptResult {
+        ResultTableModel* model = nullptr;
+        /// The file line the statement starts on.
+        qint64 line = 0;
+        /// The statement's position in the file, counted from 1.
+        qint64 ordinal = 0;
+        /// The run kept only the first rows of it.
+        bool truncated = false;
+    };
+    /// The result whose grid is in front, if any.
+    [[nodiscard]] std::optional<KeptResult> currentResult() const;
+
     void applyTheme();
 
     /// No statement answered for this long, with some in flight, and the
@@ -101,12 +120,19 @@ public slots:
 
 signals:
     void runningChanged(bool running);
+    /// A result arrived or went, or another one came to the front.
+    void resultsChanged();
+    /// "Export result…" from a result grid's menu. The window owns the
+    /// command, as for QueryTab::exportRequested().
+    void exportRequested();
 
 private:
     void start(db::ScriptMode mode);
     void onCheckProgress(qint64 bytesRead, qint64 totalBytes);
     void onChecked(const core::sql::ScriptCheck& check);
     void addResult(const db::ScriptResult& result);
+    void clearResults();
+    void showResultMenu(ResultGrid& grid, const QPoint& position);
     void showFailure(const db::ScriptSummary& summary);
     void setStatus(const QString& text);
     void updateButtons();
@@ -154,6 +180,12 @@ private:
     QLabel* m_failure = nullptr;
     QPlainTextEdit* m_statement = nullptr;
     QTabWidget* m_results = nullptr;
+    /// What each result tab holds, in tab order.
+    struct HeldResult {
+        ResultGrid* grid = nullptr;
+        KeptResult facts;
+    };
+    QList<HeldResult> m_held;
 };
 
 } // namespace bazashi::ui

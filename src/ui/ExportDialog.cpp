@@ -177,6 +177,11 @@ void ExportDialog::validate() {
     if (!m_subject.complete && !whole) {
         notes.append(tr("The result did not finish loading, so this is a part of it."));
     }
+    if (m_subject.cutToFirstRows) {
+        notes.append(tr("The run kept only the first %1 rows of this result, so the rows after "
+                        "them are not in the file.")
+                         .arg(QLocale().toString(static_cast<qlonglong>(m_subject.rowsLoaded))));
+    }
     if (m_subject.pendingEdits > 0) {
         notes.append(tr("%n unsaved edit(s) are not included — they are not in the database yet.",
                         nullptr,

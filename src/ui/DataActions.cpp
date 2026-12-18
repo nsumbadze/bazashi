@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DataActions.h"
 
+#include <QFileInfo>
 #include <QMessageBox>
+#include <QPointer>
 #include <QStatusBar>
 #include <QTabWidget>
 
@@ -16,10 +18,21 @@
 #include "ui/ImportDialog.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
+#include "ui/ScriptTab.h"
 #include "ui/StructureDialog.h"
 #include "ui/TableTab.h"
 
 namespace bazashi::ui {
+namespace {
+
+/// "migrate-line-12": the file the result came from and where in it. Digits
+/// without grouping, because a separator in a file name is a surprise.
+QString scriptResultName(const QString& scriptPath, qint64 line) {
+    return QStringLiteral("%1-line-%2")
+        .arg(QFileInfo(scriptPath).completeBaseName(), QString::number(line));
+}
+
+} // namespace
 
 DataActions::DataActions(QTabWidget& tabs, QStatusBar& statusBar, QWidget& parent)
     : QObject(&parent),
@@ -38,6 +51,10 @@ ResultTableModel* DataActions::currentResultModel() const {
     }
     if (auto* table = qobject_cast<TableTab*>(widget)) {
         return table->resultModel();
+    }
+    if (auto* script = qobject_cast<ScriptTab*>(widget)) {
+        const std::optional<ScriptTab::KeptResult> result = script->currentResult();
+        return result ? result->model : nullptr;
     }
     return nullptr;
 }
@@ -82,8 +99,28 @@ void DataActions::exportResult() {
         subject.totalRows = table->totalRows();
     }
 
+    // A SQL file's result has no table behind it either, so it is offered the
+    // way a console result is. What it adds is where it came from, and that
+    // the run may have kept only the first rows of it.
+    if (auto* script = qobject_cast<ScriptTab*>(m_tabs.currentWidget())) {
+        if (const std::optional<ScriptTab::KeptResult> result = script->currentResult()) {
+            subject.baseName = scriptResultName(script->path(), result->line);
+            subject.cutToFirstRows = result->truncated;
+        }
+    }
+
+    // The dialog spins an event loop of its own, and a script run still going
+    // can push this result out while it is open.
+    const QPointer<ResultTableModel> guard(model);
     ExportDialog dialog(subject, &m_parent);
     if (runDialog(dialog) != QDialog::Accepted) {
+        return;
+    }
+    if (guard.isNull()) {
+        QMessageBox::warning(&m_parent,
+                             tr("Export failed"),
+                             tr("The result is no longer there: a newer one replaced it while "
+                                "the dialog was open. Nothing was written."));
         return;
     }
 
