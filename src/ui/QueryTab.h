@@ -12,6 +12,7 @@
 #include "core/QuerySourceSpan.h"
 #include "core/StatementBatch.h"
 #include "db/api/ResultChunk.h"
+#include "ui/ResultGrid.h"
 
 class QLabel;
 class QPoint;
@@ -27,7 +28,6 @@ class Connection;
 namespace bazashi::ui {
 
 class PlanView;
-class ResultGrid;
 class ResultTableModel;
 class SqlCompleter;
 class SqlEditor;
