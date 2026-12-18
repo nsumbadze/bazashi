@@ -5,6 +5,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <optional>
 
 #include "db/api/ResultExport.h"
@@ -16,6 +17,7 @@ class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QPushButton;
 
 namespace bazashi::ui {
 
@@ -75,7 +77,21 @@ class ExportDialog : public QDialog {
     Q_OBJECT
 
 public:
+    /// Which button closed the dialog. Both accept it; the caller reads this
+    /// afterwards to know whether to write a file or fill the clipboard.
+    enum class Action : std::uint8_t {
+        /// Write the file, or the folder of files, the dialog names.
+        Export,
+        /// Put exactly what Export would write on the clipboard instead. Only
+        /// the loaded rows: the whole table is a file's job. For a batch,
+        /// every result, one after another.
+        Copy,
+    };
+
     explicit ExportDialog(ExportSubject subject, QWidget* parent = nullptr);
+
+    /// Export unless the dialog was closed with Copy.
+    [[nodiscard]] Action action() const { return m_action; }
 
     [[nodiscard]] db::ExportOptions options() const;
     /// The file to write -- or, for a batch, the folder to write into.
@@ -114,6 +130,8 @@ private:
     QLineEdit* m_path = nullptr;
     QLabel* m_summary = nullptr;
     QDialogButtonBox* m_buttons = nullptr;
+    QPushButton* m_copy = nullptr;
+    Action m_action = Action::Export;
 };
 
 } // namespace bazashi::ui

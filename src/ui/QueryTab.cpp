@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <initializer_list>
 #include <optional>
 #include <utility>
 
@@ -163,11 +164,30 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
                                           .limit = page->window.limit});
         }
     });
+    // Export, over the result it writes, for anyone who would not think to
+    // right-click a grid. The tab only asks, as the menu does: the window owns
+    // the commands, and the enablement below mirrors theirs.
+    m_exportResult = new QToolButton(m_pager);
+    m_exportResult->setObjectName(QStringLiteral("resultExport"));
+    m_exportResult->setText(tr("Export\u2026"));
+    m_exportResult->setAutoRaise(true);
+    m_exportResult->setToolTip(tr("Export the result in front (Ctrl+Shift+E)"));
+    connect(m_exportResult, &QToolButton::clicked, this, [this] { emit exportRequested(); });
+    m_exportAll = new QToolButton(m_pager);
+    m_exportAll->setObjectName(QStringLiteral("resultExportAll"));
+    m_exportAll->setText(tr("Export all\u2026"));
+    m_exportAll->setAutoRaise(true);
+    m_exportAll->setToolTip(tr("Export every result of this run (Ctrl+Alt+E)"));
+    m_exportAll->hide();
+    connect(m_exportAll, &QToolButton::clicked, this, [this] { emit exportAllRequested(); });
     pagerLayout->addStretch(1);
     pagerLayout->addWidget(m_pageLabel);
     pagerLayout->addWidget(m_pageSizeBox);
     pagerLayout->addWidget(m_previousPage);
     pagerLayout->addWidget(m_nextPage);
+    pagerLayout->addSpacing(8);
+    pagerLayout->addWidget(m_exportResult);
+    pagerLayout->addWidget(m_exportAll);
     m_pager->hide();
     resultsLayout->insertWidget(0, m_pager);
 
@@ -377,6 +397,8 @@ void QueryTab::explain(bool analyze) {
     m_model->clear();
     m_planJson.clear();
     m_explaining = true;
+    // The plan is not a result to page through or export.
+    updatePager();
 
     core::QuerySourceSpan sent = m_span;
     sent.submittedText = wrapped;
@@ -634,11 +656,11 @@ void QueryTab::updatePager() {
     const Page* page = pageInFront();
     const ResultTableModel* model = resultModel();
     const bool loading = m_reloadModel != nullptr;
-    if (page == nullptr || !page->paged || (model->columnCount() == 0 && !loading)) {
-        m_pager->hide();
+    const bool paged = page != nullptr && page->paged && (model->columnCount() > 0 || loading);
+    updateResultBar(paged);
+    if (!paged) {
         return;
     }
-    m_pager->show();
 
     const qint64 offset = page->window.offset;
     const qint64 limit = page->window.limit;
@@ -662,6 +684,23 @@ void QueryTab::updatePager() {
     m_pageSizeBox->setEnabled(idle);
     const QSignalBlocker blocker(m_pageSizeBox);
     m_pageSizeBox->setCurrentIndex(m_pageSizeBox->findData(limit));
+}
+
+void QueryTab::updateResultBar(bool paged) {
+    for (QWidget* control :
+         std::initializer_list<QWidget*>{m_pageLabel, m_pageSizeBox, m_previousPage, m_nextPage}) {
+        control->setVisible(paged);
+    }
+    // The commands' own conditions, so a button and its shortcut never
+    // disagree. Columns rather than rows, as data.export asks: a statement
+    // that returned nothing is still a result worth writing out.
+    const bool result = resultModel()->columnCount() > 0;
+    m_exportResult->setEnabled(result);
+    // Only after a run of several, and only once it has finished, as
+    // data.exportAll: a run still going does not have all of them yet.
+    m_exportAll->setVisible(!m_batchResults.isEmpty());
+    m_exportAll->setEnabled(!isRunning());
+    m_pager->setVisible(paged || result);
 }
 
 void QueryTab::clearBatchResults() {
@@ -751,17 +790,11 @@ void QueryTab::setCompletionCatalog(const app::CompletionCatalog& catalog) {
 void QueryTab::showResultMenu(ResultGrid* grid, const QPoint& position) {
     QMenu menu(this);
     grid->addCopyActions(menu);
-
-    menu.addSeparator();
-    QAction* exportResult = menu.addAction(tr("Export result\u2026"));
-    exportResult->setEnabled(grid->model() != nullptr && grid->model()->columnCount() > 0);
-    connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
-    if (!m_batchResults.isEmpty()) {
-        QAction* exportAll = menu.addAction(tr("Export all results\u2026"));
-        exportAll->setEnabled(!isRunning());
-        connect(exportAll, &QAction::triggered, this, [this] { emit exportAllRequested(); });
+    // Export is not here: it has the buttons above the results, its
+    // shortcuts and the palette.
+    if (menu.isEmpty()) {
+        return;
     }
-
     menu.exec(grid->viewport()->mapToGlobal(position));
 }
 
@@ -917,6 +950,9 @@ void QueryTab::onBatchResultFinished(const db::CommandSummary& summary) {
     if (m_batchModel != nullptr) {
         m_batchModel->endResult(summary);
     }
+    // Each result can be paged and exported as soon as it is in, not only
+    // once the whole run is.
+    updatePager();
     // Into the history one by one, as if each had been run alone.
     emit statementFinished(m_span.submittedText,
                            static_cast<qint64>(summary.execution.count() / 1000),

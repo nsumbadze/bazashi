@@ -105,7 +105,16 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_summary = new QLabel(this);
     m_summary->setWordWrap(true);
 
+    // The form belongs to the dialog before it has a row. QFormLayout makes
+    // each row's label itself, parentless until the layout has a widget, and
+    // showing a parentless widget opens a window: setRowVisible(..., true)
+    // below once mapped "Rows" and "Columns" as windows of their own for a
+    // moment, which a tiling window manager shows as the screen blinking.
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 12);
+    layout->setSpacing(10);
     m_form = new QFormLayout;
+    layout->addLayout(m_form);
     m_form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_form->setHorizontalSpacing(12);
     m_form->setVerticalSpacing(7);
@@ -126,13 +135,21 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     run->setProperty("primary", true);
     run->setDefault(true);
     m_buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-    connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    // Copy is the other way out with the same choices, not the action the
+    // dialog exists for: Enter still exports.
+    m_copy = m_buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+    m_copy->setAutoDefault(false);
+    m_copy->setToolTip(tr("Put what Export would write on the clipboard instead of in a file."));
+    connect(m_copy, &QPushButton::clicked, this, [this] {
+        m_action = Action::Copy;
+        accept();
+    });
+    connect(m_buttons, &QDialogButtonBox::accepted, this, [this] {
+        m_action = Action::Export;
+        accept();
+    });
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 12);
-    layout->setSpacing(10);
-    layout->addLayout(m_form);
     layout->addWidget(m_summary);
     layout->addStretch(1);
     layout->addWidget(m_buttons);
@@ -184,6 +201,9 @@ void ExportDialog::validate() {
     if (m_subject.batch) {
         m_summary->setText(batchNotes(*m_subject.batch).join(QLatin1Char(' ')));
         m_buttons->button(QDialogButtonBox::Save)->setEnabled(!m_path->text().trimmed().isEmpty());
+        // The clipboard needs no folder, and every format a batch offers
+        // can be copied.
+        m_copy->setEnabled(true);
         return;
     }
     QStringList notes;
@@ -231,15 +251,20 @@ void ExportDialog::validate() {
     if (ticked == 0 && m_columns->count() > 0) {
         notes.append(tr("Tick at least one column."));
     }
+    if (whole) {
+        notes.append(tr("Copy takes the loaded rows; export the whole table to a file."));
+    }
 
     notes.append(tr("The file is created readable by you only."));
     m_summary->setText(notes.join(QLatin1Char(' ')));
 
     const bool needsTable = currentFormat() == db::ExportFormat::SqlInsert;
-    const bool ready = !tooLargeForPretty && !m_path->text().trimmed().isEmpty() &&
-                       (ticked > 0 || m_columns->count() == 0) &&
-                       (!needsTable || !m_table->text().trimmed().isEmpty());
-    m_buttons->button(QDialogButtonBox::Save)->setEnabled(ready);
+    // Everything but the path: the clipboard needs no file name.
+    const bool choicesComplete = !tooLargeForPretty && (ticked > 0 || m_columns->count() == 0) &&
+                                 (!needsTable || !m_table->text().trimmed().isEmpty());
+    m_buttons->button(QDialogButtonBox::Save)
+        ->setEnabled(choicesComplete && !m_path->text().trimmed().isEmpty());
+    m_copy->setEnabled(choicesComplete && !whole);
 }
 
 QStringList ExportDialog::batchNotes(const ExportBatch& batch) const {
@@ -274,6 +299,8 @@ QStringList ExportDialog::batchNotes(const ExportBatch& batch) const {
     }
     notes.append(tr("A file of the same name is replaced only if you agree to it."));
     notes.append(tr("Each file is created readable by you only."));
+    notes.append(tr("Copy puts them all on the clipboard instead, one after another, each "
+                    "under its name."));
     return notes;
 }
 

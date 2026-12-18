@@ -8,7 +8,6 @@
 #include <QLabel>
 #include <QListView>
 #include <QLocale>
-#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -18,6 +17,7 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <chrono>
@@ -208,6 +208,32 @@ ScriptTab::ScriptTab(app::Connection* connection,
     m_results->setDocumentMode(true);
     m_results->hide();
     connect(m_results, &QTabWidget::currentChanged, this, [this](int) { emit resultsChanged(); });
+
+    // Export, beside the result tabs it writes, for anyone who would not think
+    // to right-click a grid. In the tab bar's corner rather than a row of its
+    // own, and only there while there are results, as the tabs are. The tab
+    // asks; the window owns the commands.
+    auto* exportBar = new QWidget(m_results);
+    auto* exportLayout = new QHBoxLayout(exportBar);
+    exportLayout->setContentsMargins(0, 0, 8, 0);
+    exportLayout->setSpacing(4);
+    m_exportResult = new QToolButton(exportBar);
+    m_exportResult->setObjectName(QStringLiteral("resultExport"));
+    m_exportResult->setText(tr("Export\u2026"));
+    m_exportResult->setAutoRaise(true);
+    m_exportResult->setToolTip(tr("Export the result in front (Ctrl+Shift+E)"));
+    connect(m_exportResult, &QToolButton::clicked, this, [this] { emit exportRequested(); });
+    m_exportAll = new QToolButton(exportBar);
+    m_exportAll->setObjectName(QStringLiteral("resultExportAll"));
+    m_exportAll->setText(tr("Export all\u2026"));
+    m_exportAll->setAutoRaise(true);
+    m_exportAll->setToolTip(tr("Export every result this run kept (Ctrl+Alt+E)"));
+    connect(m_exportAll, &QToolButton::clicked, this, [this] { emit exportAllRequested(); });
+    exportLayout->addWidget(m_exportResult);
+    exportLayout->addWidget(m_exportAll);
+    m_results->setCornerWidget(exportBar, Qt::TopRightCorner);
+    connect(this, &ScriptTab::resultsChanged, this, &ScriptTab::updateExportButtons);
+    updateExportButtons();
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
     splitter->addWidget(logSide);
@@ -455,10 +481,6 @@ void ScriptTab::addResult(const db::ScriptResult& result) {
     auto* grid = new ResultGrid(m_results);
     auto* model = new ResultTableModel(grid);
     grid->setModel(model);
-    grid->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(grid, &QWidget::customContextMenuRequested, this, [this, grid](const QPoint& position) {
-        showResultMenu(*grid, position);
-    });
     model->beginResult(result.columns);
     for (const db::ResultChunkPtr& chunk : result.chunks) {
         model->appendChunk(chunk);
@@ -528,16 +550,12 @@ QList<ScriptTab::KeptResult> ScriptTab::results() const {
     return kept;
 }
 
-void ScriptTab::showResultMenu(ResultGrid& grid, const QPoint& position) {
-    // The grid clicked is the one in front: the others are hidden tabs, and
-    // the export commands read the one in front.
-    QMenu menu(this);
-    QAction* exportResult = menu.addAction(tr("Export result\u2026"));
-    exportResult->setEnabled(grid.model() != nullptr && grid.model()->columnCount() > 0);
-    connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
-    QAction* exportAll = menu.addAction(tr("Export all results\u2026"));
-    connect(exportAll, &QAction::triggered, this, [this] { emit exportAllRequested(); });
-    menu.exec(grid.viewport()->mapToGlobal(position));
+void ScriptTab::updateExportButtons() {
+    // The commands' own conditions, so a button and its shortcut never
+    // disagree: columns for the one in front, any result at all for every one.
+    const std::optional<KeptResult> front = currentResult();
+    m_exportResult->setEnabled(front.has_value() && front->model->columnCount() > 0);
+    m_exportAll->setEnabled(!m_held.isEmpty());
 }
 
 QString ScriptTab::outcomeText(const db::ScriptSummary& summary) {

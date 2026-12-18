@@ -17,11 +17,11 @@
 class QLabel;
 class QListView;
 class QPlainTextEdit;
-class QPoint;
 class QProgressBar;
 class QPushButton;
 class QTabWidget;
 class QTimer;
+class QToolButton;
 
 namespace bazashi::app {
 class BlockerProbe;
@@ -131,10 +131,10 @@ signals:
     void runningChanged(bool running);
     /// A result arrived or went, or another one came to the front.
     void resultsChanged();
-    /// "Export result…" from a result grid's menu. The window owns the
-    /// command, as for QueryTab::exportRequested().
+    /// The Export button by the result tabs. The window owns the command, as for
+    /// QueryTab::exportRequested().
     void exportRequested();
-    /// "Export all results…" from a result grid's menu.
+    /// The Export all button by the result tabs.
     void exportAllRequested();
 
 private:
@@ -143,7 +143,8 @@ private:
     void onChecked(const core::sql::ScriptCheck& check);
     void addResult(const db::ScriptResult& result);
     void clearResults();
-    void showResultMenu(ResultGrid& grid, const QPoint& position);
+    /// Enables the export buttons when their commands would be.
+    void updateExportButtons();
     void showFailure(const db::ScriptSummary& summary);
     void setStatus(const QString& text);
     void updateButtons();
@@ -191,6 +192,8 @@ private:
     QLabel* m_failure = nullptr;
     QPlainTextEdit* m_statement = nullptr;
     QTabWidget* m_results = nullptr;
+    QToolButton* m_exportResult = nullptr;
+    QToolButton* m_exportAll = nullptr;
     /// What each result tab holds, in tab order.
     struct HeldResult {
         ResultGrid* grid = nullptr;
