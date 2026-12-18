@@ -426,6 +426,8 @@ void ScriptTab::onProgress(const db::ScriptProgress& progress) {
         m_noticeTitle->show();
         m_noticeView->show();
     }
+    m_resultsFinished +=
+        static_cast<qint64>(progress.results.size()) + qMax<qint64>(0, progress.resultsNotKept);
     for (const db::ScriptResult& result : progress.results) {
         addResult(result);
     }
@@ -438,6 +440,7 @@ void ScriptTab::onProgress(const db::ScriptProgress& progress) {
 
 void ScriptTab::clearResults() {
     m_held.clear();
+    m_resultsFinished = 0;
     while (m_results->count() > 0) {
         QWidget* page = m_results->widget(0);
         m_results->removeTab(0);
@@ -498,6 +501,15 @@ std::optional<ScriptTab::KeptResult> ScriptTab::currentResult() const {
     return std::nullopt;
 }
 
+QList<ScriptTab::KeptResult> ScriptTab::results() const {
+    QList<KeptResult> kept;
+    kept.reserve(m_held.size());
+    for (const HeldResult& held : m_held) {
+        kept.append(held.facts);
+    }
+    return kept;
+}
+
 void ScriptTab::showResultMenu(ResultGrid& grid, const QPoint& position) {
     // The grid clicked is the one in front: the others are hidden tabs, and
     // the export commands read the one in front.
@@ -505,6 +517,8 @@ void ScriptTab::showResultMenu(ResultGrid& grid, const QPoint& position) {
     QAction* exportResult = menu.addAction(tr("Export result\u2026"));
     exportResult->setEnabled(grid.model() != nullptr && grid.model()->columnCount() > 0);
     connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
+    QAction* exportAll = menu.addAction(tr("Export all results\u2026"));
+    connect(exportAll, &QAction::triggered, this, [this] { emit exportAllRequested(); });
     menu.exec(grid.viewport()->mapToGlobal(position));
 }
 

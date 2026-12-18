@@ -43,6 +43,9 @@ public:
     [[nodiscard]] db::TableQuery relationInFront(const db::TableQuery& fallback) const;
 
     void exportResult();
+    /// Every result of the SQL file run in front, one file each, into a
+    /// folder the user picks.
+    void exportAllResults();
     void importInto(app::Connection& connection, const db::TableQuery& target);
     void showStructure(app::Connection& connection, const db::TableQuery& target);
     void dump(app::Connection& connection);

@@ -486,6 +486,21 @@ void MainWindow::registerCommands() {
                                },
                            .invoke = [this] { m_data->exportResult(); }});
 
+    // The results of a SQL file's run, every one at once. A console holds one
+    // result, so there is nothing for this to do there.
+    m_commands.add(Command{.id = QStringLiteral("data.exportAll"),
+                           .title = tr("Export all results\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Alt+E"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const auto* script =
+                                       qobject_cast<ScriptTab*>(m_tabs->currentWidget());
+                                   return script != nullptr && script->resultCount() > 0;
+                               },
+                           .invoke = [this] { m_data->exportAllResults(); }});
+
     // F1 is the desktop convention and Ctrl+/ the editor one. "?" is what
     // anyone coming from vim will press, but it is not registered here: a
     // window-wide shortcut on a printable character makes that character
@@ -1114,6 +1129,10 @@ void MainWindow::runSqlFile(const QString& chosenPath) {
     connect(tab, &ScriptTab::exportRequested, this, [this, tab] {
         m_tabs->setCurrentWidget(tab);
         m_data->exportResult();
+    });
+    connect(tab, &ScriptTab::exportAllRequested, this, [this, tab] {
+        m_tabs->setCurrentWidget(tab);
+        m_data->exportAllResults();
     });
     const int index = m_tabs->addTab(tab, QFileInfo(path).fileName());
     m_tabs->setTabToolTip(index, escapeForTooltip(path));

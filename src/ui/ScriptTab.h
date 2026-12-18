@@ -89,6 +89,15 @@ public:
     };
     /// The result whose grid is in front, if any.
     [[nodiscard]] std::optional<KeptResult> currentResult() const;
+    /// Every result the panel holds, oldest first: the newest
+    /// db::ScriptRunRequest::keptResults of the last run.
+    [[nodiscard]] QList<KeptResult> results() const;
+    [[nodiscard]] qsizetype resultCount() const noexcept { return m_held.size(); }
+    /// Results the last run finished but the panel does not hold, because
+    /// only the newest are kept. Counted by the run, not inferred.
+    [[nodiscard]] qint64 resultsNotKept() const noexcept {
+        return m_resultsFinished - m_held.size();
+    }
 
     void applyTheme();
 
@@ -125,6 +134,8 @@ signals:
     /// "Export result…" from a result grid's menu. The window owns the
     /// command, as for QueryTab::exportRequested().
     void exportRequested();
+    /// "Export all results…" from a result grid's menu.
+    void exportAllRequested();
 
 private:
     void start(db::ScriptMode mode);
@@ -186,6 +197,8 @@ private:
         KeptResult facts;
     };
     QList<HeldResult> m_held;
+    /// Every SELECT the last run finished, kept or not.
+    qint64 m_resultsFinished = 0;
 };
 
 } // namespace bazashi::ui

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/DataActions.h"
 
+#include <QDir>
 #include <QFileInfo>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPointer>
 #include <QStatusBar>
 #include <QTabWidget>
 
+#include <algorithm>
 #include <memory>
 
 #include "app/Connection.h"
@@ -30,6 +33,29 @@ namespace {
 QString scriptResultName(const QString& scriptPath, qint64 line) {
     return QStringLiteral("%1-line-%2")
         .arg(QFileInfo(scriptPath).completeBaseName(), QString::number(line));
+}
+
+/// One file name per result, in the same order. Two results can start on one
+/// line -- `SELECT 1; SELECT 2;` -- and then both carry their statement number
+/// too, so neither file overwrites the other.
+QStringList scriptResultFileNames(const QString& scriptPath,
+                                  const QList<ScriptTab::KeptResult>& results,
+                                  db::ExportFormat format) {
+    const QString extension = QString::fromLatin1(db::fileExtension(format));
+    QStringList names;
+    names.reserve(results.size());
+    for (const ScriptTab::KeptResult& result : results) {
+        const bool shared =
+            std::ranges::count_if(results, [&result](const ScriptTab::KeptResult& other) {
+                return other.line == result.line;
+            }) > 1;
+        QString name = scriptResultName(scriptPath, result.line);
+        if (shared) {
+            name += QStringLiteral("-statement-%1").arg(QString::number(result.ordinal));
+        }
+        names.append(name + QLatin1Char('.') + extension);
+    }
+    return names;
 }
 
 } // namespace
@@ -139,6 +165,127 @@ void DataActions::exportResult() {
     }
     m_statusBar.showMessage(
         tr("Wrote %n row(s) to %1", nullptr, static_cast<int>(outcome.rows)).arg(path), 6000);
+}
+
+void DataActions::exportAllResults() {
+    auto* script = qobject_cast<ScriptTab*>(m_tabs.currentWidget());
+    if (script == nullptr || script->resultCount() == 0) {
+        return;
+    }
+
+    ExportSubject subject;
+    subject.baseName = QFileInfo(script->path()).completeBaseName();
+    const QList<ScriptTab::KeptResult> offered = script->results();
+    ExportBatch batch;
+    batch.results = static_cast<int>(offered.size());
+    batch.cut = static_cast<int>(std::ranges::count_if(
+        offered, [](const ScriptTab::KeptResult& result) { return result.truncated; }));
+    batch.notKept = script->resultsNotKept();
+    subject.batch = batch;
+
+    const QPointer<ScriptTab> guard(script);
+    ExportDialog dialog(subject, &m_parent);
+    if (runDialog(dialog) != QDialog::Accepted) {
+        return;
+    }
+    const QString folder = dialog.filePath();
+    if (guard.isNull()) {
+        return;
+    }
+    if (!QFileInfo(folder).isDir()) {
+        QMessageBox::warning(&m_parent,
+                             tr("Export failed"),
+                             tr("%1 is not a folder. Nothing was written.").arg(folder));
+        return;
+    }
+
+    // Read again rather than trusting what the dialog was shown: a run still
+    // going can replace results while the dialog is open.
+    const QList<ScriptTab::KeptResult> results = guard->results();
+    // Guarded now, before the question below spins an event loop of its own.
+    QList<QPointer<ResultTableModel>> models;
+    for (const ScriptTab::KeptResult& result : results) {
+        models.append(QPointer<ResultTableModel>(result.model));
+    }
+    const db::ExportOptions options = dialog.options();
+    const QStringList names = scriptResultFileNames(guard->path(), results, options.format);
+    const QDir directory(folder);
+
+    int existing = 0;
+    for (const QString& name : names) {
+        existing += QFileInfo::exists(directory.filePath(name)) ? 1 : 0;
+    }
+    // Asked once, for all of them: a question per file is twenty questions
+    // nobody reads past the second.
+    if (existing > 0) {
+        const QString text =
+            existing == 1
+                ? tr("1 of the %1 files already exists in %2 and would be replaced.")
+                      .arg(QLocale().toString(names.size()), folder)
+                : tr("%1 of the %2 files already exist in %3 and would be replaced.")
+                      .arg(QLocale().toString(existing), QLocale().toString(names.size()), folder);
+        if (QMessageBox::question(&m_parent,
+                                  tr("Replace files?"),
+                                  text,
+                                  QMessageBox::Yes | QMessageBox::No,
+                                  QMessageBox::No) != QMessageBox::Yes) {
+            return;
+        }
+    }
+
+    // Every model must still be there, or the files would not be the results
+    // that were counted.
+    if (guard.isNull() || models.isEmpty() ||
+        std::ranges::any_of(
+            models, [](const QPointer<ResultTableModel>& model) { return model.isNull(); })) {
+        QMessageBox::warning(&m_parent,
+                             tr("Export failed"),
+                             tr("The results changed while you were choosing. Nothing was "
+                                "written."));
+        return;
+    }
+
+    // One file at a time, each through the ordinary export: QSaveFile and
+    // owner-only, every one. A failure stops there and keeps what was already
+    // written -- those files are complete, and deleting them would take away
+    // work that succeeded.
+    quint64 rows = 0;
+    int written = 0;
+    for (qsizetype index = 0; index < results.size(); ++index) {
+        const ScriptTab::KeptResult& result = results.at(index);
+        const QString path = directory.filePath(names.at(index));
+        const ExportOutcome outcome = ui::exportResult(*models.at(index), path, options);
+        if (!outcome.ok) {
+            QString done = tr("No file was written.");
+            if (written == 1) {
+                done = tr("1 file was written before it, to %1.").arg(folder);
+            } else if (written > 1) {
+                done = tr("%1 files were written before it, to %2.")
+                           .arg(QLocale().toString(written), folder);
+            }
+            QMessageBox::warning(
+                &m_parent,
+                tr("Export stopped"),
+                tr("The result from line %1 (statement %2) was not written to %3.\n\n%4\n\n%5")
+                    .arg(QLocale().toString(result.line),
+                         QLocale().toString(result.ordinal),
+                         path,
+                         outcome.error,
+                         done));
+            return;
+        }
+        rows += outcome.rows;
+        ++written;
+    }
+
+    const QString rowsText =
+        rows == 1 ? tr("1 row")
+                  : tr("%1 rows").arg(QLocale().toString(static_cast<qulonglong>(rows)));
+    m_statusBar.showMessage(
+        written == 1
+            ? tr("Wrote 1 result (%1) to %2").arg(rowsText, folder)
+            : tr("Wrote %1 results (%2) to %3").arg(QLocale().toString(written), rowsText, folder),
+        8000);
 }
 
 void DataActions::exportWholeTable(TableTab& tab,

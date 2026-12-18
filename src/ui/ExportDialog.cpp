@@ -44,15 +44,10 @@ QString withExtension(const QString& path, const char* extension) {
 ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     : QDialog(parent),
       m_subject(std::move(subject)) {
-    setWindowTitle(tr("Export result"));
+    setWindowTitle(m_subject.batch ? tr("Export all results") : tr("Export result"));
 
     m_format = new QComboBox(this);
-    m_format->addItem(tr("CSV"), QVariant::fromValue(static_cast<int>(db::ExportFormat::Csv)));
-    m_format->addItem(tr("JSON"), QVariant::fromValue(static_cast<int>(db::ExportFormat::Json)));
-    m_format->addItem(tr("SQL INSERT statements"),
-                      QVariant::fromValue(static_cast<int>(db::ExportFormat::SqlInsert)));
-    m_format->addItem(tr("Pretty (text table)"),
-                      QVariant::fromValue(static_cast<int>(db::ExportFormat::Pretty)));
+    addFormats();
 
     m_delimiter = new QComboBox(this);
     m_delimiter->addItem(tr("Comma  ,"), QStringLiteral(","));
@@ -92,7 +87,9 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_path = new QLineEdit(this);
     const QString base =
         m_subject.baseName.isEmpty() ? QStringLiteral("result") : m_subject.baseName;
-    m_path->setText(QDir(suggestedDirectory()).filePath(base + QStringLiteral(".csv")));
+    m_path->setText(m_subject.batch
+                        ? suggestedDirectory()
+                        : QDir(suggestedDirectory()).filePath(base + QStringLiteral(".csv")));
 
     auto* browse = new QPushButton(tr("Browse…"), this);
     browse->setAutoDefault(false);
@@ -118,7 +115,10 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_form->addRow(tr("Separator"), m_delimiter);
     m_form->addRow(tr("Table"), m_table);
     m_form->addRow(QString(), m_header);
-    m_form->addRow(tr("File"), pathRow);
+    m_form->addRow(m_subject.batch ? tr("Folder") : tr("File"), pathRow);
+    // Rows and columns are one result's; a batch writes each result whole.
+    m_form->setRowVisible(m_rows, !m_subject.batch);
+    m_form->setRowVisible(m_columns, !m_subject.batch);
 
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     QPushButton* run = m_buttons->button(QDialogButtonBox::Save);
@@ -147,6 +147,20 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     resize(520, sizeHint().height());
 }
 
+void ExportDialog::addFormats() {
+    // One list for one result and for several, so a format added here is
+    // offered by both. SQL INSERT is the exception: its statements name one
+    // table, and no one name fits every result of a batch.
+    m_format->addItem(tr("CSV"), QVariant::fromValue(static_cast<int>(db::ExportFormat::Csv)));
+    m_format->addItem(tr("JSON"), QVariant::fromValue(static_cast<int>(db::ExportFormat::Json)));
+    if (!m_subject.batch) {
+        m_format->addItem(tr("SQL INSERT statements"),
+                          QVariant::fromValue(static_cast<int>(db::ExportFormat::SqlInsert)));
+    }
+    m_format->addItem(tr("Pretty (text table)"),
+                      QVariant::fromValue(static_cast<int>(db::ExportFormat::Pretty)));
+}
+
 db::ExportFormat ExportDialog::currentFormat() const {
     return static_cast<db::ExportFormat>(m_format->currentData().toInt());
 }
@@ -157,7 +171,9 @@ void ExportDialog::formatChanged() {
     m_form->setRowVisible(m_header, format == db::ExportFormat::Csv);
     m_form->setRowVisible(m_table, format == db::ExportFormat::SqlInsert);
 
-    m_path->setText(withExtension(m_path->text(), db::fileExtension(format)));
+    if (!m_subject.batch) {
+        m_path->setText(withExtension(m_path->text(), db::fileExtension(format)));
+    }
     validate();
 }
 
@@ -165,6 +181,11 @@ void ExportDialog::validate() {
     // Everything the user should know before choosing, in one place. Saying
     // "only 500 rows were written" afterwards is not a warning, it is a report
     // of something that already went wrong.
+    if (m_subject.batch) {
+        m_summary->setText(batchNotes(*m_subject.batch).join(QLatin1Char(' ')));
+        m_buttons->button(QDialogButtonBox::Save)->setEnabled(!m_path->text().trimmed().isEmpty());
+        return;
+    }
     QStringList notes;
     const bool whole = m_rows->currentData().toBool();
     if (whole) {
@@ -221,7 +242,50 @@ void ExportDialog::validate() {
     m_buttons->button(QDialogButtonBox::Save)->setEnabled(ready);
 }
 
+QStringList ExportDialog::batchNotes(const ExportBatch& batch) const {
+    const QLocale locale;
+    QStringList notes;
+    const QString example =
+        QStringLiteral("%1-line-N.%2")
+            .arg(m_subject.baseName, QString::fromLatin1(db::fileExtension(currentFormat())));
+    notes.append(batch.results == 1
+                     ? tr("1 result will be written, named like %1.").arg(example)
+                     : tr("%1 results will be written, one file each, named like %2.")
+                           .arg(locale.toString(batch.results), example));
+    if (batch.cut > 0) {
+        notes.append(batch.cut == 1 ? tr("1 of them was cut to its first rows by the run, so "
+                                         "its file holds only those.")
+                                    : tr("%1 of them were cut to their first rows by the run, "
+                                         "so their files hold only those.")
+                                          .arg(locale.toString(batch.cut)));
+    }
+    if (batch.notKept == 1) {
+        notes.append(tr("The run produced 1 more that is not written: only the newest %1 "
+                        "results are kept.")
+                         .arg(locale.toString(batch.results)));
+    } else if (batch.notKept > 1) {
+        notes.append(tr("The run produced %1 more that are not written: only the newest %2 "
+                        "results are kept.")
+                         .arg(locale.toString(batch.notKept), locale.toString(batch.results)));
+    }
+    if (currentFormat() == db::ExportFormat::Pretty) {
+        notes.append(tr("Pretty is for reading: NULL is written as <null>, and the file is not "
+                        "meant to be imported back."));
+    }
+    notes.append(tr("A file of the same name is replaced only if you agree to it."));
+    notes.append(tr("Each file is created readable by you only."));
+    return notes;
+}
+
 void ExportDialog::browse() {
+    if (m_subject.batch) {
+        const QString chosen =
+            QFileDialog::getExistingDirectory(this, tr("Export all results"), m_path->text());
+        if (!chosen.isEmpty()) {
+            m_path->setText(chosen);
+        }
+        return;
+    }
     const db::ExportFormat format = currentFormat();
     const QString filter = tr("%1 files (*.%2);;All files (*)")
                                .arg(QString::fromLatin1(db::toString(format)),

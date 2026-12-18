@@ -12,10 +12,14 @@
 // panel can be shown results without one, and that is how they arrive here.
 
 #include <QApplication>
+#include <QComboBox>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -26,10 +30,12 @@
 #include <functional>
 #include <memory>
 
+#include "app/CommandRegistry.h"
 #include "db/api/ScriptRun.h"
 #include "support/TestSupport.h"
 #include "ui/DataActions.h"
 #include "ui/ExportDialog.h"
+#include "ui/MainWindow.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/ScriptTab.h"
@@ -109,6 +115,27 @@ void whenShown(QObject* context, std::function<void(T&)> then) {
     timer->start();
 }
 
+/// Answers the next message box with `button`, keeping what it said.
+void answerNextMessageBox(QObject* context, QMessageBox::StandardButton button, QString* text) {
+    whenShown<QMessageBox>(context, [button, text](QMessageBox& box) {
+        *text = box.text();
+        box.button(button)->click();
+    });
+}
+
+QStringList formatsOffered(const ui::ExportDialog& dialog) {
+    for (const QComboBox* box : dialog.findChildren<QComboBox*>()) {
+        if (box->findText(QStringLiteral("CSV")) >= 0) {
+            QStringList names;
+            for (int index = 0; index < box->count(); ++index) {
+                names.append(box->itemText(index));
+            }
+            return names;
+        }
+    }
+    return {};
+}
+
 /// The window a DataActions reports to, without a MainWindow around it.
 struct Surface {
     QWidget window;
@@ -129,12 +156,22 @@ private slots:
     void aScriptResultIsNamedForItsLineAndSaysItWasCut();
     void theRightClickMenuOffersExport();
 
+    void exportAllWritesOneOwnerOnlyFilePerResult();
+    void exportAllAsksOnceBeforeReplacingAndNoWritesNothing();
+    void exportAllAsksOnceBeforeReplacingAndYesReplaces();
+    void aFailurePartwayKeepsTheFilesWrittenBeforeIt();
+    void exportAllIsEnabledOnlyForAScriptWithResults();
+
 private:
     std::unique_ptr<QTemporaryDir> m_directory;
     std::unique_ptr<test::IsolatedHome> m_home;
     QString m_script;
 
     [[nodiscard]] ui::ScriptTab* addScriptTab(Surface& surface) const;
+    /// A tab holding three results: lines 3 and 7, and a second one on 7.
+    [[nodiscard]] ui::ScriptTab* addThreeResults(Surface& surface) const;
+    /// Runs Export all results into `folder`, answering the dialog in CSV.
+    static void exportAllTo(Surface& surface, const QString& folder, QString* notes = nullptr);
 };
 
 void TestScriptExport::init() {
@@ -244,7 +281,9 @@ void TestScriptExport::theRightClickMenuOffersExport() {
     QVERIFY(grid != nullptr);
 
     int requested = 0;
+    int requestedAll = 0;
     connect(tab, &ui::ScriptTab::exportRequested, this, [&requested] { ++requested; });
+    connect(tab, &ui::ScriptTab::exportAllRequested, this, [&requestedAll] { ++requestedAll; });
     QStringList titles;
     whenShown<QMenu>(&surface.window, [&](QMenu& menu) {
         for (const QAction* action : menu.actions()) {
@@ -258,6 +297,248 @@ void TestScriptExport::theRightClickMenuOffersExport() {
     emit grid->customContextMenuRequested(QPoint(5, 5));
     QCOMPARE(titles.value(0), QStringLiteral("Export result\u2026"));
     QCOMPARE(requested, 1);
+
+    // Export all sits next to it.
+    QCOMPARE(titles.value(1), QStringLiteral("Export all results\u2026"));
+    whenShown<QMenu>(&surface.window, [&](QMenu& menu) {
+        menu.actions().at(1)->trigger();
+        menu.close();
+    });
+    emit grid->customContextMenuRequested(QPoint(5, 5));
+    QCOMPARE(requestedAll, 1);
+    QCOMPARE(requested, 1);
+}
+
+ui::ScriptTab* TestScriptExport::addThreeResults(Surface& surface) const {
+    ui::ScriptTab* tab = addScriptTab(surface);
+    db::ScriptProgress progress;
+    progress.results.push_back(resultOf(3, 1, {{QStringLiteral("1"), QStringLiteral("one")}}));
+    progress.results.push_back(
+        resultOf(7,
+                 2,
+                 {{QStringLiteral("2"), QStringLiteral("two")}, {QStringLiteral("3"), QString()}},
+                 true));
+    progress.results.push_back(resultOf(7, 3, {{QStringLiteral("4"), QString()}}));
+    tab->onProgress(progress);
+    return tab;
+}
+
+void TestScriptExport::exportAllTo(Surface& surface, const QString& folder, QString* notes) {
+    whenShown<ui::ExportDialog>(&surface.window, [folder, notes](ui::ExportDialog& dialog) {
+        if (notes != nullptr) {
+            *notes = dialog.summaryText();
+        }
+        dialog.setFormat(db::ExportFormat::Csv);
+        dialog.setFilePath(folder);
+        dialog.accept();
+    });
+    surface.actions.exportAllResults();
+}
+
+void TestScriptExport::exportAllWritesOneOwnerOnlyFilePerResult() {
+    if (::geteuid() == 0) {
+        QSKIP("running as root, where file permissions do not restrain anything");
+    }
+    Surface surface;
+    ui::ScriptTab* tab = addScriptTab(surface);
+    db::ScriptProgress progress;
+    progress.results.push_back(resultOf(3, 1, {{QStringLiteral("1"), QStringLiteral("one")}}));
+    progress.results.push_back(
+        resultOf(7,
+                 2,
+                 {{QStringLiteral("2"), QStringLiteral("two")}, {QStringLiteral("3"), QString()}},
+                 true));
+    progress.results.push_back(resultOf(7, 3, {{QStringLiteral("4"), QString()}}));
+    // Four more finished in the run and were dropped before this report.
+    progress.resultsNotKept = 4;
+    tab->onProgress(progress);
+    QCOMPARE(tab->resultsNotKept(), 4);
+
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    QString notes;
+    QStringList formats;
+    QString title;
+    bool columnsShown = true;
+    whenShown<ui::ExportDialog>(&surface.window, [&](ui::ExportDialog& dialog) {
+        notes = dialog.summaryText();
+        formats = formatsOffered(dialog);
+        title = dialog.windowTitle();
+        columnsShown = dialog.findChild<QListWidget*>()->isVisibleTo(&dialog);
+        dialog.setFilePath(folder.path());
+        dialog.accept();
+    });
+    surface.actions.exportAllResults();
+
+    QCOMPARE(title, QStringLiteral("Export all results"));
+    // One table name cannot fit every result, so there are no INSERTs.
+    QVERIFY2(!formats.isEmpty() && !formats.contains(QStringLiteral("SQL INSERT statements")),
+             qPrintable(formats.join(QLatin1Char(','))));
+    QVERIFY(formats.contains(QStringLiteral("JSON")));
+    // Every format the single export offers but SQL INSERT, the pretty one included.
+    QVERIFY(formats.contains(QStringLiteral("Pretty (text table)")));
+    QVERIFY(!columnsShown);
+    QVERIFY2(notes.contains(QStringLiteral("3 results will be written")), qPrintable(notes));
+    QVERIFY2(notes.contains(QStringLiteral("1 of them was cut to its first rows")),
+             qPrintable(notes));
+    QVERIFY2(notes.contains(QStringLiteral("4 more that are not written")), qPrintable(notes));
+
+    const QDir directory(folder.path());
+    QCOMPARE(directory.entryList(QDir::Files, QDir::Name),
+             QStringList({QStringLiteral("report.v2-line-3.csv"),
+                          QStringLiteral("report.v2-line-7-statement-2.csv"),
+                          QStringLiteral("report.v2-line-7-statement-3.csv")}));
+    QCOMPARE(contentsOf(directory.filePath(QStringLiteral("report.v2-line-3.csv"))),
+             QStringLiteral("id,name\n1,one\n"));
+    QCOMPARE(contentsOf(directory.filePath(QStringLiteral("report.v2-line-7-statement-2.csv"))),
+             QStringLiteral("id,name\n2,two\n3,\n"));
+    QCOMPARE(contentsOf(directory.filePath(QStringLiteral("report.v2-line-7-statement-3.csv"))),
+             QStringLiteral("id,name\n4,\n"));
+    for (const QString& name : directory.entryList(QDir::Files)) {
+        QVERIFY2(isOwnerOnly(directory.filePath(name)), qPrintable(name));
+    }
+    QCOMPARE(surface.status->currentMessage(),
+             QStringLiteral("Wrote 3 results (4 rows) to %1").arg(folder.path()));
+
+    // JSON names the files for JSON.
+    QTemporaryDir json;
+    QVERIFY(json.isValid());
+    whenShown<ui::ExportDialog>(&surface.window, [&](ui::ExportDialog& dialog) {
+        dialog.setFormat(db::ExportFormat::Json);
+        dialog.setFilePath(json.path());
+        dialog.accept();
+    });
+    surface.actions.exportAllResults();
+    QCOMPARE(QDir(json.path()).entryList(QDir::Files, QDir::Name).value(0),
+             QStringLiteral("report.v2-line-3.json"));
+}
+
+void TestScriptExport::exportAllAsksOnceBeforeReplacingAndNoWritesNothing() {
+    Surface surface;
+    static_cast<void>(addThreeResults(surface));
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QDir directory(folder.path());
+    const QString old = directory.filePath(QStringLiteral("report.v2-line-3.csv"));
+    {
+        QFile file(old);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("old\n") > 0);
+    }
+
+    QString asked;
+    answerNextMessageBox(&surface.window, QMessageBox::No, &asked);
+    exportAllTo(surface, folder.path());
+
+    QVERIFY2(asked.contains(QStringLiteral("1 of the 3 files already exists")), qPrintable(asked));
+    QCOMPARE(contentsOf(old), QStringLiteral("old\n"));
+    // No writes nothing: not the file that exists, and not the others either.
+    QCOMPARE(directory.entryList(QDir::Files), QStringList{QStringLiteral("report.v2-line-3.csv")});
+    QVERIFY(surface.status->currentMessage().isEmpty());
+}
+
+void TestScriptExport::exportAllAsksOnceBeforeReplacingAndYesReplaces() {
+    if (::geteuid() == 0) {
+        QSKIP("running as root, where file permissions do not restrain anything");
+    }
+    Surface surface;
+    static_cast<void>(addThreeResults(surface));
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QDir directory(folder.path());
+    for (const QString& name : {QStringLiteral("report.v2-line-3.csv"),
+                                QStringLiteral("report.v2-line-7-statement-3.csv")}) {
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("old\n") > 0);
+        // Readable by everyone, as an old file may well be. Replacing it must
+        // not keep that.
+        QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                    QFileDevice::ReadGroup | QFileDevice::ReadOther));
+    }
+
+    int asked = 0;
+    QString text;
+    whenShown<QMessageBox>(&surface.window, [&](QMessageBox& box) {
+        ++asked;
+        text = box.text();
+        box.button(QMessageBox::Yes)->click();
+    });
+    exportAllTo(surface, folder.path());
+
+    QCOMPARE(asked, 1);
+    QVERIFY2(text.contains(QStringLiteral("2 of the 3 files already exist")), qPrintable(text));
+    QCOMPARE(directory.entryList(QDir::Files).size(), 3);
+    QCOMPARE(contentsOf(directory.filePath(QStringLiteral("report.v2-line-3.csv"))),
+             QStringLiteral("id,name\n1,one\n"));
+    for (const QString& name : directory.entryList(QDir::Files)) {
+        QVERIFY2(isOwnerOnly(directory.filePath(name)), qPrintable(name));
+    }
+    QVERIFY(surface.status->currentMessage().startsWith(QStringLiteral("Wrote 3 results")));
+}
+
+void TestScriptExport::aFailurePartwayKeepsTheFilesWrittenBeforeIt() {
+    Surface surface;
+    static_cast<void>(addThreeResults(surface));
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QDir directory(folder.path());
+    // A folder where the second file should go: QSaveFile refuses to write
+    // over a directory, which is a failure no permission bit can fake away
+    // when the tests run as root.
+    QVERIFY(directory.mkdir(QStringLiteral("report.v2-line-7-statement-2.csv")));
+
+    QString asked;
+    QString reported;
+    whenShown<QMessageBox>(&surface.window, [&](QMessageBox& question) {
+        asked = question.text();
+        question.button(QMessageBox::Yes)->click();
+        answerNextMessageBox(&surface.window, QMessageBox::Ok, &reported);
+    });
+    exportAllTo(surface, folder.path());
+
+    QVERIFY2(asked.contains(QStringLiteral("1 of the 3 files")), qPrintable(asked));
+    QVERIFY2(reported.contains(QStringLiteral("line 7 (statement 2)")), qPrintable(reported));
+    QVERIFY2(reported.contains(QStringLiteral("1 file was written before it")),
+             qPrintable(reported));
+    // The first stays, whole; the third was never started.
+    QCOMPARE(contentsOf(directory.filePath(QStringLiteral("report.v2-line-3.csv"))),
+             QStringLiteral("id,name\n1,one\n"));
+    QVERIFY(
+        !QFileInfo::exists(directory.filePath(QStringLiteral("report.v2-line-7-statement-3.csv"))));
+    QVERIFY(!surface.status->currentMessage().startsWith(QStringLiteral("Wrote")));
+}
+
+void TestScriptExport::exportAllIsEnabledOnlyForAScriptWithResults() {
+    ui::MainWindow window;
+    const QString id = QStringLiteral("data.exportAll");
+    const app::Command* command = window.commands().find(id);
+    QVERIFY(command != nullptr);
+    QCOMPARE(command->defaultShortcut, QStringLiteral("Ctrl+Alt+E"));
+    QVERIFY(!window.commands().isEnabled(id));
+
+    auto* tabs = window.findChild<QTabWidget*>();
+    QVERIFY(tabs != nullptr);
+    auto* script = new ui::ScriptTab(
+        nullptr,
+        m_script,
+        [](const db::ConnectionConfig&, QObject*, const std::function<void(const QString&)>&) {},
+        tabs);
+    tabs->setCurrentIndex(tabs->addTab(script, QStringLiteral("report.v2.sql")));
+    // A script with no results yet has nothing to export.
+    QVERIFY(!window.commands().isEnabled(id));
+
+    db::ScriptProgress progress;
+    progress.results.push_back(resultOf(3, 1, {{QStringLiteral("1"), QStringLiteral("one")}}));
+    script->onProgress(progress);
+    QVERIFY(window.commands().isEnabled(id));
+    QVERIFY(window.commands().isEnabled(QStringLiteral("data.export")));
+
+    // A console holds one result; there is no "all" to export there.
+    window.addQueryTab(nullptr);
+    QVERIFY(qobject_cast<ui::ScriptTab*>(tabs->currentWidget()) == nullptr);
+    QVERIFY(!window.commands().isEnabled(id));
+    QVERIFY(!window.commands().invoke(id));
 }
 
 QTEST_MAIN(TestScriptExport)
