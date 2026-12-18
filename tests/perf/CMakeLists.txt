@@ -38,3 +38,8 @@ bazashi_add_test(NAME tst_importbudgets LABEL perf
     SOURCES tst_importbudgets.cpp ../integration/PgTestFixture.cpp
     LIBS bazashi_app bazashi_db bazashi_core)
 target_include_directories(tst_importbudgets PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../integration")
+
+bazashi_add_test(NAME tst_resultscroll LABEL perf
+    SOURCES tst_resultscroll.cpp
+    LIBS bazashi_ui bazashi_db bazashi_core)
+set_property(TEST tst_resultscroll APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
