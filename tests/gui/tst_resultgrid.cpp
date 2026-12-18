@@ -32,9 +32,11 @@
 
 #include <memory>
 
+#include "app/ColumnFacts.h"
 #include "db/api/ResultChunk.h"
 #include "support/TestSupport.h"
 #include "ui/ExportRunner.h"
+#include "ui/GridHeader.h"
 #include "ui/ResultCellDelegate.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -226,6 +228,7 @@ private slots:
     void aShortColumnIsStillWideEnoughToRead();
     void aFittedColumnHasRoomBeyondItsContents();
     void anotherPageKeepsTheColumnWidths();
+    void headerFactsArePaintedFromTheModelsRoles();
 
     void aLongValueIsPaintedCutDownButReadInFull();
     void aShortValueIsPaintedWhole();
@@ -469,6 +472,69 @@ void TestResultGrid::anotherPageKeepsTheColumnWidths() {
     QCOMPARE(grid->columnWidth(0), fitted);
     QVERIFY(grid->columnWidth(1) != dragged);
     QCOMPARE(grid->columnWidth(1), dragged - 137);
+}
+
+void TestResultGrid::headerFactsArePaintedFromTheModelsRoles() {
+    auto* grid = new ResultGrid(&m_parent);
+    auto* model = new ResultTableModel(grid);
+    grid->setModel(model);
+    grid->resize(1200, 300);
+    model->beginResult(pageColumns());
+    deliver(*grid, *model);
+
+    // Nothing known: the header is exactly what it was.
+    QVERIFY(!model->headerData(0, Qt::Horizontal, ResultTableModel::kColumnTypeRole).isValid());
+    QVERIFY(!model->headerData(0, Qt::Horizontal, Qt::ToolTipRole).isValid());
+    const int plainHint = grid->columnHeader()->sectionSizeHint(1);
+
+    app::ColumnFacts id;
+    id.type = QStringLiteral("bigint");
+    id.key.primary = true;
+    app::ColumnFacts label;
+    label.type = QStringLiteral("timestamp with time zone");
+    label.key.references.append(QStringLiteral("app.<b>x</b>(id)"));
+
+    // Facts for some other result's columns are refused, not misapplied.
+    model->setColumnFacts({id});
+    QVERIFY(model->columnFacts().isEmpty());
+
+    model->setColumnFacts({id, label});
+    QCOMPARE(model->headerData(0, Qt::Horizontal, ResultTableModel::kColumnTypeRole).toString(),
+             QStringLiteral("bigint"));
+    QCOMPARE(model->headerData(0, Qt::Horizontal, ResultTableModel::kColumnKeyRole).toInt(),
+             static_cast<int>(app::KeyMark::Primary));
+    QCOMPARE(model->headerData(1, Qt::Horizontal, ResultTableModel::kColumnKeyRole).toInt(),
+             static_cast<int>(app::KeyMark::Foreign));
+    // A name from the server is escaped before it reaches a tooltip.
+    const QString tooltip = model->headerData(1, Qt::Horizontal, Qt::ToolTipRole).toString();
+    QVERIFY2(!tooltip.contains(QStringLiteral("<b>")), qPrintable(tooltip));
+    QVERIFY2(tooltip.contains(QStringLiteral("foreign key")), qPrintable(tooltip));
+    // The display role stays the bare name, for copies and exports.
+    QCOMPARE(model->headerData(1, Qt::Horizontal, Qt::DisplayRole).toString(),
+             QStringLiteral("label"));
+
+    // The type makes the header want more room -- not more height -- and a
+    // column the fit sized grows to give it, within the cap.
+    QVERIFY(grid->columnHeader()->sectionSizeHint(1) > plainHint);
+    QVERIFY(grid->columnWidth(1) >=
+            std::min(grid->columnHeader()->sectionSizeHint(1), ResultGrid::kMaxFittedColumnWidth));
+
+    // Painting a labelled header is the header's own work; it must not throw
+    // the sort and filter marks away.
+    grid->columnHeader()->setSortedColumn(0, db::SortDirection::Descending);
+    QVERIFY(grid->columnHeader()->marksFor(0).sorted);
+    QVERIFY(!paint(*grid).isNull());
+
+    // Another page clears the facts with the result; whoever sets them again
+    // does not undo a width the user dragged.
+    const int dragged = grid->columnWidth(0) + 41;
+    grid->setColumnWidth(0, dragged);
+    model->clear();
+    model->beginResult(pageColumns());
+    QVERIFY(model->columnFacts().isEmpty());
+    deliver(*grid, *model);
+    model->setColumnFacts({id, label});
+    QCOMPARE(grid->columnWidth(0), dragged);
 }
 
 QTEST_MAIN(TestResultGrid)

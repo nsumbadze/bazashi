@@ -17,11 +17,15 @@
 #include <QToolButton>
 
 #include "../integration/PgTestFixture.h"
+#include "app/ColumnFacts.h"
 #include "app/Connection.h"
 #include "app/SafetyPolicy.h"
 #include "core/Error.h"
 #include "support/TestSupport.h"
+#include "ui/ExportRunner.h"
+#include "ui/GridHeader.h"
 #include "ui/MainWindow.h"
+#include "ui/PlainText.h"
 #include "ui/PlanView.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultGrid.h"
@@ -51,6 +55,7 @@ private slots:
     void explainShowsAPlanInsteadOfTheGrid();
     void explainAnalyzeOnAWriteAsksFirst();
     void aStatementThatRanIsRememberedAndFormattable();
+    void eachResultHeaderShowsItsTypeAndKeys();
 
 private:
     [[nodiscard]] app::Connection* openConnection(ui::MainWindow& window,
@@ -657,6 +662,140 @@ void TestVerticalPath::aStatementThatRanIsRememberedAndFormattable() {
     const QList<app::HistoryEntry> history = window.workspace().history();
     QVERIFY2(!history.isEmpty(), "the window records what the tab reports");
     QVERIFY(history.first().statement.contains(QStringLiteral("app.customer")));
+}
+
+void TestVerticalPath::eachResultHeaderShowsItsTypeAndKeys() {
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    const auto runAndWait = [&](const QString& sql) {
+        tab->setText(sql);
+        tab->run();
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    };
+    // The setup goes straight to the connection: through the tab, a DROP
+    // would stop to ask, which is the tab doing its job.
+    QSignalSpy setupFinished(connection, &app::Connection::resultFinished);
+    const auto setUp = [&](const QString& sql) {
+        core::QuerySourceSpan span;
+        span.submittedText = sql;
+        span.editorLengthUtf16 = static_cast<int>(sql.size());
+        const quint64 id = connection->execute(sql, span);
+        const int at = test::waitForResult(setupFinished, id);
+        return at >= 0 && !setupFinished.at(at).at(1).value<db::CommandSummary>().error.isError();
+    };
+    QVERIFY(setUp(QStringLiteral("DROP TABLE IF EXISTS app.header_facts, app.header_parent")));
+    QVERIFY(setUp(QStringLiteral("CREATE TABLE app.header_parent (id int PRIMARY KEY)")));
+    QVERIFY(setUp(QStringLiteral("INSERT INTO app.header_parent VALUES (1)")));
+    QVERIFY(setUp(QStringLiteral("CREATE TABLE app.header_facts ("
+                                 "  id bigint PRIMARY KEY,"
+                                 "  parent_id int REFERENCES app.header_parent(id),"
+                                 "  code text UNIQUE,"
+                                 "  note varchar(32))")));
+    // More than a page, so the second page can be shown to ask nothing.
+    QVERIFY(setUp(QStringLiteral("INSERT INTO app.header_facts "
+                                 "SELECT g, 1, 'c' || g, 'n' FROM generate_series(1, 600) AS g")));
+
+    const int queriesBefore = connection->columnFactQueryCount();
+    runAndWait(QStringLiteral("SELECT t.*, 1 + 1 AS two FROM app.header_facts t ORDER BY t.id"));
+    ui::ResultTableModel* model = tab->resultModel();
+    QCOMPARE(model->columnCount(), 5);
+    QCOMPARE(model->rowCount(), 500);
+
+    // The rows are there before the catalog has answered; the headers fill in
+    // when it does.
+    const auto header = [model](int column, int role) {
+        return model->headerData(column, Qt::Horizontal, role);
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(header(1, ui::ResultTableModel::kColumnKeyRole).toInt() ==
+                                     static_cast<int>(app::KeyMark::Foreign) &&
+                                 header(4, ui::ResultTableModel::kColumnTypeRole).isValid(),
+                             20000);
+    // One query for the types, one for the keys of the one table.
+    QCOMPARE(connection->columnFactQueryCount(), queriesBefore + 2);
+
+    const QStringList types{QStringLiteral("bigint"),
+                            QStringLiteral("integer"),
+                            QStringLiteral("text"),
+                            QStringLiteral("character varying(32)"),
+                            QStringLiteral("integer")};
+    const QList<app::KeyMark> keys{app::KeyMark::Primary,
+                                   app::KeyMark::Foreign,
+                                   app::KeyMark::Unique,
+                                   app::KeyMark::None,
+                                   // The computed column belongs to no table.
+                                   app::KeyMark::None};
+    for (int column = 0; column < 5; ++column) {
+        QCOMPARE(header(column, ui::ResultTableModel::kColumnTypeRole).toString(),
+                 types.at(column));
+        QCOMPARE(header(column, ui::ResultTableModel::kColumnKeyRole).toInt(),
+                 static_cast<int>(keys.at(column)));
+    }
+    // The name stays the name: the type is a header role of its own.
+    QCOMPARE(header(3, Qt::DisplayRole).toString(), QStringLiteral("note"));
+
+    QCOMPARE(header(0, Qt::ToolTipRole).toString(),
+             ui::escapeForTooltip(QStringLiteral("bigint \u00b7 primary key")));
+    QCOMPARE(header(1, Qt::ToolTipRole).toString(),
+             ui::escapeForTooltip(
+                 QStringLiteral("integer \u00b7 foreign key \u2192 app.header_parent(id)")));
+    QCOMPARE(header(2, Qt::ToolTipRole).toString(),
+             ui::escapeForTooltip(QStringLiteral("text \u00b7 unique")));
+    QCOMPARE(header(4, Qt::ToolTipRole).toString(), QStringLiteral("integer"));
+
+    // Every column is at least as wide as its header -- name, mark and type --
+    // asks for, short of the cap, whichever of the fit and the catalog won.
+    ui::ResultGrid* grid = nullptr;
+    for (ui::ResultGrid* candidate : tab->findChildren<ui::ResultGrid*>()) {
+        if (candidate->model() == model) {
+            grid = candidate;
+        }
+    }
+    QVERIFY(grid != nullptr);
+    for (int column = 0; column < 5; ++column) {
+        QVERIFY2(grid->columnWidth(column) >=
+                     std::min(grid->columnHeader()->sectionSizeHint(column),
+                              ui::ResultGrid::kMaxFittedColumnWidth),
+                 qPrintable(QStringLiteral("column %1 is %2 px, its header wants %3")
+                                .arg(column)
+                                .arg(grid->columnWidth(column))
+                                .arg(grid->columnHeader()->sectionSizeHint(column))));
+    }
+
+    // An export writes the names and nothing else.
+    db::ExportOptions options;
+    options.format = db::ExportFormat::Csv;
+    const ui::TextExport exported = ui::exportResultToText(*model, options);
+    QVERIFY2(exported.ok, qPrintable(exported.error));
+    QCOMPARE(exported.text.section(QLatin1Char('\n'), 0, 0).trimmed(),
+             QStringLiteral("id,parent_id,code,note,two"));
+
+    // Another page of the same result asks the catalog nothing, and keeps its
+    // headers.
+    auto* pager = tab->findChild<QWidget*>(QStringLiteral("browseHeader"));
+    QVERIFY(pager != nullptr);
+    QToolButton* next = nullptr;
+    for (QToolButton* button : pager->findChildren<QToolButton*>()) {
+        if (button->toolTip() == QStringLiteral("Next page")) {
+            next = button;
+        }
+    }
+    QVERIFY(next != nullptr && next->isEnabled());
+    const int queriesAfterFirstPage = connection->columnFactQueryCount();
+    next->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(model->rowCount(), 100);
+    QCOMPARE(model->index(0, 0).data().toString(), QStringLiteral("501"));
+    QCOMPARE(connection->columnFactQueryCount(), queriesAfterFirstPage);
+    QCOMPARE(header(0, ui::ResultTableModel::kColumnTypeRole).toString(), QStringLiteral("bigint"));
+    QCOMPARE(header(1, ui::ResultTableModel::kColumnKeyRole).toInt(),
+             static_cast<int>(app::KeyMark::Foreign));
+
+    QVERIFY(setUp(QStringLiteral("DROP TABLE app.header_facts, app.header_parent")));
 }
 
 int main(int argc, char** argv) {

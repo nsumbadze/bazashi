@@ -27,12 +27,14 @@
 #include <QTreeView>
 
 #include "../integration/PgTestFixture.h"
+#include "app/ColumnFacts.h"
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
 #include "support/TestSupport.h"
 #include "ui/ColumnMenu.h"
 #include "ui/ExportRunner.h"
 #include "ui/MainWindow.h"
+#include "ui/PlainText.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SchemaTreeModel.h"
@@ -77,6 +79,7 @@ private slots:
     void tabsSayWhichDatabaseTheyRunAgainst();
     void aTablesMenuOffersStructureAndImportOnly();
     void doubleClickingATableInTheSidebarBrowsesIt();
+    void aBrowseHeaderShowsTypesAndKeysFromItsOwnTable();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
@@ -1140,6 +1143,92 @@ void TestBrowse::aReadOnlyConnectionIsNotEditable() {
     QVERIFY(grid != nullptr);
     QVERIFY2(!grid->model()->flags(grid->model()->index(0, 1)).testFlag(Qt::ItemIsEditable),
              "a read-only connection offered an editable cell");
+}
+
+void TestBrowse::aBrowseHeaderShowsTypesAndKeysFromItsOwnTable() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.browse_header"));
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.browse_header_parent"));
+    QVERIFY(!run(*connection,
+                 QStringLiteral("CREATE TABLE app.browse_header_parent (id int PRIMARY KEY)"))
+                 .error.isError());
+    QVERIFY(!run(*connection,
+                 QStringLiteral("CREATE TABLE app.browse_header ("
+                                "  id bigint PRIMARY KEY,"
+                                "  parent_id int REFERENCES app.browse_header_parent(id),"
+                                "  code text UNIQUE,"
+                                "  seen timestamptz)"))
+                 .error.isError());
+
+    const int queriesBefore = connection->columnFactQueryCount();
+    ui::TableTab* tab =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("browse_header"));
+    QVERIFY(tab != nullptr);
+    QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
+    QVERIFY(settle(tab, refreshed, 1));
+
+    ui::ResultTableModel* model = tab->resultModel();
+    const auto header = [model](int column, int role) {
+        return model->headerData(column, Qt::Horizontal, role);
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(header(1, ui::ResultTableModel::kColumnKeyRole).toInt() ==
+                                     static_cast<int>(app::KeyMark::Foreign) &&
+                                 header(0, ui::ResultTableModel::kColumnTypeRole).isValid(),
+                             20000);
+
+    QCOMPARE(header(0, ui::ResultTableModel::kColumnTypeRole).toString(), QStringLiteral("bigint"));
+    QCOMPARE(header(0, ui::ResultTableModel::kColumnKeyRole).toInt(),
+             static_cast<int>(app::KeyMark::Primary));
+    QCOMPARE(header(1, Qt::ToolTipRole).toString(),
+             ui::escapeForTooltip(
+                 QStringLiteral("integer \u00b7 foreign key \u2192 app.browse_header_parent(id)")));
+    QCOMPARE(header(2, ui::ResultTableModel::kColumnKeyRole).toInt(),
+             static_cast<int>(app::KeyMark::Unique));
+    QCOMPARE(header(3, ui::ResultTableModel::kColumnTypeRole).toString(),
+             QStringLiteral("timestamp with time zone"));
+    QCOMPARE(header(3, ui::ResultTableModel::kColumnKeyRole).toInt(),
+             static_cast<int>(app::KeyMark::None));
+
+    // From the column list and foreign keys the tab loads anyway: the
+    // console's catalog lookup is never asked.
+    QCOMPARE(connection->columnFactQueryCount(), queriesBefore);
+
+    // Another page is a new result with the same columns: the headers come
+    // back from what the tab already holds, and the tab asks for nothing but
+    // the page and its count -- not the columns or the foreign keys again,
+    // even for a table that has no foreign keys at all.
+    QVERIFY(!run(*connection,
+                 QStringLiteral("INSERT INTO app.browse_header_parent "
+                                "SELECT g FROM generate_series(1, 5) AS g"))
+                 .error.isError());
+    ui::TableTab* parent = window.addTableTab(
+        connection, QStringLiteral("app"), QStringLiteral("browse_header_parent"));
+    QSignalSpy parentRefreshed(parent, &ui::TableTab::refreshed);
+    QVERIFY(settle(parent, parentRefreshed, 1));
+    parent->setPageSize(2);
+    QVERIFY(settle(parent, parentRefreshed, 2));
+    ui::ResultTableModel* parentModel = parent->resultModel();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        parentModel->headerData(0, Qt::Horizontal, ui::ResultTableModel::kColumnKeyRole).toInt() ==
+            static_cast<int>(app::KeyMark::Primary),
+        20000);
+    QTest::qWait(200); // Anything still in flight from the first pages lands here.
+
+    QSignalSpy finished(connection, &app::Connection::resultFinished);
+    parent->nextPage();
+    QVERIFY(settle(parent, parentRefreshed, 3));
+    QTest::qWait(300);
+    QCOMPARE(finished.count(), 2);
+    QCOMPARE(parentModel->headerData(0, Qt::Horizontal, ui::ResultTableModel::kColumnTypeRole)
+                 .toString(),
+             QStringLiteral("integer"));
+    QCOMPARE(connection->columnFactQueryCount(), queriesBefore);
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.browse_header"));
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.browse_header_parent"));
 }
 
 int main(int argc, char** argv) {

@@ -29,6 +29,7 @@
 #include "core/sql/ResultTitle.h"
 #include "core/sql/RowWindow.h"
 #include "core/sql/Splitter.h"
+#include "ui/ColumnFactsFeed.h"
 #include "ui/PlainText.h"
 #include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
@@ -85,6 +86,8 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     m_model = new ResultTableModel(this);
     m_status = new StatusStrip(this);
     m_grid->setModel(m_model);
+    // Each column's type and keys, in its header, once the catalog answers.
+    followColumnFacts(m_model, m_connection);
 
     // Without this, right-clicking a result does nothing at all -- and export
     // would live only in the palette, which is not where anyone looks for it.
@@ -815,6 +818,7 @@ void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>&
         auto* grid = new ResultGrid(m_resultTabs);
         auto* model = new ResultTableModel(grid);
         grid->setModel(model);
+        followColumnFacts(model, m_connection);
         grid->applyTheme();
         grid->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(grid,

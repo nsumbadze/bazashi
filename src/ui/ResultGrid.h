@@ -40,7 +40,9 @@ public:
 
     /// Sizes columns to their content once, on the first chunk, and not again.
     /// Re-fitting on every chunk would make a streaming result jitter for as
-    /// long as it took to arrive.
+    /// long as it took to arrive. The header's type and key mark count as
+    /// content; when they arrive after the fit, a fitted column grows to show
+    /// them, still within kMaxFittedColumnWidth.
     void fitColumnsOnce();
 
     /// Forgets the fit and the widths kept across a reload, so the next
@@ -66,8 +68,16 @@ private:
     /// beginResult(): the header drops every section at the empty model in
     /// between, so without this a fitted or dragged width is lost.
     QList<int> m_keptWidths;
+    /// The widths fitColumnsOnce() gave, so a header that learns its type
+    /// afterwards can widen a column the fit sized -- and leave alone one the
+    /// user has dragged since.
+    QList<int> m_fittedWidths;
     QMetaObject::Connection m_aboutToReset;
     QMetaObject::Connection m_reset;
+    QMetaObject::Connection m_headerChanged;
+
+    /// The catalog answered after the fit: room for the type, within the cap.
+    void widenForHeaders(int first, int last);
 };
 
 } // namespace bazashi::ui
