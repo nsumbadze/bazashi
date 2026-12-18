@@ -838,7 +838,7 @@ quint64 Connection::requestColumns(const QString& schema, const QString& relatio
 QString Connection::previewStatement(const QString& schema, const QString& relation) {
     // LIMIT by default: double-clicking a hundred-million-row table should show
     // the shape of the data, not try to fetch all of it.
-    return QStringLiteral("SELECT *\n  FROM %1\n LIMIT 200;")
+    return QStringLiteral("SELECT *\n  FROM %1\n LIMIT 500;")
         .arg(db::pg::qualifiedName(schema, relation));
 }
 

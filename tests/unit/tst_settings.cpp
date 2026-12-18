@@ -28,6 +28,7 @@ private slots:
     void anUnrecognisedThemeFallsBackToFollowingTheSystem();
     void anUnparsableNumberFallsBackToTheDefault();
     void valuesOutOfRangeAreClamped();
+    void aBrowsePageIsNeverSmallerThanFiveHundredRows();
     void changingSomethingAnnouncesItOnceAndOnlyWhenItChanged();
     void editorPersistenceIsIndependentAndAnnouncesChanges();
     void invalidEditorPersistenceDoesNotEnableSaving();
@@ -58,7 +59,7 @@ void TestSettings::defaultsApplyToAFreshWorkspace() {
     // 0 means "use whatever the typography resolved", which is what most
     // people should be on.
     QCOMPARE(settings.fontPointSize(), 0);
-    QCOMPARE(settings.browsePageSize(), 200);
+    QCOMPARE(settings.browsePageSize(), 500);
     // Off by default: a prompt people see constantly is one they stop reading.
     QVERIFY(!settings.confirmEveryWrite());
     QVERIFY(settings.restoreTabs());
@@ -74,7 +75,8 @@ void TestSettings::everySettingSurvivesAReopen() {
         Settings settings(store);
         settings.setThemeSource(ThemeSource::Light);
         settings.setFontPointSize(13);
-        settings.setBrowsePageSize(500);
+        // Not the default, or this would pass without anything being stored.
+        settings.setBrowsePageSize(1000);
         settings.setConfirmEveryWrite(true);
         settings.setRestoreTabs(false);
         settings.setRememberSqlEditorContents(false);
@@ -87,7 +89,7 @@ void TestSettings::everySettingSurvivesAReopen() {
 
     QCOMPARE(settings.themeSource(), ThemeSource::Light);
     QCOMPARE(settings.fontPointSize(), 13);
-    QCOMPARE(settings.browsePageSize(), 500);
+    QCOMPARE(settings.browsePageSize(), 1000);
     QVERIFY(settings.confirmEveryWrite());
     // The one most likely to be got wrong: false has to survive, and a
     // "missing means true" default would quietly undo it.
@@ -117,7 +119,7 @@ void TestSettings::anUnparsableNumberFallsBackToTheDefault() {
 
     const Settings settings(store);
     QCOMPARE(settings.fontPointSize(), 0);
-    QCOMPARE(settings.browsePageSize(), 200);
+    QCOMPARE(settings.browsePageSize(), Settings::kDefaultBrowsePageSize);
 }
 
 void TestSettings::valuesOutOfRangeAreClamped() {
@@ -143,6 +145,32 @@ void TestSettings::valuesOutOfRangeAreClamped() {
              QString::number(Settings::kMinBrowsePageSize));
 }
 
+void TestSettings::aBrowsePageIsNeverSmallerThanFiveHundredRows() {
+    const QString file = path();
+    {
+        app::WorkspaceStore store;
+        QVERIFY(store.open(file).isUsable());
+        Settings settings(store);
+        QCOMPARE(settings.browsePageSize(), 500);
+
+        // Away from the default first, so that asking for 100 is a change and
+        // the value written is the one the floor produced.
+        settings.setBrowsePageSize(1000);
+        settings.setBrowsePageSize(100);
+        QCOMPARE(settings.browsePageSize(), 500);
+        QCOMPARE(store.setting(QStringLiteral("data.browsePageSize")), QStringLiteral("500"));
+
+        // What an older release wrote when someone picked 200 rows.
+        QVERIFY(store.setSetting(QStringLiteral("data.browsePageSize"), QStringLiteral("200")));
+    }
+
+    // Read back as the floor, not discarded as unreadable.
+    app::WorkspaceStore store;
+    QVERIFY(store.open(file).isUsable());
+    const Settings settings(store);
+    QCOMPARE(settings.browsePageSize(), 500);
+}
+
 void TestSettings::changingSomethingAnnouncesItOnceAndOnlyWhenItChanged() {
     app::WorkspaceStore store;
     QVERIFY(store.open(path()).isUsable());
@@ -151,12 +179,12 @@ void TestSettings::changingSomethingAnnouncesItOnceAndOnlyWhenItChanged() {
     QSignalSpy changed(&settings, &Settings::changed);
     QVERIFY(changed.isValid());
 
-    settings.setBrowsePageSize(300);
+    settings.setBrowsePageSize(1000);
     QCOMPARE(changed.count(), 1);
 
     // Setting it to what it already is is not a change, and announcing one
     // would re-theme the whole interface for nothing.
-    settings.setBrowsePageSize(300);
+    settings.setBrowsePageSize(1000);
     QCOMPARE(changed.count(), 1);
 
     // Including after clamping: 1000000 and 5000 are the same setting.
@@ -172,11 +200,11 @@ void TestSettings::anUnusableWorkspaceStillGivesWorkingSettings() {
     app::WorkspaceStore store;
     const Settings settings(store);
     QCOMPARE(settings.themeSource(), ThemeSource::System);
-    QCOMPARE(settings.browsePageSize(), 200);
+    QCOMPARE(settings.browsePageSize(), 500);
 
     Settings writable(store);
-    writable.setBrowsePageSize(400);
-    QCOMPARE(writable.browsePageSize(), 400);
+    writable.setBrowsePageSize(1000);
+    QCOMPARE(writable.browsePageSize(), 1000);
 }
 
 void TestSettings::editorPersistenceIsIndependentAndAnnouncesChanges() {
