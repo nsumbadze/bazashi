@@ -534,6 +534,26 @@ void MainWindow::registerCommands() {
                                    }
                                }});
 
+    // Next to the structure view, which has the same button. As a command of
+    // its own because copying a script should not cost opening a dialog.
+    m_commands.add(Command{.id = QStringLiteral("data.copyDdl"),
+                           .title = tr("Copy DDL"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = {},
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const app::Connection* connection = selectedConnection();
+                                   return connection != nullptr && connection->isOpen() &&
+                                          !selectedRelation().relation.isEmpty();
+                               },
+                           .invoke =
+                               [this] {
+                                   if (app::Connection* connection = selectedConnection()) {
+                                       m_data->copyDdl(*connection, selectedRelation());
+                                   }
+                               }});
+
     m_commands.add(Command{.id = QStringLiteral("data.import"),
                            .title = tr("Import CSV\u2026"),
                            .category = CommandCategory::Query,
@@ -1401,6 +1421,7 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
     if (kind == SchemaTreeModel::NodeKind::Relation) {
         addCommand(QStringLiteral("data.browse"));
         addCommand(QStringLiteral("data.structure"));
+        addCommand(QStringLiteral("data.copyDdl"));
         addCommand(QStringLiteral("data.import"));
         addCommand(QStringLiteral("data.export"));
         if (!preview.isEmpty()) {

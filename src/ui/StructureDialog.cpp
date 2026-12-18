@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/StructureDialog.h"
 
+#include <QClipboard>
 #include <QDialogButtonBox>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
@@ -52,6 +54,13 @@ StructureDialog::StructureDialog(app::Connection& connection,
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     buttons->button(QDialogButtonBox::Close)->setAutoDefault(false);
+    // Not marked primary: the dialog exists to be read, and this is one thing
+    // that can be done from it.
+    m_copyDdl = buttons->addButton(tr("Copy DDL"), QDialogButtonBox::ActionRole);
+    m_copyDdl->setAutoDefault(false);
+    m_copyDdl->setEnabled(false);
+    m_copyDdl->setToolTip(tr("Reading the definition\u2026"));
+    connect(m_copyDdl, &QPushButton::clicked, this, &StructureDialog::copyDdl);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
 
     auto* layout = new QVBoxLayout(this);
@@ -72,18 +81,35 @@ StructureDialog::StructureDialog(app::Connection& connection,
     m_indexExecution = m_connection.requestIndexes(m_schema, m_relation);
     m_constraintExecution = m_connection.requestConstraints(m_schema, m_relation);
     m_outstanding = 3;
+    // The script has a statement of its own -- one snapshot of the catalog --
+    // and does not hold up the view.
+    m_definitionExecution = m_connection.requestTableDefinition(m_schema, m_relation);
 
     resize(720, 520);
 }
 
 void StructureDialog::onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk) {
     if (executionId == m_columnExecution || executionId == m_indexExecution ||
-        executionId == m_constraintExecution) {
+        executionId == m_constraintExecution || executionId == m_definitionExecution) {
         m_chunks[executionId].append(chunk);
     }
 }
 
 void StructureDialog::onResultFinished(quint64 executionId, const db::CommandSummary& summary) {
+    if (executionId == m_definitionExecution) {
+        const QList<db::ResultChunkPtr> chunks = m_chunks.take(executionId);
+        // A failed read is an error, never a script from what did arrive.
+        m_ddl = summary.error.isError()
+                    ? core::sql::DdlScript{.text = {}, .problem = summary.error.message()}
+                    : app::parseTableDdl(chunks);
+        m_copyDdl->setEnabled(m_ddl.isUsable());
+        m_copyDdl->setToolTip(m_ddl.isUsable()
+                                  ? tr("Copy a CREATE script for %1.%2").arg(m_schema, m_relation)
+                                  : escapeForTooltip(m_ddl.problem));
+        m_note = m_ddl.isUsable() ? QString() : tr("No DDL: %1").arg(m_ddl.problem);
+        updateStatus();
+        return;
+    }
     if (executionId != m_columnExecution && executionId != m_indexExecution &&
         executionId != m_constraintExecution) {
         return;
@@ -165,10 +191,38 @@ void StructureDialog::rebuild() {
     m_tree->resizeColumnToContents(0);
     m_tree->resizeColumnToContents(1);
 
-    m_status->setText(m_columns.isEmpty()
-                          ? tr("Nothing came back — the relation may have been dropped.")
-                          : QString());
-    m_status->setVisible(m_columns.isEmpty());
+    m_built = true;
+    updateStatus();
+}
+
+void StructureDialog::updateStatus() {
+    if (!m_built) {
+        return;
+    }
+    // The server's text, so plain: m_status went through makePlain, and the
+    // problem can quote an error message.
+    const QString text = m_columns.isEmpty()
+                             ? tr("Nothing came back — the relation may have been dropped.")
+                             : m_note;
+    m_status->setText(text);
+    m_status->setVisible(!text.isEmpty());
+}
+
+QString StructureDialog::copiedMessage(const QString& schema, const QString& relation) {
+    return tr("Copied DDL for %1.%2").arg(schema, relation);
+}
+
+void StructureDialog::copyDdl() {
+    if (!m_ddl.isUsable()) {
+        return;
+    }
+    QGuiApplication::clipboard()->setText(m_ddl.text);
+    m_note = copiedMessage(m_schema, m_relation);
+    updateStatus();
+}
+
+QString StructureDialog::statusText() const {
+    return m_status->isHidden() ? QString() : m_status->text();
 }
 
 QStringList StructureDialog::rowsForTesting() const {

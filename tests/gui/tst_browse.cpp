@@ -8,11 +8,14 @@
 // no longer exists and reporting a total that belongs to a different filter.
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QFile>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -64,6 +67,8 @@ private slots:
     void closeTabWorksOnABrowseTabToo();
     void theWholeTableCanBeExportedNotJustThePage();
     void theStructureViewShowsIndexesAndConstraints();
+    void theStructureViewCopiesTheTablesDdl();
+    void theCopyDdlCommandPutsTheScriptOnTheClipboard();
     void tabsSayWhichDatabaseTheyRunAgainst();
 
 private:
@@ -310,6 +315,59 @@ void TestBrowse::theStructureViewShowsIndexesAndConstraints() {
 
     run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_child"));
     run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.structure_parent"));
+}
+
+void TestBrowse::theStructureViewCopiesTheTablesDdl() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.ddl_copy"));
+    QVERIFY(!run(*connection,
+                 QStringLiteral("CREATE TABLE app.ddl_copy (id int PRIMARY KEY, note text)"))
+                 .error.isError());
+    QGuiApplication::clipboard()->clear();
+
+    ui::StructureDialog dialog(*connection, QStringLiteral("app"), QStringLiteral("ddl_copy"));
+    QPushButton* button = dialog.copyDdlButton();
+    QVERIFY(button != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), 20000);
+
+    QTest::mouseClick(button, Qt::LeftButton);
+    const QString copied = QGuiApplication::clipboard()->text();
+    QVERIFY2(copied.startsWith(QStringLiteral("CREATE TABLE app.ddl_copy (")), qPrintable(copied));
+    QVERIFY(copied.contains(QStringLiteral("PRIMARY KEY (id)")));
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.sectionsForTesting().size() == 3, 20000);
+    QCOMPARE(dialog.statusText(), QStringLiteral("Copied DDL for app.ddl_copy"));
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.ddl_copy"));
+}
+
+void TestBrowse::theCopyDdlCommandPutsTheScriptOnTheClipboard() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.ddl_command"));
+    QVERIFY(
+        !run(*connection, QStringLiteral("CREATE TABLE app.ddl_command (id int)")).error.isError());
+    QGuiApplication::clipboard()->clear();
+
+    // A browse tab in front is the relation the command acts on, the same way
+    // the structure command finds it.
+    QVERIFY(window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("ddl_command")) !=
+            nullptr);
+    QVERIFY(window.commands().isEnabled(QStringLiteral("data.copyDdl")));
+    QVERIFY(window.commands().invoke(QStringLiteral("data.copyDdl")));
+
+    QTRY_VERIFY_WITH_TIMEOUT(!QGuiApplication::clipboard()->text().isEmpty(), 20000);
+    const QString copied = QGuiApplication::clipboard()->text();
+    QVERIFY2(copied.startsWith(QStringLiteral("CREATE TABLE app.ddl_command (")),
+             qPrintable(copied));
+    QCOMPARE(window.statusBar()->currentMessage(),
+             QStringLiteral("Copied DDL for app.ddl_command"));
+
+    run(*connection, QStringLiteral("DROP TABLE IF EXISTS app.ddl_command"));
 }
 
 void TestBrowse::tabsSayWhichDatabaseTheyRunAgainst() {
