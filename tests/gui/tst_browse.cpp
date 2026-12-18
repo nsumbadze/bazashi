@@ -601,17 +601,20 @@ void TestBrowse::aTableOpensWithItsFirstPage() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
+    // 2,000 rows: more than one default page.
     ui::TableTab* tab =
-        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("order"));
     QVERIFY(tab != nullptr);
     QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
     QVERIFY(settle(tab, refreshed, 1));
 
     QCOMPARE(tab->query().schema, QStringLiteral("app"));
-    QCOMPARE(tab->query().relation, QStringLiteral("customer"));
+    QCOMPARE(tab->query().relation, QStringLiteral("order"));
+    // Opening a table is 500 rows unless the preferences say otherwise.
+    QCOMPARE(tab->query().limit, 500);
     QVERIFY2(tab->rowsLoaded() > 0, "no rows came back");
     // Bounded: the page is a page, not the table.
-    QVERIFY(tab->rowsLoaded() <= tab->query().limit);
+    QCOMPARE(tab->rowsLoaded(), tab->query().limit);
     QVERIFY2(tab->totalRows() > tab->rowsLoaded(),
              "the total should exceed one page of this fixture");
 }
