@@ -51,6 +51,47 @@ and one parse-and-plan each, rebuilt inside the test from `planImport`. The fixt
 **Not measured yet**: both need a server. The test fails only if COPY is slower than
 the batches it replaced, or if the interface stalls for two seconds.
 
+### Scrolling a result with long values
+
+`tst_resultscroll` needs no database. It builds one 500-row page (a console page) of
+five columns, one of which is a pretty-printed JSON document of about 20 KB with a
+newline between every element. It then scrolls a themed 1600×900 `ResultGrid` from top to
+bottom, three rows per step (one wheel notch), and repaints each step synchronously.
+
+| Budget | Threshold | How it is measured |
+|---|---|---|
+| Scroll step, 20 KB values | ≤ 16 ms target; fails at 1 s | `setValue` plus `viewport()->repaint()`, averaged over 155 steps |
+| Fitting the columns to the first page | — | `fitColumnsOnce()`, recorded |
+
+Recorded 2026-12-18, offscreen in the Ubuntu 26.04 build container (Qt 6.10.2, the
+bundled mono font). Short values were 4.5 ms a step both before and after the fix.
+
+| | Debug (`ci`) | RelWithDebInfo (`release`) |
+|---|---|---|
+| Scroll step, before | **190 ms** | **182 ms** |
+| Scroll step, after | **7.1 ms** | **7.2 ms** |
+| Column fit, before | 2 156 ms | 2 103 ms |
+| Column fit, after | 41 ms | 40 ms |
+
+The time was never in our code. `ResultTableModel::data()` cost 0.3 ms a step in Debug
+and 0.1 ms in RelWithDebInfo, every role included. That is also why the two builds
+measured the same: the rest was Qt laying out and eliding each cell's *whole* display
+text on every paint, in the distribution's optimised Qt either way. The cost grew with
+the length of the string. Cut to 300, 1,000, 4,000 and 20,000 characters, the step took
+13, 27, 84 and 406 ms in RelWithDebInfo. The application stylesheet roughly doubles it
+because it lays the text out more than once per cell: 191 ms themed against 91 ms
+under plain Fusion.
+
+So `ResultCellDelegate` hands the style no more characters than the cell can show:
+three per average character width of the column, with line breaks drawn as ↵ and a
+trailing … when anything was cut. The cut is made at the paint. DisplayRole and EditRole
+still carry the whole value, so Copy, export, editing and "filter to this value" read
+what the server sent. `tst_resultgrid` checks this, and it fails when the delegate is
+removed.
+
+Not measured: painting through xcb or Wayland. The container has no display server, so
+these numbers do not cover a compositor or the X server's own share of a repaint.
+
 ## Enforced result storage limits
 
 Ordinary executions stop at **1,000,000 rows or 128 MiB** of owned chunk storage.
