@@ -189,6 +189,9 @@ private:
     /// The page of the result in front, or null when there is no result.
     [[nodiscard]] const Page* pageInFront() const;
     void updatePager();
+    /// The pager's row is also where export sits, so it is there for any
+    /// result with columns; the page controls only for a paged one.
+    void updateResultBar(bool paged);
     void updateLargeFileBanner();
 
     void onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns);
@@ -244,6 +247,8 @@ private:
     QComboBox* m_pageSizeBox = nullptr;
     QToolButton* m_previousPage = nullptr;
     QToolButton* m_nextPage = nullptr;
+    QToolButton* m_exportResult = nullptr;
+    QToolButton* m_exportAll = nullptr;
 };
 
 } // namespace bazashi::ui

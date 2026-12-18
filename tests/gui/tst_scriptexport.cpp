@@ -26,6 +26,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolButton>
 
 #include <functional>
 #include <memory>
@@ -156,6 +157,7 @@ private slots:
     void aScriptResultIsNamedForItsLineAndSaysItWasCut();
     void aScriptResultTabIsTitledByWhatItReads();
     void theRightClickMenuOffersExport();
+    void theButtonsByTheResultsAskForExport();
 
     void exportAllWritesOneOwnerOnlyFilePerResult();
     void exportAllAsksOnceBeforeReplacingAndNoWritesNothing();
@@ -374,6 +376,45 @@ void TestScriptExport::exportAllTo(Surface& surface, const QString& folder, QStr
         dialog.accept();
     });
     surface.actions.exportAllResults();
+}
+
+void TestScriptExport::theButtonsByTheResultsAskForExport() {
+    Surface surface;
+    surface.window.show();
+    ui::ScriptTab* tab = addScriptTab(surface);
+    auto* exportOne = tab->findChild<QToolButton*>(QStringLiteral("resultExport"));
+    auto* exportAll = tab->findChild<QToolButton*>(QStringLiteral("resultExportAll"));
+    QVERIFY(exportOne != nullptr);
+    QVERIFY(exportAll != nullptr);
+    QVERIFY(exportOne->toolTip().contains(QStringLiteral("Ctrl+Shift+E")));
+    QVERIFY(exportAll->toolTip().contains(QStringLiteral("Ctrl+Alt+E")));
+    // Before the run has kept anything there is nothing to export, and the
+    // buttons are not there at all.
+    QVERIFY(!exportOne->isVisible());
+    QVERIFY(!exportAll->isVisible());
+    QVERIFY(!exportOne->isEnabled());
+    QVERIFY(!exportAll->isEnabled());
+
+    db::ScriptProgress progress;
+    progress.results.push_back(resultOf(3, 1, {{QStringLiteral("1"), QStringLiteral("one")}}));
+    progress.results.push_back(resultOf(7, 2, {{QStringLiteral("2"), QStringLiteral("two")}}));
+    tab->onProgress(progress);
+    QVERIFY(exportOne->isVisible());
+    QVERIFY(exportAll->isVisible());
+    QVERIFY(exportOne->isEnabled());
+    QVERIFY(exportAll->isEnabled());
+
+    // The same signals as the menu, so the window's one route does the rest.
+    int requested = 0;
+    int requestedAll = 0;
+    connect(tab, &ui::ScriptTab::exportRequested, this, [&requested] { ++requested; });
+    connect(tab, &ui::ScriptTab::exportAllRequested, this, [&requestedAll] { ++requestedAll; });
+    exportOne->click();
+    QCOMPARE(requested, 1);
+    QCOMPARE(requestedAll, 0);
+    exportAll->click();
+    QCOMPARE(requested, 1);
+    QCOMPARE(requestedAll, 1);
 }
 
 void TestScriptExport::exportAllWritesOneOwnerOnlyFilePerResult() {

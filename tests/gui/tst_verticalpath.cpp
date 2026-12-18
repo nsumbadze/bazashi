@@ -45,6 +45,7 @@ private slots:
     void aSelectionOfSeveralStatementsRunsEachInItsOwnTab();
     void aFailingStatementStopsTheRestOfTheRun();
     void aLargeResultArrivesAPageAtATime();
+    void theResultRowOffersExport();
     void productionConnectionsAreVisiblyMarked();
     void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
     void explainShowsAPlanInsteadOfTheGrid();
@@ -399,7 +400,10 @@ void TestVerticalPath::aLargeResultArrivesAPageAtATime() {
     QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
     runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g LIMIT 3"));
     QCOMPARE(tab->resultModel()->rowCount(), 3);
-    QVERIFY(pager->isHidden());
+    // The row stays, for export; the page controls go.
+    QVERIFY(!pager->isHidden());
+    QVERIFY(size->isHidden());
+    QVERIFY(next->isHidden());
 
     // Inside a transaction the page is the server stopping by itself, not a
     // cancel, so the transaction is still usable afterwards.
@@ -409,6 +413,80 @@ void TestVerticalPath::aLargeResultArrivesAPageAtATime() {
     runAndWait(QStringLiteral("SELECT 42"));
     QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("42"));
     runAndWait(QStringLiteral("ROLLBACK"));
+}
+
+void TestVerticalPath::theResultRowOffersExport() {
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    // Outside the window, so that a click is only the request: inside it, the
+    // window would answer with the export dialog. That half of the route is
+    // the one the menu and the shortcut already take.
+    ui::QueryTab tab(connection);
+    tab.show();
+    auto* row = tab.findChild<QWidget*>(QStringLiteral("browseHeader"));
+    auto* size = tab.findChild<QComboBox*>(QStringLiteral("consolePageSize"));
+    auto* exportOne = tab.findChild<QToolButton*>(QStringLiteral("resultExport"));
+    auto* exportAll = tab.findChild<QToolButton*>(QStringLiteral("resultExportAll"));
+    QVERIFY(row != nullptr && size != nullptr && exportOne != nullptr && exportAll != nullptr);
+    QVERIFY(exportOne->toolTip().contains(QStringLiteral("Ctrl+Shift+E")));
+    QVERIFY(exportAll->toolTip().contains(QStringLiteral("Ctrl+Alt+E")));
+    // Nothing has run: nothing to export.
+    QVERIFY(!exportOne->isVisible());
+
+    const QSignalSpy requested(&tab, &ui::QueryTab::exportRequested);
+    const QSignalSpy requestedAll(&tab, &ui::QueryTab::exportAllRequested);
+    const auto runAndWait = [&](const QString& sql) {
+        tab.setText(sql);
+        tab.runAll();
+        QTRY_VERIFY_WITH_TIMEOUT(!tab.isRunning(), 20000);
+    };
+
+    // One statement, and one that is not paged: the row is there for export
+    // alone, and there is no "all" to export.
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 3) AS g LIMIT 3"));
+    QVERIFY(row->isVisible());
+    QVERIFY(!size->isVisible());
+    QVERIFY(exportOne->isVisible());
+    QVERIFY(exportOne->isEnabled());
+    QVERIFY(!exportAll->isVisible());
+    exportOne->click();
+    QCOMPARE(requested.count(), 1);
+
+    // A paged result has both on one row.
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 3) AS g"));
+    QVERIFY(size->isVisible());
+    QVERIFY(exportOne->isVisible() && exportOne->isEnabled());
+
+    // A statement without columns has nothing to write.
+    runAndWait(QStringLiteral("SET application_name = 'bazashi export buttons'"));
+    QVERIFY(!exportOne->isVisible());
+
+    // Several statements: Export all as well, and each asks for its own.
+    runAndWait(QStringLiteral("SELECT 1 AS a;\nSELECT 2 AS b;\n"));
+    QCOMPARE(tab.batchResults().size(), 2);
+    QVERIFY(exportOne->isVisible() && exportOne->isEnabled());
+    QVERIFY(exportAll->isVisible() && exportAll->isEnabled());
+    exportAll->click();
+    QCOMPARE(requestedAll.count(), 1);
+    QCOMPARE(requested.count(), 1);
+
+    // While the run is going, Export all waits: what has arrived is not all
+    // of it. The first result is in front and can be exported already.
+    tab.setText(QStringLiteral("SELECT 1 AS a;\nSELECT pg_sleep(30) AS b;\n"));
+    tab.runAll();
+    QTRY_VERIFY_WITH_TIMEOUT(exportAll->isVisible(), 20000);
+    QVERIFY(tab.isRunning());
+    QVERIFY(!exportAll->isEnabled());
+    QVERIFY(exportOne->isEnabled());
+    exportAll->click();
+    QCOMPARE(requestedAll.count(), 1);
+    tab.cancel();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab.isRunning(), 20000);
+    QVERIFY(exportAll->isEnabled());
 }
 
 void TestVerticalPath::productionConnectionsAreVisiblyMarked() {
