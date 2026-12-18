@@ -11,10 +11,14 @@
 #include <QTextDocument>
 #include <QVBoxLayout>
 
+#include <optional>
+#include <utility>
+
 #include "app/Connection.h"
 #include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
 #include "core/sql/Formatter.h"
+#include "core/sql/Splitter.h"
 #include "ui/PlainText.h"
 #include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
@@ -25,6 +29,32 @@
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
+namespace {
+
+/// Why a selection cannot be sent as one statement, or nothing when it can.
+///
+/// The server refuses several statements in one execution anyway (ADR 0009),
+/// but its "cannot insert multiple commands into a prepared statement" names
+/// the protocol, not the selection, and does not say what to do. Counting
+/// first costs one pass of the splitter that already chose the statement under
+/// the cursor; the server stays the second line of defence.
+std::optional<core::Error> severalStatements(const QString& text, bool explaining) {
+    const auto count = static_cast<int>(core::sql::split(text).size());
+    if (count <= 1) {
+        return std::nullopt;
+    }
+    const QString what =
+        explaining
+            ? QueryTab::tr(
+                  "The selection holds %n statements, and EXPLAIN takes one.", nullptr, count)
+            : QueryTab::tr(
+                  "The selection holds %n statements, and Run runs one at a time.", nullptr, count);
+    return core::Error(core::ErrorKind::Config, what)
+        .withNextAction(QueryTab::tr("Select one, or put the cursor in it. To run them all, save "
+                                     "the file and use Run SQL file."));
+}
+
+} // namespace
 
 QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     : QWidget(parent),
@@ -214,6 +244,13 @@ void QueryTab::explain(bool analyze) {
         m_status->showResult(summary, 0);
         return;
     }
+    if (auto refused = severalStatements(span->submittedText, true)) {
+        db::CommandSummary summary;
+        summary.state = db::ResultState::Failed;
+        summary.error = std::move(*refused);
+        m_status->showResult(summary, 0);
+        return;
+    }
 
     // ANALYZE runs the statement. On a DELETE that is a DELETE, so it goes
     // through exactly the same confirmation as running it would -- which is
@@ -294,6 +331,13 @@ void QueryTab::run() {
         summary.state = db::ResultState::Failed;
         summary.error = core::Error(core::ErrorKind::Config, tr("There is no statement to run."))
                             .withNextAction(tr("Type a statement, or select the text to run."));
+        m_status->showResult(summary, 0);
+        return;
+    }
+    if (auto refused = severalStatements(span->submittedText, false)) {
+        db::CommandSummary summary;
+        summary.state = db::ResultState::Failed;
+        summary.error = std::move(*refused);
         m_status->showResult(summary, 0);
         return;
     }
