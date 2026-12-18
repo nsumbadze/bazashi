@@ -19,6 +19,8 @@
 
 #include "PgTestFixture.h"
 #include "app/Connection.h"
+#include "app/SchemaCatalog.h"
+#include "core/sql/Splitter.h"
 #include "support/TestSupport.h"
 
 using namespace bazashi;
@@ -46,6 +48,9 @@ private slots:
 
     void theCatalogDescribesEveryPartOfTheTable();
     void aRelationThatIsNotThereReturnsNothing();
+    void theScriptRebuildsTheSameTable();
+    void theScriptRebuildsTheSameView();
+    void aRelationThatIsNotThereIsAProblemNotAScript();
 
 private:
     [[nodiscard]] std::unique_ptr<app::Connection> open();
@@ -54,6 +59,17 @@ private:
     QList<db::ResultChunkPtr>
     fetch(app::Connection& connection, quint64 executionId, db::CommandSummary* summary = nullptr);
     [[nodiscard]] bool createFixture(app::Connection& connection);
+    /// The first cell of a statement's result.
+    [[nodiscard]] QString readBack(const QString& sql);
+    /// What the catalog says about a relation, in the server's own words:
+    /// columns, constraint kinds and definitions, index definitions, comments.
+    /// Names are compared too -- the script names every constraint -- but not
+    /// the text of the script itself.
+    [[nodiscard]] QStringList snapshot(const QString& regclass);
+    /// The DDL bazashi would copy for a relation.
+    [[nodiscard]] core::sql::DdlScript ddlFor(const QString& relation);
+    /// Runs every statement of a script, stopping at the first failure.
+    [[nodiscard]] bool replay(const QString& script);
 
     std::unique_ptr<app::Connection> m_connection;
 };
@@ -222,6 +238,166 @@ void TestTableDdl::aRelationThatIsNotThereReturnsNothing() {
         rows += chunk->rowCount();
     }
     QCOMPARE(rows, 0);
+}
+
+QString TestTableDdl::readBack(const QString& sql) {
+    QSignalSpy finished(m_connection.get(), &app::Connection::resultFinished);
+    QString value;
+    quint64 executionId = 0;
+    auto binding =
+        QObject::connect(m_connection.get(),
+                         &app::Connection::rowsChunk,
+                         this,
+                         [&value, &executionId](quint64 id, const db::ResultChunkPtr& chunk) {
+                             if (id == executionId && chunk->rowCount() > 0) {
+                                 value = chunk->value(0, 0).text;
+                             }
+                         });
+    executionId = m_connection->execute(sql, wholeBuffer(sql));
+    static_cast<void>(test::waitForResult(finished, executionId, 20000));
+    QObject::disconnect(binding);
+    return value;
+}
+
+QStringList TestTableDdl::snapshot(const QString& regclass) {
+    const QString target = QStringLiteral("'%1'::regclass").arg(regclass);
+    QStringList facts;
+    facts.append(readBack(QStringLiteral(R"SQL(
+SELECT string_agg(concat_ws(' | ', a.attname,
+                            pg_catalog.format_type(a.atttypid, a.atttypmod),
+                            a.attnotnull, a.attidentity, a.attgenerated,
+                            co.collname,
+                            pg_catalog.pg_get_expr(d.adbin, d.adrelid),
+                            pg_catalog.col_description(a.attrelid, a.attnum)),
+                  E'\n' ORDER BY a.attnum)
+  FROM pg_catalog.pg_attribute a
+  LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
+  LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+ WHERE a.attrelid = %1 AND a.attnum > 0 AND NOT a.attisdropped
+)SQL")
+                              .arg(target)));
+    // NOT NULL is compared through attnotnull above: PostgreSQL 17 and later
+    // also list it here, and which of the two says it is not the question.
+    facts.append(readBack(QStringLiteral(R"SQL(
+SELECT string_agg(con.contype || ' ' || con.conname || ' ' ||
+                  pg_catalog.pg_get_constraintdef(con.oid), E'\n'
+                  ORDER BY con.contype, con.conname)
+  FROM pg_catalog.pg_constraint con
+ WHERE con.conrelid = %1 AND con.contype <> 'n'
+)SQL")
+                              .arg(target)));
+    facts.append(readBack(QStringLiteral(R"SQL(
+SELECT string_agg(pg_catalog.pg_get_indexdef(i.indexrelid), E'\n'
+                  ORDER BY pg_catalog.pg_get_indexdef(i.indexrelid))
+  FROM pg_catalog.pg_index i
+ WHERE i.indrelid = %1
+)SQL")
+                              .arg(target)));
+    facts.append(readBack(QStringLiteral(R"SQL(
+SELECT concat_ws(' | ', c.relkind, c.relpersistence,
+                 pg_catalog.obj_description(c.oid, 'pg_class'),
+                 CASE WHEN c.relkind IN ('v', 'm') THEN pg_catalog.pg_get_viewdef(c.oid) END)
+  FROM pg_catalog.pg_class c
+ WHERE c.oid = %1
+)SQL")
+                              .arg(target)));
+    return facts;
+}
+
+core::sql::DdlScript TestTableDdl::ddlFor(const QString& relation) {
+    db::CommandSummary summary;
+    const QList<db::ResultChunkPtr> chunks =
+        fetch(*m_connection, m_connection->requestTableDefinition(kSchema, relation), &summary);
+    if (summary.error.isError()) {
+        return core::sql::DdlScript{.text = {}, .problem = summary.error.message()};
+    }
+    return app::parseTableDdl(chunks);
+}
+
+bool TestTableDdl::replay(const QString& script) {
+    for (const core::sql::Statement& statement : core::sql::split(script)) {
+        const QString sql = statement.view(script).toString().trimmed();
+        if (sql.isEmpty()) {
+            continue;
+        }
+        const db::CommandSummary summary = run(*m_connection, sql);
+        if (summary.error.isError()) {
+            qWarning("%s: %s", qPrintable(sql), qPrintable(summary.error.message()));
+            return false;
+        }
+    }
+    return true;
+}
+
+void TestTableDdl::theScriptRebuildsTheSameTable() {
+    QVERIFY(createFixture(*m_connection));
+    const QString regclass = QStringLiteral("ddl_test.\"Order Items\"");
+    const QStringList before = snapshot(regclass);
+    QVERIFY(!before.first().isEmpty());
+
+    const core::sql::DdlScript script = ddlFor(kTable);
+    QVERIFY2(script.isUsable(), qPrintable(script.problem));
+    QVERIFY(script.text.startsWith(QStringLiteral("CREATE TABLE ")));
+    qInfo("%s", qPrintable(script.text));
+
+    QVERIFY(
+        !run(*m_connection, QStringLiteral("DROP TABLE ddl_test.\"Order Items\"")).error.isError());
+    QVERIFY(replay(script.text));
+
+    const QStringList after = snapshot(regclass);
+    for (int part = 0; part < before.size(); ++part) {
+        QCOMPARE(after.at(part), before.at(part));
+    }
+
+    // And the table behaves as the original did: the identity fills itself
+    // in, the default and the generated column are computed, and the check
+    // and the foreign key still refuse what they refused before.
+    QVERIFY(!run(*m_connection, QStringLiteral("INSERT INTO ddl_test.parent VALUES (1)"))
+                 .error.isError());
+    QVERIFY(!run(*m_connection,
+                 QStringLiteral("INSERT INTO ddl_test.\"Order Items\" (parent_id, code, price) "
+                                "VALUES (1, 'a', 2.50)"))
+                 .error.isError());
+    QCOMPARE(readBack(QStringLiteral("SELECT concat_ws(',', id, quantity, total) "
+                                     "FROM ddl_test.\"Order Items\"")),
+             QStringLiteral("1,1,2.50"));
+    QCOMPARE(run(*m_connection,
+                 QStringLiteral("INSERT INTO ddl_test.\"Order Items\" (parent_id, code, quantity) "
+                                "VALUES (1, 'b', 0)"))
+                 .error.sqlState(),
+             QStringLiteral("23514"));
+    QCOMPARE(run(*m_connection,
+                 QStringLiteral("INSERT INTO ddl_test.\"Order Items\" (parent_id, code) "
+                                "VALUES (2, 'c')"))
+                 .error.sqlState(),
+             QStringLiteral("23503"));
+}
+
+void TestTableDdl::theScriptRebuildsTheSameView() {
+    QVERIFY(createFixture(*m_connection));
+    QVERIFY(!run(*m_connection,
+                 QStringLiteral("CREATE VIEW ddl_test.big_orders AS "
+                                "SELECT id, code FROM ddl_test.\"Order Items\" WHERE total > 100"))
+                 .error.isError());
+    QVERIFY(!run(*m_connection,
+                 QStringLiteral("COMMENT ON VIEW ddl_test.big_orders IS 'over a hundred'"))
+                 .error.isError());
+    const QStringList before = snapshot(QStringLiteral("ddl_test.big_orders"));
+
+    const core::sql::DdlScript script = ddlFor(QStringLiteral("big_orders"));
+    QVERIFY2(script.isUsable(), qPrintable(script.problem));
+    QVERIFY(script.text.startsWith(QStringLiteral("CREATE VIEW ddl_test.big_orders AS")));
+
+    QVERIFY(!run(*m_connection, QStringLiteral("DROP VIEW ddl_test.big_orders")).error.isError());
+    QVERIFY(replay(script.text));
+    QCOMPARE(snapshot(QStringLiteral("ddl_test.big_orders")), before);
+}
+
+void TestTableDdl::aRelationThatIsNotThereIsAProblemNotAScript() {
+    const core::sql::DdlScript script = ddlFor(QStringLiteral("no_such_table"));
+    QVERIFY(!script.isUsable());
+    QVERIFY(script.text.isEmpty());
+    QVERIFY(!script.problem.isEmpty());
 }
 
 BAZASHI_INTEGRATION_MAIN(TestTableDdl)

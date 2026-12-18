@@ -7,6 +7,7 @@
 
 #include <optional>
 
+#include "core/sql/TableDdl.h"
 #include "db/api/ResultChunk.h"
 
 namespace bazashi::app {
@@ -83,5 +84,10 @@ struct ForeignKeyInfo {
 /// referenced row" needs every column of the key, and this view has one cell.
 [[nodiscard]] std::optional<ForeignKeyInfo> followableKeyFor(const QList<ForeignKeyInfo>& keys,
                                                              const QString& column);
+
+/// The CREATE script for the result of `Connection::requestTableDefinition`,
+/// or the reason there is none. No row means the relation is not there, which
+/// is reported as such rather than as an empty script.
+[[nodiscard]] core::sql::DdlScript parseTableDdl(const QList<db::ResultChunkPtr>& chunks);
 
 } // namespace bazashi::app

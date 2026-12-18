@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/SchemaCatalog.h"
 
+#include <QObject>
+
 #include "db/pg/PgIntrospect.h"
 
 namespace bazashi::app {
@@ -144,6 +146,22 @@ std::optional<ForeignKeyInfo> followableKeyFor(const QList<ForeignKeyInfo>& keys
         }
     }
     return *found;
+}
+
+core::sql::DdlScript parseTableDdl(const QList<db::ResultChunkPtr>& chunks) {
+    if (totalRows(chunks) == 0) {
+        return core::sql::DdlScript{
+            .text = {},
+            .problem = QObject::tr("The relation is not in the catalog. It may have been dropped "
+                                   "or renamed; refresh the sidebar.")};
+    }
+    QString problem;
+    const std::optional<core::sql::TableDefinition> table =
+        core::sql::parseTableDefinition(cellAt(chunks, 0, 0).toUtf8(), &problem);
+    if (!table) {
+        return core::sql::DdlScript{.text = {}, .problem = problem};
+    }
+    return core::sql::createScript(*table);
 }
 
 } // namespace bazashi::app
