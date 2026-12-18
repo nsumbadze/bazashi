@@ -138,6 +138,8 @@ stale and the interface lies about what is possible.
 | Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
 | Roll back transaction | `Ctrl+Shift+Backspace` | the tab's connection is in a transaction |
 | Browse data | `Ctrl+B` | a table is selected in the sidebar |
+| Table structure… | `Ctrl+Shift+I` | a table is selected in the sidebar |
+| Copy DDL | | a table is selected in the sidebar |
 | Preferences… | `Ctrl+,` | always |
 | Command palette | `Ctrl+Shift+P` | always |
 
@@ -224,6 +226,33 @@ the column carries a **single-column** foreign key — to open the referenced ro
 references nothing, so the jump is not offered for one. A composite key is not offered
 either: following one column of a two-column key matches on half a key, which is a
 different row, and no row is better than the wrong one.
+
+### Table structure and its DDL
+
+**Table structure…** (`Ctrl+Shift+I`, or Structure on a table's right-click menu) shows
+what a relation is made of: its columns, its indexes and its constraints, each index and
+constraint in the server's own words from `pg_get_indexdef` and `pg_get_constraintdef`.
+
+**Copy DDL** — a button in that view, a palette command, and an entry next to Structure on
+the right-click menu — puts the relation's `CREATE` script on the clipboard and says
+*Copied DDL for schema.table* in the view, or in the status bar when run from the palette
+or the menu. The script is built from the catalog by PostgreSQL's own functions, never by
+reassembling definitions here:
+
+* `CREATE TABLE` with each column's type (`format_type`), a `COLLATE` that differs from the
+  type's own, `DEFAULT` (`pg_get_expr`), `NOT NULL`, identity and generated columns;
+* the table's constraints — primary key, unique, check, foreign key, exclusion — from
+  `pg_get_constraintdef`, then `PARTITION BY` for a partitioned table and `INHERITS` for a
+  child;
+* a `CREATE INDEX` for every index no constraint already creates (`pg_get_indexdef`);
+* `COMMENT ON TABLE` and `COMMENT ON COLUMN` where set.
+
+Identifiers are quoted by the server's `quote_ident`, so only where they need it. A view or
+a materialized view copies as `CREATE VIEW … AS` with `pg_get_viewdef`. A foreign table is
+not covered — its server and options are a different statement — so the button stays
+disabled and says why, rather than copying a `CREATE TABLE` that would replay as an empty
+local table. The definition is read in one statement, so the script describes one snapshot
+of the catalog; a read that fails shows the error, never part of a script.
 
 ### Editing rows
 
