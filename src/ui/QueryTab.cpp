@@ -3,14 +3,18 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSplitter>
+#include <QStringList>
+#include <QTabWidget>
 #include <QTextDocument>
 #include <QVBoxLayout>
 
+#include <chrono>
 #include <optional>
 #include <utility>
 
@@ -31,27 +35,38 @@
 namespace bazashi::ui {
 namespace {
 
-/// Why a selection cannot be sent as one statement, or nothing when it can.
+/// Why a selection cannot be explained, or nothing when it can: EXPLAIN takes
+/// exactly one statement. Run takes several (see runSeveral), EXPLAIN does not.
 ///
-/// The server refuses several statements in one execution anyway (ADR 0009),
-/// but its "cannot insert multiple commands into a prepared statement" names
-/// the protocol, not the selection, and does not say what to do. Counting
-/// first costs one pass of the splitter that already chose the statement under
-/// the cursor; the server stays the second line of defence.
-std::optional<core::Error> severalStatements(const QString& text, bool explaining) {
+/// The server would refuse several statements in one execution anyway (ADR
+/// 0009), but its "cannot insert multiple commands into a prepared statement"
+/// names the protocol, not the selection, and does not say what to do.
+std::optional<core::Error> severalStatementsToExplain(const QString& text) {
     const auto count = static_cast<int>(core::sql::split(text).size());
     if (count <= 1) {
         return std::nullopt;
     }
-    const QString what =
-        explaining
-            ? QueryTab::tr(
-                  "The selection holds %n statements, and EXPLAIN takes one.", nullptr, count)
-            : QueryTab::tr(
-                  "The selection holds %n statements, and Run runs one at a time.", nullptr, count);
-    return core::Error(core::ErrorKind::Config, what)
-        .withNextAction(QueryTab::tr("Select one, or put the cursor in it. To run them all, save "
-                                     "the file and use Run SQL file."));
+    return core::Error(core::ErrorKind::Config,
+                       QueryTab::tr("The selection holds %n statements, and EXPLAIN takes one.",
+                                    nullptr,
+                                    count))
+        .withNextAction(QueryTab::tr("Select one, or put the cursor in it."));
+}
+
+/// "1 statement after it was not sent." Spelled out rather than `%n`, which
+/// without a translation loaded reads "1 statement(s)".
+QString notSentText(int notSent) {
+    return notSent == 1 ? QueryTab::tr("1 statement after it was not sent.")
+                        : QueryTab::tr("%1 statements after it were not sent.")
+                              .arg(QLocale().toString(notSent));
+}
+
+/// A run refused before anything was sent, as the status strip shows it.
+db::CommandSummary refused(core::Error error) {
+    db::CommandSummary summary;
+    summary.state = db::ResultState::Failed;
+    summary.error = std::move(error);
+    return summary;
 }
 
 } // namespace
@@ -68,7 +83,9 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     // Without this, right-clicking a result does nothing at all -- and export
     // would live only in the palette, which is not where anyone looks for it.
     m_grid->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_grid, &QWidget::customContextMenuRequested, this, &QueryTab::showResultMenu);
+    connect(m_grid, &QWidget::customContextMenuRequested, this, [this](const QPoint& position) {
+        showResultMenu(m_grid, position);
+    });
 
     // The plan takes the grid's place rather than sitting beside it: they
     // answer the same question about the same statement, and showing both
@@ -82,6 +99,15 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     resultsLayout->setSpacing(0);
     resultsLayout->addWidget(m_grid, 1);
     resultsLayout->addWidget(m_plan, 1);
+
+    // A run of several statements shows its results here, a tab each, in
+    // place of the grid. A run of one never shows it: that layout is exactly
+    // what it always was.
+    m_resultTabs = new QTabWidget(this);
+    m_resultTabs->setObjectName(QStringLiteral("resultTabs"));
+    m_resultTabs->setDocumentMode(true);
+    m_resultTabs->hide();
+    resultsLayout->addWidget(m_resultTabs, 1);
 
     // Shown only for a large file: what is switched off, and the better tool
     // for a file this size.
@@ -133,8 +159,8 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     connect(m_editor, &SqlEditor::cancelRequested, this, &QueryTab::cancel);
 
     connect(m_status, &StatusStrip::errorLocationRequested, this, [this] {
-        if (m_model->summary().error.location().has_value()) {
-            m_editor->showErrorAt(*m_model->summary().error.location());
+        if (const auto& location = m_lastError.location(); location.has_value()) {
+            m_editor->showErrorAt(*location);
             m_editor->setFocus();
         }
     });
@@ -173,7 +199,29 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
 void QueryTab::applyTheme() {
     m_editor->applyTheme();
     m_grid->applyTheme();
+    for (int index = 0; index < m_resultTabs->count(); ++index) {
+        if (auto* grid = qobject_cast<ResultGrid*>(m_resultTabs->widget(index))) {
+            grid->applyTheme();
+        }
+    }
     m_status->applyTheme();
+}
+
+ResultTableModel* QueryTab::resultModel() const {
+    const int index = m_resultTabs->currentIndex();
+    if (!m_resultTabs->isHidden() && index >= 0 && index < m_batchResults.size()) {
+        return m_batchResults.at(index).model;
+    }
+    return m_model;
+}
+
+ResultGrid* QueryTab::resultGrid() const {
+    if (!m_resultTabs->isHidden()) {
+        if (auto* grid = qobject_cast<ResultGrid*>(m_resultTabs->currentWidget())) {
+            return grid;
+        }
+    }
+    return m_grid;
 }
 
 void QueryTab::setText(const QString& sql) {
@@ -244,11 +292,8 @@ void QueryTab::explain(bool analyze) {
         m_status->showResult(summary, 0);
         return;
     }
-    if (auto refused = severalStatements(span->submittedText, true)) {
-        db::CommandSummary summary;
-        summary.state = db::ResultState::Failed;
-        summary.error = std::move(*refused);
-        m_status->showResult(summary, 0);
+    if (auto error = severalStatementsToExplain(span->submittedText)) {
+        m_status->showResult(refused(std::move(*error)), 0);
         return;
     }
 
@@ -309,49 +354,77 @@ void QueryTab::formatStatement() {
     m_editor->setTextCursor(cursor);
 }
 
-void QueryTab::run() {
+bool QueryTab::readyToRun() {
     if (m_connection == nullptr || !m_connection->isOpen()) {
-        db::CommandSummary summary;
-        summary.state = db::ResultState::Failed;
-        summary.error =
-            core::Error(core::ErrorKind::Connection, tr("This tab is not connected to a database."))
-                .withNextAction(tr("Choose a connection, or create one."));
-        m_status->showResult(summary, 0);
+        m_status->showResult(
+            refused(core::Error(core::ErrorKind::Connection,
+                                tr("This tab is not connected to a database."))
+                        .withNextAction(tr("Choose a connection, or create one."))),
+            0);
+        return false;
+    }
+    // One in flight per tab. Running again would orphan the first result.
+    return !isRunning();
+}
+
+void QueryTab::run() {
+    if (!readyToRun()) {
         return;
     }
-
-    if (m_executionId != 0) {
-        // One in flight per tab. Running again would orphan the first result.
-        return;
-    }
-
     const auto span = m_editor->statementToRun();
     if (!span.has_value()) {
-        db::CommandSummary summary;
-        summary.state = db::ResultState::Failed;
-        summary.error = core::Error(core::ErrorKind::Config, tr("There is no statement to run."))
-                            .withNextAction(tr("Type a statement, or select the text to run."));
-        m_status->showResult(summary, 0);
+        m_status->showResult(
+            refused(core::Error(core::ErrorKind::Config, tr("There is no statement to run."))
+                        .withNextAction(tr("Type a statement, or select the text to run."))),
+            0);
         return;
     }
-    if (auto refused = severalStatements(span->submittedText, false)) {
-        db::CommandSummary summary;
-        summary.state = db::ResultState::Failed;
-        summary.error = std::move(*refused);
-        m_status->showResult(summary, 0);
+    // Only a selection can hold more than one: without one, the editor picks
+    // the statement under the cursor.
+    const QList<core::QuerySourceSpan> statements = core::StatementBatch::split(*span);
+    if (statements.size() > 1) {
+        runSeveral(statements);
         return;
     }
+    runOne(*span);
+}
 
+void QueryTab::runAll() {
+    if (!readyToRun()) {
+        return;
+    }
+    core::QuerySourceSpan whole;
+    whole.submittedText = core::QuerySourceSpan::normalizeNewlines(m_editor->toPlainText());
+    whole.editorOffsetUtf16 = 0;
+    whole.editorLengthUtf16 = static_cast<int>(whole.submittedText.size());
+    whole.editorFirstLineOneBased = 1;
+    const QList<core::QuerySourceSpan> statements = core::StatementBatch::split(whole);
+    if (statements.isEmpty()) {
+        m_status->showResult(
+            refused(core::Error(core::ErrorKind::Config, tr("There is no statement to run."))
+                        .withNextAction(tr("Type a statement first."))),
+            0);
+        return;
+    }
+    if (statements.size() == 1) {
+        runOne(statements.front());
+        return;
+    }
+    runSeveral(statements);
+}
+
+void QueryTab::runOne(const core::QuerySourceSpan& span) {
     // Asked before anything is sent, and only where a prompt is rare enough to
     // still mean something. See app/SafetyPolicy.
     const app::SafetyDecision safety = app::SafetyPolicy::evaluate(
-        m_connection->config(), span->submittedText, m_confirmEveryWrite);
-    if (safety.requiresConfirmation && !confirmDangerousStatement(safety, span->submittedText)) {
+        m_connection->config(), span.submittedText, m_confirmEveryWrite);
+    if (safety.requiresConfirmation && !confirmDangerousStatement(safety, span.submittedText)) {
         return;
     }
 
     m_editor->clearErrorMarker();
-    m_span = *span;
+    clearBatchResults();
+    m_span = span;
     m_model->clear();
     m_grid->resetFitState();
     m_explaining = false;
@@ -363,7 +436,87 @@ void QueryTab::run() {
     emit runningChanged(true);
 }
 
+void QueryTab::runSeveral(const QList<core::QuerySourceSpan>& statements) {
+    // One question for the whole run, asked before anything is sent: a prompt
+    // in the middle would leave the statements before it run and the rest in
+    // the air. It lists only the statements that need it, so a run of SELECTs
+    // on a development connection asks nothing, exactly as each would alone.
+    std::optional<app::SafetyDecision> question;
+    QStringList needing;
+    for (const core::QuerySourceSpan& statement : statements) {
+        const app::SafetyDecision decision = app::SafetyPolicy::evaluate(
+            m_connection->config(), statement.submittedText, m_confirmEveryWrite);
+        if (decision.requiresConfirmation) {
+            if (!question.has_value()) {
+                question = decision;
+            }
+            needing.append(statement.submittedText.trimmed());
+        }
+    }
+    if (question.has_value()) {
+        app::SafetyDecision decision = *question;
+        decision.message +=
+            QStringLiteral("\n\n") +
+            tr("%1 of the %2 statements in this run need this; they are shown "
+               "below. Nothing is sent unless you go ahead.")
+                .arg(QLocale().toString(needing.size()), QLocale().toString(statements.size()));
+        if (!confirmDangerousStatement(decision, needing.join(QStringLiteral("\n\n")))) {
+            return;
+        }
+    }
+
+    m_editor->clearErrorMarker();
+    clearBatchResults();
+    m_explaining = false;
+    m_plan->hide();
+    m_model->clear();
+    m_grid->hide();
+    m_resultTabs->show();
+
+    m_batch.emplace(statements);
+    emit runningChanged(true);
+    sendNextInBatch();
+}
+
+void QueryTab::sendNextInBatch() {
+    if (!m_batch.has_value()) {
+        return;
+    }
+    const std::optional<core::QuerySourceSpan> statement = m_batch->current();
+    if (!statement.has_value()) {
+        return;
+    }
+    // Each statement is its own execution, exactly as if Run had been pressed
+    // on it: one statement per execution (ADR 0009), and every read-only
+    // safeguard applies to each.
+    m_span = *statement;
+    m_batchModel = nullptr;
+    m_batchGrid = nullptr;
+    m_executionId = m_connection->execute(m_span.submittedText, m_span);
+    m_status->showRunning();
+}
+
+void QueryTab::clearBatchResults() {
+    while (m_resultTabs->count() > 0) {
+        QWidget* grid = m_resultTabs->widget(0);
+        m_resultTabs->removeTab(0);
+        // Later, not now: this can run from inside a slot of the very grid.
+        grid->deleteLater();
+    }
+    m_batchResults.clear();
+    m_batchResultsNotKept = 0;
+    m_batchModel = nullptr;
+    m_batchGrid = nullptr;
+    m_resultTabs->hide();
+    m_grid->show();
+}
+
 void QueryTab::cancel() {
+    // Nothing after the statement in flight is sent, even if it finishes
+    // before the cancel reaches the server.
+    if (m_batch.has_value()) {
+        m_batch->cancel();
+    }
     if (m_executionId == 0 || m_connection == nullptr) {
         return;
     }
@@ -426,20 +579,57 @@ void QueryTab::setCompletionCatalog(const app::CompletionCatalog& catalog) {
     });
 }
 
-void QueryTab::showResultMenu(const QPoint& position) {
+void QueryTab::showResultMenu(ResultGrid* grid, const QPoint& position) {
     QMenu menu(this);
-    m_grid->addCopyActions(menu);
+    grid->addCopyActions(menu);
 
     menu.addSeparator();
     QAction* exportResult = menu.addAction(tr("Export result\u2026"));
-    exportResult->setEnabled(m_model->columnCount() > 0);
+    exportResult->setEnabled(grid->model() != nullptr && grid->model()->columnCount() > 0);
     connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
+    if (!m_batchResults.isEmpty()) {
+        QAction* exportAll = menu.addAction(tr("Export all results\u2026"));
+        exportAll->setEnabled(!isRunning());
+        connect(exportAll, &QAction::triggered, this, [this] { emit exportAllRequested(); });
+    }
 
-    menu.exec(m_grid->viewport()->mapToGlobal(position));
+    menu.exec(grid->viewport()->mapToGlobal(position));
 }
 
 void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns) {
     if (executionId != m_executionId) {
+        return;
+    }
+    if (m_batch.has_value()) {
+        if (m_batchResults.size() >= kMaxBatchResults) {
+            // It still runs; its rows are simply not held.
+            ++m_batchResultsNotKept;
+            return;
+        }
+        auto* grid = new ResultGrid(m_resultTabs);
+        auto* model = new ResultTableModel(grid);
+        grid->setModel(model);
+        grid->applyTheme();
+        grid->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(grid,
+                &QWidget::customContextMenuRequested,
+                this,
+                [this, grid](const QPoint& position) { showResultMenu(grid, position); });
+
+        const auto ordinal = static_cast<qint64>(m_batch->currentNumber());
+        const auto line = static_cast<qint64>(m_span.editorFirstLineOneBased);
+        const int index = m_resultTabs->addTab(
+            grid,
+            tr("%1 \u00b7 line %2").arg(QLocale().toString(ordinal), QLocale().toString(line)));
+        // The user's own SQL, but a tooltip is rich text all the same.
+        m_resultTabs->setTabToolTip(index, escapeForTooltip(m_span.submittedText.trimmed()));
+        m_batchResults.append(BatchResult{.model = model, .line = line, .ordinal = ordinal});
+        m_batchModel = model;
+        m_batchGrid = grid;
+        emit gridAdded(grid);
+
+        model->beginResult(columns);
+        grid->resetFitState();
         return;
     }
     m_model->beginResult(columns);
@@ -460,6 +650,13 @@ void QueryTab::onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk)
     if (executionId != m_executionId) {
         return;
     }
+    if (m_batch.has_value()) {
+        if (m_batchModel != nullptr) {
+            m_batchModel->appendChunk(chunk);
+            m_batchGrid->fitColumnsOnce();
+        }
+        return;
+    }
     m_model->appendChunk(chunk);
     // Fitted once, on the first chunk. Re-fitting per chunk would make a
     // streaming result jitter for as long as it took to arrive.
@@ -471,6 +668,7 @@ void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& s
         m_explaining = false;
         m_executionId = 0;
         emit runningChanged(false);
+        m_lastError = summary.error;
         m_status->showResult(summary, 0);
 
         if (summary.error.isError()) {
@@ -491,7 +689,12 @@ void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& s
     if (executionId != m_executionId) {
         return;
     }
+    if (m_batch.has_value()) {
+        onBatchResultFinished(summary);
+        return;
+    }
     m_executionId = 0;
+    m_lastError = summary.error;
     m_model->endResult(summary);
     m_status->showResult(summary, m_model->rowCount());
 
@@ -505,6 +708,107 @@ void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& s
     emit statementFinished(m_span.submittedText,
                            static_cast<qint64>(summary.execution.count() / 1000),
                            !summary.error.isError());
+    emit runningChanged(false);
+}
+
+void QueryTab::onBatchResultFinished(const db::CommandSummary& summary) {
+    m_executionId = 0;
+    if (m_batchModel != nullptr) {
+        m_batchModel->endResult(summary);
+    }
+    // Into the history one by one, as if each had been run alone.
+    emit statementFinished(m_span.submittedText,
+                           static_cast<qint64>(summary.execution.count() / 1000),
+                           !summary.error.isError());
+
+    using Outcome = core::StatementBatch::Outcome;
+    Outcome outcome = Outcome::Succeeded;
+    if (summary.state == db::ResultState::Cancelled) {
+        outcome = Outcome::Cancelled;
+    } else if (summary.error.isError()) {
+        outcome = Outcome::Failed;
+    }
+    // The history signal above runs other code first; the batch is checked
+    // again rather than assumed.
+    if (!m_batch.has_value()) {
+        return;
+    }
+    if (m_batch->finish(outcome, summary.producedRows, summary.totalElapsed)) {
+        sendNextInBatch();
+        return;
+    }
+    finishBatch(summary);
+}
+
+void QueryTab::finishBatch(const db::CommandSummary& last) {
+    if (!m_batch.has_value()) {
+        return;
+    }
+    const core::StatementBatch batch = std::move(*m_batch);
+    m_batch.reset();
+    m_batchModel = nullptr;
+    m_batchGrid = nullptr;
+    if (m_batchResults.isEmpty()) {
+        // Nothing returned rows: no tabs, and the empty grid as after any
+        // statement without rows.
+        m_resultTabs->hide();
+        m_grid->show();
+    }
+
+    db::CommandSummary shown;
+    const auto notSent = static_cast<int>(batch.notSent());
+    const std::optional<core::StatementBatch::Outcome> stopped = batch.stoppedBy();
+    if (stopped == core::StatementBatch::Outcome::Failed) {
+        // Which statement, where, and that nothing after it was sent: the
+        // server's message alone does not say which of several it was about.
+        shown = last;
+        const auto number = static_cast<int>(batch.finished());
+        const core::QuerySourceSpan& where = batch.statements().at(number - 1);
+        QString context = tr("Statement %1 of %2, on line %3.")
+                              .arg(QLocale().toString(number),
+                                   QLocale().toString(static_cast<int>(batch.size())),
+                                   QLocale().toString(where.editorFirstLineOneBased));
+        if (notSent > 0) {
+            context += QLatin1Char(' ') + notSentText(notSent);
+        }
+        if (!last.error.nextAction().isEmpty()) {
+            context += QLatin1Char(' ') + last.error.nextAction();
+        }
+        core::Error error = core::Error(last.error).withNextAction(context);
+        shown.error = std::move(error);
+        if (const auto& location = shown.error.location(); location.has_value()) {
+            m_editor->showErrorAt(*location);
+        }
+    } else if (stopped == core::StatementBatch::Outcome::Cancelled) {
+        shown = last;
+        if (!shown.error.isError()) {
+            // The cancel came after the server had finished this one.
+            shown.state = db::ResultState::Cancelled;
+            shown.error = core::Error::cancelled();
+        }
+        if (notSent > 0) {
+            core::Error error = core::Error(shown.error).withNextAction(notSentText(notSent));
+            shown.error = std::move(error);
+        }
+    } else {
+        shown.state = db::ResultState::Complete;
+        shown.transactionState = last.transactionState;
+        shown.execution = batch.elapsed();
+        shown.totalElapsed = batch.elapsed();
+        shown.commandTag =
+            tr("%1 statements").arg(QLocale().toString(static_cast<int>(batch.size()))) +
+            QStringLiteral(" \u00b7 ") +
+            (batch.results() == 1
+                 ? tr("1 result")
+                 : tr("%1 results").arg(QLocale().toString(static_cast<int>(batch.results()))));
+        if (m_batchResultsNotKept > 0) {
+            shown.commandTag +=
+                QStringLiteral(" \u00b7 ") + tr("rows kept for the first %1").arg(kMaxBatchResults);
+        }
+    }
+
+    m_lastError = shown.error;
+    m_status->showResult(shown, 0);
     emit runningChanged(false);
 }
 

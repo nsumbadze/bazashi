@@ -58,6 +58,37 @@ QStringList scriptResultFileNames(const QString& scriptPath,
     return names;
 }
 
+/// The results "Export all results" writes, from the tab in front: a SQL
+/// file run's, or a console's run of several statements. Empty for anything
+/// else.
+QList<ScriptTab::KeptResult> resultsOf(QWidget* tab) {
+    if (const auto* script = qobject_cast<ScriptTab*>(tab)) {
+        return script->results();
+    }
+    QList<ScriptTab::KeptResult> results;
+    if (const auto* query = qobject_cast<QueryTab*>(tab)) {
+        for (const QueryTab::BatchResult& result : query->batchResults()) {
+            results.append(ScriptTab::KeptResult{
+                .model = result.model, .line = result.line, .ordinal = result.ordinal});
+        }
+    }
+    return results;
+}
+
+/// What the files are named after: the SQL file, or "console" for a console
+/// that is not one.
+QString sourcePathOf(QWidget* tab) {
+    if (const auto* script = qobject_cast<ScriptTab*>(tab)) {
+        return script->path();
+    }
+    if (const auto* query = qobject_cast<QueryTab*>(tab); query != nullptr) {
+        if (!query->filePath().isEmpty()) {
+            return query->filePath();
+        }
+    }
+    return QStringLiteral("console");
+}
+
 } // namespace
 
 DataActions::DataActions(QTabWidget& tabs, QStatusBar& statusBar, QWidget& parent)
@@ -168,22 +199,24 @@ void DataActions::exportResult() {
 }
 
 void DataActions::exportAllResults() {
-    auto* script = qobject_cast<ScriptTab*>(m_tabs.currentWidget());
-    if (script == nullptr || script->resultCount() == 0) {
+    QWidget* front = m_tabs.currentWidget();
+    const QList<ScriptTab::KeptResult> offered = resultsOf(front);
+    if (offered.isEmpty()) {
         return;
     }
 
     ExportSubject subject;
-    subject.baseName = QFileInfo(script->path()).completeBaseName();
-    const QList<ScriptTab::KeptResult> offered = script->results();
+    subject.baseName = QFileInfo(sourcePathOf(front)).completeBaseName();
     ExportBatch batch;
     batch.results = static_cast<int>(offered.size());
     batch.cut = static_cast<int>(std::ranges::count_if(
         offered, [](const ScriptTab::KeptResult& result) { return result.truncated; }));
-    batch.notKept = script->resultsNotKept();
+    if (const auto* script = qobject_cast<ScriptTab*>(front)) {
+        batch.notKept = script->resultsNotKept();
+    }
     subject.batch = batch;
 
-    const QPointer<ScriptTab> guard(script);
+    const QPointer<QWidget> guard(front);
     ExportDialog dialog(subject, &m_parent);
     if (runDialog(dialog) != QDialog::Accepted) {
         return;
@@ -201,14 +234,14 @@ void DataActions::exportAllResults() {
 
     // Read again rather than trusting what the dialog was shown: a run still
     // going can replace results while the dialog is open.
-    const QList<ScriptTab::KeptResult> results = guard->results();
+    const QList<ScriptTab::KeptResult> results = resultsOf(guard);
     // Guarded now, before the question below spins an event loop of its own.
     QList<QPointer<ResultTableModel>> models;
     for (const ScriptTab::KeptResult& result : results) {
         models.append(QPointer<ResultTableModel>(result.model));
     }
     const db::ExportOptions options = dialog.options();
-    const QStringList names = scriptResultFileNames(guard->path(), results, options.format);
+    const QStringList names = scriptResultFileNames(sourcePathOf(guard), results, options.format);
     const QDir directory(folder);
 
     int existing = 0;

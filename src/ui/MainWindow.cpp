@@ -497,7 +497,14 @@ void MainWindow::registerCommands() {
                                [this] {
                                    const auto* script =
                                        qobject_cast<ScriptTab*>(m_tabs->currentWidget());
-                                   return script != nullptr && script->resultCount() > 0;
+                                   if (script != nullptr) {
+                                       return script->resultCount() > 0;
+                                   }
+                                   // A console's run of several statements,
+                                   // once it has finished.
+                                   const QueryTab* query = currentTab();
+                                   return query != nullptr && !query->isRunning() &&
+                                          !query->batchResults().isEmpty();
                                },
                            .invoke = [this] { m_data->exportAllResults(); }});
 
@@ -672,6 +679,24 @@ void MainWindow::registerCommands() {
                                           !tab->isRunning();
                                },
                            .invoke = [this] { runCurrentTab(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("query.runAll"),
+                           .title = tr("Run all statements"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Alt+Return"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const QueryTab* tab = currentTab();
+                                   return tab != nullptr && tab->connection() != nullptr &&
+                                          !tab->isRunning();
+                               },
+                           .invoke =
+                               [this] {
+                                   if (QueryTab* tab = currentTab()) {
+                                       tab->runAll();
+                                   }
+                               }});
 
     const auto canExplain = [this] {
         const QueryTab* tab = currentTab();
@@ -1716,6 +1741,13 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     auto* tab = new QueryTab(connection, this);
     m_clipboard->bind(tab->editor());
     m_clipboard->bind(tab->resultGrid());
+    // A run of several statements makes a grid per result; each needs the
+    // same copy commands as the first.
+    connect(tab, &QueryTab::gridAdded, this, [this](ResultGrid* grid) {
+        m_clipboard->bind(grid);
+        m_commands.contextChanged();
+    });
+    connect(tab, &QueryTab::exportAllRequested, this, [this] { m_data->exportAllResults(); });
     if (!sql.isEmpty()) {
         tab->setText(sql);
     }

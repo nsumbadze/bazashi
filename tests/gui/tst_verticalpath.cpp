@@ -39,7 +39,8 @@ private slots:
     void aSyntaxErrorPutsTheCaretOnTheOffendingToken();
     void selectionWinsOverTheStatementUnderTheCursor();
     void runningWithNoStatementSaysWhatToDo();
-    void aSelectionOfSeveralStatementsIsRefusedBeforeSending();
+    void aSelectionOfSeveralStatementsRunsEachInItsOwnTab();
+    void aFailingStatementStopsTheRestOfTheRun();
     void productionConnectionsAreVisiblyMarked();
     void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
     void explainShowsAPlanInsteadOfTheGrid();
@@ -217,11 +218,11 @@ void TestVerticalPath::runningWithNoStatementSaysWhatToDo() {
     QVERIFY2(foundAdvice, "an empty run must explain what to do instead of failing silently");
 }
 
-void TestVerticalPath::aSelectionOfSeveralStatementsIsRefusedBeforeSending() {
-    // Selecting two statements and pressing Run used to send both, and the
-    // server answered with "[42601] cannot insert multiple commands into a
-    // prepared statement" -- true, and no help. The tab now counts them first
-    // and says what to do instead; nothing reaches the server.
+void TestVerticalPath::aSelectionOfSeveralStatementsRunsEachInItsOwnTab() {
+    // Selecting two statements and pressing Run used to send both at once, and
+    // the server answered "[42601] cannot insert multiple commands into a
+    // prepared statement". Now each runs on its own, one after the other, and
+    // each result gets a tab.
     ui::MainWindow window;
     window.show();
 
@@ -229,34 +230,86 @@ void TestVerticalPath::aSelectionOfSeveralStatementsIsRefusedBeforeSending() {
     QVERIFY(connection != nullptr);
 
     ui::QueryTab* tab = window.addQueryTab(connection);
-    tab->setText(QStringLiteral("SELECT 111;\n\n-- the second one\nSELECT 222;\n"));
+    tab->setText(QStringLiteral("SELECT 111 AS a;\n\n-- the second one\nSELECT 222 AS b;\n"));
     tab->editor()->selectAll();
 
     const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
     QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
-    // Long enough for a round trip to the server, which is what this asserts
-    // never happened.
-    QTest::qWait(1000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
 
-    QVERIFY(!tab->isRunning());
-    QCOMPARE(finished.count(), 0);
-    QVERIFY2(tab->resultModel()->columnCount() == 0, "nothing should have been executed");
+    // Each statement is its own execution, and each is in the history.
+    QCOMPARE(finished.count(), 2);
+    const auto& results = tab->batchResults();
+    QCOMPARE(results.size(), 2);
+    QCOMPARE(results.at(0).model->index(0, 0).data().toString(), QStringLiteral("111"));
+    QCOMPARE(results.at(1).model->index(0, 0).data().toString(), QStringLiteral("222"));
+    QCOMPARE(results.at(1).line, 4);
 
+    auto* tabs = tab->findChild<QTabWidget*>(QStringLiteral("resultTabs"));
+    QVERIFY(tabs != nullptr);
+    QVERIFY(!tabs->isHidden());
+    QCOMPARE(tabs->count(), 2);
+    // What the window exports and copies is the tab in front.
+    tabs->setCurrentIndex(1);
+    QCOMPARE(tab->resultModel(), results.at(1).model);
+
+    // EXPLAIN still takes one statement, and says so.
+    tab->editor()->selectAll();
+    tab->explain(false);
     bool explained = false;
     for (const QLabel* label : tab->findChildren<QLabel*>()) {
         if (label->text().contains(QStringLiteral("2 statements")) &&
-            label->text().contains(QStringLiteral("Run SQL file"))) {
+            label->text().contains(QStringLiteral("EXPLAIN takes one"))) {
             explained = true;
         }
     }
-    QVERIFY2(explained, "the refusal must say how many statements and what to do instead");
+    QVERIFY2(explained, "EXPLAIN of two statements must say it takes one");
 
-    // One statement selected, with a trailing comment and semicolon, still runs.
+    // One statement is the old layout: no tabs.
     tab->setText(QStringLiteral("SELECT 333; -- just the one\n"));
     tab->editor()->selectAll();
     QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
-    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QVERIFY(tabs->isHidden());
+    QVERIFY(tab->batchResults().isEmpty());
     QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("333"));
+}
+
+void TestVerticalPath::aFailingStatementStopsTheRestOfTheRun() {
+    // The first failure ends the run: nothing after it is sent. Proven with a
+    // statement that would leave a trace -- a temporary table -- after the
+    // failing one, and a check that the table does not exist.
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    tab->setText(QStringLiteral("SELECT 1;\n"
+                                "SELECT * FROM bazashi_no_such_table;\n"
+                                "CREATE TEMP TABLE bazashi_after_failure (i int);\n"));
+    const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
+    tab->runAll();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(finished.count(), 2);
+
+    bool explained = false;
+    for (const QLabel* label : tab->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("Statement 2 of 3, on line 2")) &&
+            label->text().contains(QStringLiteral("1 statement after it was not sent"))) {
+            explained = true;
+        }
+    }
+    QVERIFY2(explained,
+             "the status must say which statement failed and that the rest were not sent");
+
+    tab->setText(QStringLiteral("SELECT to_regclass('pg_temp.bazashi_after_failure') IS NULL"));
+    tab->run();
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("t"));
 }
 
 void TestVerticalPath::productionConnectionsAreVisiblyMarked() {
