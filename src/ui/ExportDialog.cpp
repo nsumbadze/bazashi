@@ -51,6 +51,8 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_format->addItem(tr("JSON"), QVariant::fromValue(static_cast<int>(db::ExportFormat::Json)));
     m_format->addItem(tr("SQL INSERT statements"),
                       QVariant::fromValue(static_cast<int>(db::ExportFormat::SqlInsert)));
+    m_format->addItem(tr("Pretty (text table)"),
+                      QVariant::fromValue(static_cast<int>(db::ExportFormat::Pretty)));
 
     m_delimiter = new QComboBox(this);
     m_delimiter->addItem(tr("Comma  ,"), QStringLiteral(","));
@@ -180,6 +182,22 @@ void ExportDialog::validate() {
                         nullptr,
                         m_subject.pendingEdits));
     }
+    // Pretty holds every row before it writes the first line, so it has a
+    // ceiling. Said here, with the number, rather than after the user has
+    // waited for a whole table to come back from the server.
+    const bool pretty = currentFormat() == db::ExportFormat::Pretty;
+    const long long rowsToWrite = whole ? m_subject.totalRows : m_subject.rowsLoaded;
+    const bool tooLargeForPretty =
+        pretty && rowsToWrite > static_cast<long long>(db::ResultExporter::kPrettyMaxRows);
+    if (tooLargeForPretty) {
+        notes.append(tr("That is too many rows for Pretty, which stops at %1. Use CSV for a "
+                        "result this size.")
+                         .arg(QLocale().toString(
+                             static_cast<qulonglong>(db::ResultExporter::kPrettyMaxRows))));
+    } else if (pretty) {
+        notes.append(tr("Pretty is for reading: NULL is written as <null>, and the file is not "
+                        "meant to be imported back."));
+    }
     int ticked = 0;
     for (int row = 0; row < m_columns->count(); ++row) {
         ticked += m_columns->item(row)->checkState() == Qt::Checked ? 1 : 0;
@@ -192,7 +210,7 @@ void ExportDialog::validate() {
     m_summary->setText(notes.join(QLatin1Char(' ')));
 
     const bool needsTable = currentFormat() == db::ExportFormat::SqlInsert;
-    const bool ready = !m_path->text().trimmed().isEmpty() &&
+    const bool ready = !tooLargeForPretty && !m_path->text().trimmed().isEmpty() &&
                        (ticked > 0 || m_columns->count() == 0) &&
                        (!needsTable || !m_table->text().trimmed().isEmpty());
     m_buttons->button(QDialogButtonBox::Save)->setEnabled(ready);

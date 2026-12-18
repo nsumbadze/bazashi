@@ -93,6 +93,14 @@ private:
     bool m_done = false;
 };
 
+/// The limits a whole-table read for this export runs under.
+///
+/// Every format but Pretty writes each chunk and lets it go, so the read has
+/// no cumulative limit. Pretty keeps every chunk until the last row: its read
+/// stops one row past what Pretty will hold -- enough for the exporter to say
+/// so -- and keeps the per-result memory limit an ordinary query has.
+[[nodiscard]] db::ResultLimits wholeTableLimits(const db::ExportOptions& options);
+
 /// The selected cells, formatted for the clipboard.
 ///
 /// Adminer's most-used affordance and the one thing a grid is for that no
