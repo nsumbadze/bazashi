@@ -70,6 +70,7 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
 
 * **done** — CSV and JSON export, with chosen columns, and the whole table or the page
 * **done** — SQL INSERT export
+* **done** — Pretty export: a text table for reading, measured in terminal columns
 * **done** — CSV import, all rows or none, with a column mapping, streamed through
   `COPY … FROM STDIN`
 * **done** — Whole-database dump and restore through `pg_dump` / `pg_restore` / `psql`

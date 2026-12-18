@@ -65,6 +65,10 @@ bazashi_add_test(NAME tst_fuzzy LABEL unit
     SOURCES tst_fuzzy.cpp
     LIBS bazashi_core)
 
+bazashi_add_test(NAME tst_textwidth LABEL unit
+    SOURCES tst_textwidth.cpp
+    LIBS bazashi_core)
+
 bazashi_add_test(NAME tst_commandregistry LABEL unit
     SOURCES tst_commandregistry.cpp
     LIBS bazashi_app bazashi_db bazashi_core)

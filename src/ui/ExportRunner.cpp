@@ -128,6 +128,15 @@ QString quoteTableIdentifier(const QString& typed) {
     return quoted.join(QLatin1Char('.'));
 }
 
+db::ResultLimits wholeTableLimits(const db::ExportOptions& options) {
+    if (options.format != db::ExportFormat::Pretty) {
+        return db::ResultLimits::streaming();
+    }
+    db::ResultLimits limits;
+    limits.maxRows = db::ResultExporter::kPrettyMaxRows + 1;
+    return limits;
+}
+
 StreamingExport::StreamingExport(app::Connection& connection,
                                  quint64 executionId,
                                  const QString& path,
@@ -198,7 +207,7 @@ void StreamingExport::onChunk(quint64 executionId, const db::ResultChunkPtr& chu
     if (executionId != m_executionId || m_done || m_exporter == nullptr) {
         return;
     }
-    if (!m_exporter->writeChunk(*chunk)) {
+    if (!m_exporter->writeChunk(chunk)) {
         fail(m_exporter->error());
         return;
     }
@@ -210,6 +219,13 @@ void StreamingExport::onFinished(quint64 executionId, const db::CommandSummary& 
         return;
     }
     if (summary.error.isError()) {
+        // Pretty reads under a memory limit, and the session's words for
+        // reaching it suggest a whole-table export -- which is what this is.
+        if (m_options.format == db::ExportFormat::Pretty &&
+            summary.error.kind() == core::ErrorKind::ResourceLimit) {
+            fail(db::ResultExporter::prettyTooLargeError());
+            return;
+        }
         // Rows may already have been written. They are not kept: half a table
         // in a file called after the whole one is worse than no file.
         fail(summary.error.toDisplayString());
@@ -276,8 +292,8 @@ exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOpt
     if (!exporter.begin()) {
         return fail(file);
     }
-    for (const db::ResultChunk* chunk : model.chunks()) {
-        if (!exporter.writeChunk(*chunk)) {
+    for (const db::ResultChunkPtr& chunk : model.chunks()) {
+        if (!exporter.writeChunk(chunk)) {
             return fail(file);
         }
     }
