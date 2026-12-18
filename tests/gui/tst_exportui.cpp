@@ -10,9 +10,12 @@
 // not in the database yet -- are said out loud before a file name is chosen.
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -143,6 +146,13 @@ private slots:
     void copyingASelectionKeepsRowsAndNulls();
     void copyingAsInsertQuotesValuesAndNames();
     void sparseSelectionsKeepColumnAlignment();
+
+    void aPrettyExportThroughTheDialogIsAPrivateTextTable_data();
+    void aPrettyExportThroughTheDialogIsAPrivateTextTable();
+    void prettyHidesWhatItIgnoresAndSaysItIsForReading();
+    void prettyOverTheRowCapIsRefusedBeforeAFileIsChosen();
+    void aStreamedPrettyOverTheMemoryLimitSaysUseCsv();
+    void onlyAPrettyWholeTableReadIsLimited();
 
 private:
     static void createPublicFile(const QString& path);
@@ -454,6 +464,9 @@ void TestExportUi::switchingFormatChangesOnlyTheExtension() {
     // Directory and chosen name survive; only the suffix moves.
     dialog.setFormat(db::ExportFormat::SqlInsert);
     QCOMPARE(dialog.filePath(), QStringLiteral("/home/somebody/exports/my report.sql"));
+
+    dialog.setFormat(db::ExportFormat::Pretty);
+    QCOMPARE(dialog.filePath(), QStringLiteral("/home/somebody/exports/my report.txt"));
 }
 
 void TestExportUi::sqlInsertCannotBeStartedWithoutATable() {
@@ -584,6 +597,214 @@ void TestExportUi::copyingAsInsertQuotesValuesAndNames() {
     const QString nulled = ui::copySelection(
         withNull, {withNull.index(2, 0), withNull.index(2, 1)}, QStringLiteral("t"), false);
     QVERIFY2(nulled.contains(QStringLiteral("VALUES ('3', NULL)")), qPrintable(nulled));
+}
+
+void TestExportUi::aPrettyExportThroughTheDialogIsAPrivateTextTable_data() {
+    addExportPaths();
+}
+
+void TestExportUi::aPrettyExportThroughTheDialogIsAPrivateTextTable() {
+    // The route DataActions takes: the dialog decides format and path, the
+    // runner writes. Pretty differs from the other formats in holding chunks
+    // until the end, and that must not change where or how the file lands.
+    QFETCH(bool, streaming);
+    if (::geteuid() == 0) {
+        QSKIP("running as root, where file permissions do not restrain anything");
+    }
+
+    ui::ResultTableModel model;
+    fill(model);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ui::ExportDialog dialog(
+        ui::ExportSubject{.rowsLoaded = model.rowCount(),
+                          .complete = true,
+                          .pendingEdits = 0,
+                          .qualifiedTable = {},
+                          .baseName = QStringLiteral("t"),
+                          .columnNames = {QStringLiteral("id"), QStringLiteral("name")},
+                          .totalRows = -1});
+    dialog.setFilePath(directory.filePath(QStringLiteral("result.csv")));
+    dialog.setFormat(db::ExportFormat::Pretty);
+    const QString path = dialog.filePath();
+    QCOMPARE(QFileInfo(path).fileName(), QStringLiteral("result.txt"));
+
+    if (streaming) {
+        app::Connection connection(db::ConnectionConfig{});
+        auto* writer = new ui::StreamingExport(connection, 17, path, dialog.options());
+        QSignalSpy finished(writer, &ui::StreamingExport::finished);
+        emit connection.resultStarted(17, columns());
+        emit connection.rowsChunk(17, chunkOf({{QStringLiteral("1"), QStringLiteral("one")}}));
+        emit connection.rowsChunk(17,
+                                  chunkOf({{QStringLiteral("2"), QStringLiteral("two")},
+                                           {QStringLiteral("3"), QString()}}));
+        emit connection.resultFinished(17, db::CommandSummary{});
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(0).value<quint64>(), quint64{3});
+        QCoreApplication::sendPostedEvents(writer, QEvent::DeferredDelete);
+    } else {
+        const ui::ExportOutcome outcome = ui::exportResult(model, path, dialog.options());
+        QVERIFY2(outcome.ok, qPrintable(outcome.error));
+        QCOMPARE(outcome.rows, quint64{3});
+    }
+
+    QCOMPARE(contentsOf(path),
+             QStringLiteral("+----+--------+\n"
+                            "| id | name   |\n"
+                            "+----+--------+\n"
+                            "| 1  | one    |\n"
+                            "| 2  | two    |\n"
+                            "| 3  | <null> |\n"
+                            "+----+--------+\n"));
+    struct stat status = {};
+    QCOMPARE(::stat(QFile::encodeName(path).constData(), &status), 0);
+    QCOMPARE(status.st_mode & 0777, mode_t{0600});
+}
+
+void TestExportUi::prettyHidesWhatItIgnoresAndSaysItIsForReading() {
+    ui::ExportDialog dialog(ui::ExportSubject{.rowsLoaded = 3,
+                                              .complete = true,
+                                              .pendingEdits = 0,
+                                              .qualifiedTable = QStringLiteral("\"t\""),
+                                              .baseName = QStringLiteral("t"),
+                                              .columnNames = {},
+                                              .totalRows = -1});
+    QComboBox* separator = nullptr;
+    for (auto* combo : dialog.findChildren<QComboBox*>()) {
+        if (combo->itemText(0).startsWith(QStringLiteral("Comma"))) {
+            separator = combo;
+        }
+    }
+    auto* header = dialog.findChild<QCheckBox*>();
+    QLineEdit* table = nullptr;
+    for (auto* edit : dialog.findChildren<QLineEdit*>()) {
+        if (edit->placeholderText() == QStringLiteral("schema.table")) {
+            table = edit;
+        }
+    }
+    QVERIFY(separator != nullptr && header != nullptr && table != nullptr);
+    QVERIFY(separator->isVisibleTo(&dialog));
+    QVERIFY(header->isVisibleTo(&dialog));
+
+    // A separator and a header switch that did nothing would be controls
+    // that lie, and Pretty has no table to name.
+    dialog.setFormat(db::ExportFormat::Pretty);
+    QVERIFY(!separator->isVisibleTo(&dialog));
+    QVERIFY(!header->isVisibleTo(&dialog));
+    QVERIFY(!table->isVisibleTo(&dialog));
+    QVERIFY2(dialog.summaryText().contains(QStringLiteral("not meant to be imported back")),
+             qPrintable(dialog.summaryText()));
+
+    auto* buttons = dialog.findChild<QDialogButtonBox*>();
+    QVERIFY(buttons != nullptr);
+    QVERIFY(buttons->button(QDialogButtonBox::Save)->isEnabled());
+}
+
+void TestExportUi::prettyOverTheRowCapIsRefusedBeforeAFileIsChosen() {
+    const auto overTheCap = static_cast<int>(db::ResultExporter::kPrettyMaxRows) + 1;
+
+    // Loaded rows: the count is exact, and the export would certainly fail.
+    ui::ExportDialog loaded(ui::ExportSubject{.rowsLoaded = overTheCap,
+                                              .complete = true,
+                                              .pendingEdits = 0,
+                                              .qualifiedTable = {},
+                                              .baseName = QStringLiteral("t"),
+                                              .columnNames = {},
+                                              .totalRows = -1});
+    QPushButton* save = loaded.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
+    loaded.setFormat(db::ExportFormat::Pretty);
+    QVERIFY2(loaded.summaryText().contains(QStringLiteral("too many rows for Pretty")),
+             qPrintable(loaded.summaryText()));
+    QVERIFY2(loaded.summaryText().contains(QStringLiteral("CSV")),
+             qPrintable(loaded.summaryText()));
+    QVERIFY(!save->isEnabled());
+    loaded.setFormat(db::ExportFormat::Csv);
+    QVERIFY(save->isEnabled());
+
+    // The whole table: a page fits, the table does not. Only the choice that
+    // would read the table again is refused.
+    ui::ExportDialog whole(ui::ExportSubject{.rowsLoaded = 500,
+                                             .complete = true,
+                                             .pendingEdits = 0,
+                                             .qualifiedTable = QStringLiteral("\"t\""),
+                                             .baseName = QStringLiteral("t"),
+                                             .columnNames = {},
+                                             .totalRows = overTheCap});
+    save = whole.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save);
+    QComboBox* rows = nullptr;
+    for (auto* combo : whole.findChildren<QComboBox*>()) {
+        if (combo->count() == 2 && combo->itemData(1).toBool()) {
+            rows = combo;
+        }
+    }
+    QVERIFY(rows != nullptr);
+    whole.setFormat(db::ExportFormat::Pretty);
+    QVERIFY(save->isEnabled());
+    rows->setCurrentIndex(1);
+    QVERIFY(whole.exportsWholeTable());
+    QVERIFY2(whole.summaryText().contains(QStringLiteral("too many rows for Pretty")),
+             qPrintable(whole.summaryText()));
+    QVERIFY(!save->isEnabled());
+}
+
+void TestExportUi::aStreamedPrettyOverTheMemoryLimitSaysUseCsv() {
+    // A whole-table Pretty read runs under the per-result memory limit. The
+    // session's message for reaching it recommends a whole-table export,
+    // which is advice to do what just failed; Pretty says to use CSV instead.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    for (const db::ExportFormat format : {db::ExportFormat::Pretty, db::ExportFormat::Csv}) {
+        app::Connection connection(db::ConnectionConfig{});
+        db::ExportOptions options;
+        options.format = format;
+        const QString path = directory.filePath(
+            QStringLiteral("big.%1").arg(QString::fromLatin1(db::fileExtension(format))));
+        auto* writer = new ui::StreamingExport(connection, 17, path, options);
+        QSignalSpy failed(writer, &ui::StreamingExport::failed);
+        emit connection.resultStarted(17, columns());
+        emit connection.rowsChunk(17, chunkOf({{QStringLiteral("1"), QStringLiteral("one")}}));
+        db::CommandSummary summary;
+        summary.state = db::ResultState::Partial;
+        summary.error = core::Error(core::ErrorKind::ResourceLimit,
+                                    QStringLiteral("Result memory limit reached."));
+        emit connection.resultFinished(17, summary);
+
+        QCOMPARE(failed.count(), 1);
+        const QString message = failed.at(0).at(0).toString();
+        if (format == db::ExportFormat::Pretty) {
+            QCOMPARE(message, db::ResultExporter::prettyTooLargeError());
+        } else {
+            QVERIFY2(message.contains(QStringLiteral("Result memory limit reached")),
+                     qPrintable(message));
+        }
+        QVERIFY(!QFile::exists(path));
+        QCoreApplication::sendPostedEvents(writer, QEvent::DeferredDelete);
+    }
+}
+
+void TestExportUi::onlyAPrettyWholeTableReadIsLimited() {
+    // The streaming formats release each chunk as they write it, so their
+    // read must not stop at a query's limits: that is the point of a
+    // whole-table export.
+    for (const db::ExportFormat format :
+         {db::ExportFormat::Csv, db::ExportFormat::Json, db::ExportFormat::SqlInsert}) {
+        db::ExportOptions options;
+        options.format = format;
+        const db::ResultLimits limits = ui::wholeTableLimits(options);
+        QCOMPARE(limits.maxRows, std::size_t{0});
+        QCOMPARE(limits.maxBytes, std::size_t{0});
+    }
+
+    // Pretty holds every chunk. One row past its cap is enough for the
+    // exporter to refuse, and the byte limit stands in case the rows are wide.
+    db::ExportOptions options;
+    options.format = db::ExportFormat::Pretty;
+    const db::ResultLimits limits = ui::wholeTableLimits(options);
+    QCOMPARE(limits.maxRows, std::size_t{db::ResultExporter::kPrettyMaxRows + 1});
+    QCOMPARE(limits.maxBytes, db::ResultLimits{}.maxBytes);
+    QVERIFY(limits.maxBytes > 0);
 }
 
 QTEST_MAIN(TestExportUi)

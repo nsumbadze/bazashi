@@ -62,8 +62,9 @@ public:
     ///
     /// Handed out as pointers rather than copied: an export of a large result
     /// that first duplicates every row defeats the point of never copying them
-    /// in the first place.
-    [[nodiscard]] QList<const db::ResultChunk*> chunks() const;
+    /// in the first place. Shared pointers, because the Pretty export holds
+    /// them until it has seen the last row.
+    [[nodiscard]] QList<db::ResultChunkPtr> chunks() const;
 
     // --- editing -----------------------------------------------------------
     //

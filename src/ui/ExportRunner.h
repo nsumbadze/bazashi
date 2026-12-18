@@ -28,7 +28,9 @@ struct ExportOutcome {
 /// Streams a model's loaded rows to a file.
 ///
 /// Chunk by chunk, through db::ResultExporter, so a 200 000-row export costs
-/// one chunk of memory rather than a second copy of the whole result.
+/// one chunk of memory rather than a second copy of the whole result. Pretty
+/// holds the model's chunk pointers until it has measured every row, which for
+/// rows the grid already holds costs nothing more.
 ///
 /// Written through QSaveFile: a failure halfway leaves the previous file, or
 /// no file, but never a truncated one that looks complete. An export you
@@ -90,6 +92,14 @@ private:
     std::unique_ptr<db::ResultExporter> m_exporter;
     bool m_done = false;
 };
+
+/// The limits a whole-table read for this export runs under.
+///
+/// Every format but Pretty writes each chunk and lets it go, so the read has
+/// no cumulative limit. Pretty keeps every chunk until the last row: its read
+/// stops one row past what Pretty will hold -- enough for the exporter to say
+/// so -- and keeps the per-result memory limit an ordinary query has.
+[[nodiscard]] db::ResultLimits wholeTableLimits(const db::ExportOptions& options);
 
 /// The selected cells, formatted for the clipboard.
 ///

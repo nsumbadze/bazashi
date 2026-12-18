@@ -15,6 +15,7 @@
 
 #include <memory>
 
+#include "core/TextWidth.h"
 #include "db/api/ResultExport.h"
 #include "support/TestSupport.h"
 
@@ -46,13 +47,31 @@ QList<ColumnMeta> columnsNamed(const QStringList& names) {
     return columns;
 }
 
+constexpr unsigned int kInt4 = 23;
+constexpr unsigned int kInt8 = 20;
+constexpr unsigned int kText = 25;
+
+QList<ColumnMeta> typedColumns(const QList<QPair<QString, unsigned int>>& namesAndTypes) {
+    QList<ColumnMeta> columns;
+    for (const auto& [name, type] : namesAndTypes) {
+        columns.append(ColumnMeta{.name = name, .typeOid = type});
+    }
+    return columns;
+}
+
+ExportOptions pretty() {
+    ExportOptions options;
+    options.format = ExportFormat::Pretty;
+    return options;
+}
+
 QString exported(const QList<ColumnMeta>& columns,
                  const ResultChunkPtr& chunk,
                  const ExportOptions& options) {
     QBuffer buffer;
     buffer.open(QIODevice::WriteOnly);
     ResultExporter exporter(buffer, columns, options);
-    if (!exporter.begin() || !exporter.writeChunk(*chunk) || !exporter.end()) {
+    if (!exporter.begin() || !exporter.writeChunk(chunk) || !exporter.end()) {
         return QStringLiteral("<<error: %1>>").arg(exporter.error());
     }
     return QString::fromUtf8(buffer.data());
@@ -78,6 +97,13 @@ private slots:
     void severalChunksProduceOneDocument();
     void aFailedWriteIsReportedNotSwallowed();
     void onlyTheChosenColumnsAreWritten();
+
+    void prettyDrawsABorderedTable();
+    void prettyMeasuresWidthInTerminalColumns();
+    void prettyWritesNullAsAWordAndKeepsEachRowOnOneLine();
+    void prettyOfNoRowsIsTheHeaderBetweenBorders();
+    void prettyWritesOnlyTheChosenColumns();
+    void prettyStopsAtTheRowCapAndSaysUseCsv();
 };
 
 void TestResultExport::init() {
@@ -236,8 +262,8 @@ void TestResultExport::severalChunksProduceOneDocument() {
                                           .columns = {}});
 
     QVERIFY(exporter.begin());
-    QVERIFY(exporter.writeChunk(*chunkOf({{QStringLiteral("1")}}, 1)));
-    QVERIFY(exporter.writeChunk(*chunkOf({{QStringLiteral("2")}, {QStringLiteral("3")}}, 1)));
+    QVERIFY(exporter.writeChunk(chunkOf({{QStringLiteral("1")}}, 1)));
+    QVERIFY(exporter.writeChunk(chunkOf({{QStringLiteral("2")}, {QStringLiteral("3")}}, 1)));
     QVERIFY(exporter.end());
     QCOMPARE(exporter.rowsWritten(), quint64{3});
 
@@ -294,6 +320,158 @@ void TestResultExport::onlyTheChosenColumnsAreWritten() {
     options.format = ExportFormat::Csv;
     options.columns = {0, 99};
     QCOMPARE(exported(columns, chunk, options), QStringLiteral("id\n1\n2\n"));
+}
+
+void TestResultExport::prettyDrawsABorderedTable() {
+    // The shape the mysql client and DataGrip both produce, which is what
+    // people expect to paste. Numbers line up on the right, text on the left,
+    // and a NULL number lines up with the numbers.
+    const QString out = exported(
+        typedColumns({{QStringLiteral("id"), kInt4},
+                      {QStringLiteral("bc_id"), kInt8},
+                      {QStringLiteral("league_name"), kText}}),
+        chunkOf(
+            {{QStringLiteral("1"), QStringLiteral("24008102"), QStringLiteral("Brazil. Serie A")},
+             {QStringLiteral("2"), std::nullopt, QStringLiteral("ქართული ლიგა")}},
+            3),
+        pretty());
+    QCOMPARE(out,
+             QStringLiteral("+----+----------+-----------------+\n"
+                            "| id | bc_id    | league_name     |\n"
+                            "+----+----------+-----------------+\n"
+                            "|  1 | 24008102 | Brazil. Serie A |\n"
+                            "|  2 |   <null> | ქართული ლიგა    |\n"
+                            "+----+----------+-----------------+\n"));
+    QCOMPARE(QString::fromLatin1(fileExtension(ExportFormat::Pretty)), QStringLiteral("txt"));
+}
+
+void TestResultExport::prettyMeasuresWidthInTerminalColumns() {
+    // Padded by UTF-16 length, the ideographs' row comes out three columns
+    // too wide and the combining accent's one column too narrow, and every
+    // border after them is in the wrong place.
+    const QString out = exported(typedColumns({{QStringLiteral("v"), kText}}),
+                                 chunkOf({{QStringLiteral("日本語")},
+                                          {QStringLiteral("e\u0301")},
+                                          {QStringLiteral("\U0001F600")},
+                                          {QStringLiteral("abcdef")},
+                                          {QStringLiteral("ქართ")}},
+                                         1),
+                                 pretty());
+    QCOMPARE(out,
+             QStringLiteral("+--------+\n"
+                            "| v      |\n"
+                            "+--------+\n"
+                            "| 日本語 |\n"
+                            "| e\u0301      |\n"
+                            "| \U0001F600     |\n"
+                            "| abcdef |\n"
+                            "| ქართ   |\n"
+                            "+--------+\n"));
+
+    // Said the other way: every line is as wide as every other on screen.
+    const QStringList lines = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString& line : lines) {
+        QCOMPARE(bazashi::core::terminalWidth(line), qsizetype{10});
+    }
+}
+
+void TestResultExport::prettyWritesNullAsAWordAndKeepsEachRowOnOneLine() {
+    // Pretty is for reading, so NULL is a visible word rather than an empty
+    // cell that looks like the empty string -- and is the one format where
+    // the text "<null>" looks the same, which the header comment admits.
+    const QString out =
+        exported(typedColumns({{QStringLiteral("a"), kText}, {QStringLiteral("b"), kText}}),
+                 chunkOf({{std::nullopt, QString()},
+                          {QStringLiteral("one\ntwo"), QStringLiteral("x\ty\r")},
+                          {QStringLiteral("bell\u0007"), QStringLiteral("\u202Eevil")}},
+                         2),
+                 pretty());
+    QCOMPARE(out,
+             QStringLiteral("+------------+------------+\n"
+                            "| a          | b          |\n"
+                            "+------------+------------+\n"
+                            "| <null>     |            |\n"
+                            "| one\\ntwo   | x\\ty\\r     |\n"
+                            "| bell\\u0007 | \\u202eevil |\n"
+                            "+------------+------------+\n"));
+    // Three rows, two borders around the header, one at the end.
+    QCOMPARE(out.count(QLatin1Char('\n')), 3 + 4);
+}
+
+void TestResultExport::prettyOfNoRowsIsTheHeaderBetweenBorders() {
+    // includeHeader is a CSV option: a table with no names is a grid of
+    // values nobody can read, so Pretty writes them regardless.
+    ExportOptions options = pretty();
+    options.includeHeader = false;
+    const QString out =
+        exported(typedColumns({{QStringLiteral("id"), kInt4}, {QStringLiteral("name"), kText}}),
+                 chunkOf({}, 2),
+                 options);
+    QCOMPARE(out,
+             QStringLiteral("+----+------+\n"
+                            "| id | name |\n"
+                            "+----+------+\n"
+                            "+----+------+\n"));
+}
+
+void TestResultExport::prettyWritesOnlyTheChosenColumns() {
+    // Through the same column mapping as the other writers, and the alignment
+    // follows the column, not its position.
+    ExportOptions options = pretty();
+    options.columns = {2, 0};
+    const QString out = exported(
+        typedColumns({{QStringLiteral("id"), kInt4},
+                      {QStringLiteral("name"), kText},
+                      {QStringLiteral("note"), kText}}),
+        chunkOf({{QStringLiteral("7"), QStringLiteral("seven"), QStringLiteral("first")},
+                 {QStringLiteral("12"), QStringLiteral("twelve"), QStringLiteral("second")}},
+                3),
+        options);
+    QCOMPARE(out,
+             QStringLiteral("+--------+----+\n"
+                            "| note   | id |\n"
+                            "+--------+----+\n"
+                            "| first  |  7 |\n"
+                            "| second | 12 |\n"
+                            "+--------+----+\n"));
+}
+
+void TestResultExport::prettyStopsAtTheRowCapAndSaysUseCsv() {
+    // Pretty holds every row until it has measured them. A whole table read
+    // again from the server is the case that would exhaust memory, so it
+    // stops at the cap, writes nothing, and names the format that streams.
+    const QList<ColumnMeta> columns = typedColumns({{QStringLiteral("id"), kInt4}});
+    QList<QList<std::optional<QString>>> rows;
+    rows.reserve(static_cast<qsizetype>(ResultExporter::kPrettyMaxRows));
+    for (quint64 row = 0; row < ResultExporter::kPrettyMaxRows; ++row) {
+        rows.append({QStringLiteral("1")});
+    }
+    const ResultChunkPtr atTheCap = chunkOf(rows, 1);
+
+    {
+        QBuffer buffer;
+        buffer.open(QIODevice::WriteOnly);
+        ResultExporter exporter(buffer, columns, pretty());
+        QVERIFY(exporter.begin());
+        QVERIFY2(exporter.writeChunk(atTheCap), qPrintable(exporter.error()));
+        QVERIFY(exporter.end());
+        QCOMPARE(exporter.rowsWritten(), ResultExporter::kPrettyMaxRows);
+        QCOMPARE(buffer.data().count('\n'),
+                 static_cast<qsizetype>(ResultExporter::kPrettyMaxRows) + 4);
+    }
+
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    ResultExporter exporter(buffer, columns, pretty());
+    QVERIFY(exporter.begin());
+    QVERIFY(exporter.writeChunk(atTheCap));
+    QVERIFY2(!exporter.writeChunk(chunkOf({{QStringLiteral("2")}}, 1)),
+             "one row over the cap should have been refused");
+    QVERIFY2(exporter.error().contains(QStringLiteral("too large for Pretty")),
+             qPrintable(exporter.error()));
+    QVERIFY2(exporter.error().contains(QStringLiteral("CSV")), qPrintable(exporter.error()));
+    QCOMPARE(exporter.error(), ResultExporter::prettyTooLargeError());
+    QCOMPARE(buffer.data().size(), qsizetype{0});
 }
 
 QTEST_GUILESS_MAIN(TestResultExport)

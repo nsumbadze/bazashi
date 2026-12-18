@@ -348,3 +348,9 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   an open transaction would be gone, and the next statement would run outside
   the transaction they believe they are in. Reconnect is one keystroke and it
   is theirs to press.
+
+- Text padded for a monospaced reader is measured with `core::terminalWidth`,
+  never `QString::size()`. That counts UTF-16 units: right for ASCII and
+  Georgian, one column short for every CJK character, one too many for a
+  combining accent and for a symbol outside the BMP. `tst_resultexport`'s
+  Pretty width test fails when the exporter pads by `size()`.
