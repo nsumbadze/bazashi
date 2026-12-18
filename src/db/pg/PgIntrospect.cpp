@@ -144,7 +144,8 @@ SELECT a.attname AS name,
        a.attnotnull AS not_null,
        COALESCE(pk.is_primary_key, false) AS is_primary_key,
        pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expression,
-       col_description(a.attrelid, a.attnum) AS comment
+       col_description(a.attrelid, a.attnum) AS comment,
+       COALESCE(uq.is_unique, false) AS is_unique
   FROM pg_catalog.pg_attribute a
   JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -157,6 +158,13 @@ SELECT a.attname AS name,
            AND con.contype = 'p'
            AND a.attnum = ANY (con.conkey)
          LIMIT 1) pk ON true
+  LEFT JOIN LATERAL (
+        SELECT true AS is_unique
+          FROM pg_catalog.pg_constraint con
+         WHERE con.conrelid = a.attrelid
+           AND con.contype = 'u'
+           AND a.attnum = ANY (con.conkey)
+         LIMIT 1) uq ON true
  WHERE n.nspname = %1
    AND c.relname = %2
    AND a.attnum > 0
@@ -320,6 +328,42 @@ SELECT json_build_object(
    AND c.relname = %2
 )SQL")
         .arg(quoteLiteral(schema), quoteLiteral(relation));
+}
+
+QString resultTypesQuery() {
+    // The modifier is passed as given, -1 included, rather than as NULL:
+    // format_type spells a modifier-less bpchar "character" only when it is
+    // told a modifier was supplied, which is how psql shows it too.
+    return QStringLiteral(R"SQL(
+SELECT t.type_oid,
+       t.type_modifier,
+       pg_catalog.format_type(t.type_oid, t.type_modifier) AS type_name
+  FROM unnest($1::pg_catalog.oid[], $2::pg_catalog.int4[]) AS t(type_oid, type_modifier)
+)SQL");
+}
+
+QString resultKeysQuery() {
+    // unnest over both key arrays at once pairs a referencing column with the
+    // referenced column at the same position; confkey is NULL for primary and
+    // unique keys, which unnest pads with NULLs rather than dropping the row.
+    return QStringLiteral(R"SQL(
+SELECT con.conrelid AS table_oid,
+       con.oid AS constraint_oid,
+       con.contype AS kind,
+       k.attnum AS column_number,
+       rn.nspname AS referenced_schema,
+       rc.relname AS referenced_relation,
+       ra.attname AS referenced_column
+  FROM pg_catalog.pg_constraint con
+  CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(attnum, refnum, ord)
+  LEFT JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid
+  LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
+  LEFT JOIN pg_catalog.pg_attribute ra
+         ON ra.attrelid = con.confrelid AND ra.attnum = k.refnum
+ WHERE con.conrelid = ANY ($1::pg_catalog.oid[])
+   AND con.contype IN ('p', 'f', 'u')
+ ORDER BY con.conrelid, con.contype, con.conname, k.ord
+)SQL");
 }
 
 QString relationKindLabel(QChar relkind) {

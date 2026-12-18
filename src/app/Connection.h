@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -9,6 +10,7 @@
 #include <memory>
 #include <optional>
 
+#include "app/ColumnFacts.h"
 #include "core/Error.h"
 #include "core/QuerySourceSpan.h"
 #include "db/api/Capabilities.h"
@@ -229,6 +231,28 @@ public:
     /// Read it with `parseTableDefinition`.
     quint64 requestTableDefinition(const QString& schema, const QString& relation);
 
+    // --- result headers ----------------------------------------------------
+
+    /// Asks the catalog for the types and keys of a result's columns, on the
+    /// metadata session, so the rows never wait for it.
+    ///
+    /// At most two catalog queries -- one for the types, one for the keys of
+    /// every table in the result -- and only for what this connection has not
+    /// already asked about, so another page of the same result asks nothing.
+    /// Returns true when a lookup is on its way; `columnFactsArrived` follows.
+    /// A lookup that fails leaves the facts unknown and says nothing: a
+    /// header without a type is what the user had before, not an error.
+    bool requestColumnFacts(const QList<db::ColumnMeta>& columns);
+
+    /// Whatever is known about `columns`, one entry per column.
+    [[nodiscard]] QList<ColumnFacts> columnFacts(const QList<db::ColumnMeta>& columns) const {
+        return m_columnFacts.factsFor(columns);
+    }
+
+    /// Catalog queries `requestColumnFacts` has sent, for tests that prove a
+    /// second page sends none.
+    [[nodiscard]] int columnFactQueryCount() const noexcept { return m_columnFactQueries; }
+
     /// A bounded preview query for a relation, with both identifiers quoted.
     ///
     /// Static today because PostgreSQL is the only engine; callers already say
@@ -282,6 +306,10 @@ signals:
     void rowsChunk(quint64 executionId, bazashi::db::ResultChunkPtr chunk);
     void resultFinished(quint64 executionId, bazashi::db::CommandSummary summary);
 
+    /// A `requestColumnFacts` lookup finished. Anything showing a result on
+    /// this connection asks `columnFacts` again.
+    void columnFactsArrived();
+
 private:
     struct Pending {
         db::ExecuteRequest request;
@@ -295,6 +323,15 @@ private:
     void wireSession(db::pg::PgSession* session, bool isQuerySession);
     void setTransactionState(db::TransactionState state);
     void pumpMetadataQueue();
+
+    /// A catalog lookup for result headers: what it asked about, and the rows
+    /// so far.
+    struct ColumnFactLookup {
+        bool keys = false;
+        QList<unsigned int> tables;
+        QList<db::ResultChunkPtr> chunks;
+    };
+    void finishColumnFactLookup(quint64 executionId, const db::CommandSummary& summary);
 
     /// Where an edit transaction has got to. Explicit because the sequence is
     /// BEGIN, then one statement per change, then COMMIT -- and any of them
@@ -361,6 +398,10 @@ private:
     /// which is the whole point of the second session.
     quint64 m_metadataRunning = 0;
     std::deque<Pending> m_metadataQueue;
+
+    ColumnFactsCache m_columnFacts;
+    QHash<quint64, ColumnFactLookup> m_columnFactLookups;
+    int m_columnFactQueries = 0;
 };
 
 } // namespace bazashi::app

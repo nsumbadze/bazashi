@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSignalSpy>
@@ -13,6 +14,7 @@
 #include <QThread>
 
 #include "PgTestFixture.h"
+#include "app/ColumnFacts.h"
 #include "app/Connection.h"
 #include "app/DbIoPool.h"
 #include "core/sql/Splitter.h"
@@ -48,6 +50,7 @@ private slots:
     void concurrentCatalogQueriesQueueRatherThanCollide();
     void boundParametersReachTheServerAsValues();
     void aDroppedLinkIsAnnouncedRatherThanDiscovered();
+    void resultColumnsAreDescribedFromTheCatalog();
 
 private:
     std::unique_ptr<app::Connection> makeConnection(bool readOnly = false);
@@ -373,6 +376,74 @@ void TestConnection::aDroppedLinkIsAnnouncedRatherThanDiscovered() {
     // transaction would be gone without the user being told.
     QTest::qWait(500);
     QVERIFY(!connection->isOpen());
+}
+void TestConnection::resultColumnsAreDescribedFromTheCatalog() {
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+    const auto run = [&](const QString& sql) {
+        const quint64 id = connection->execute(sql, wholeBuffer(sql));
+        const int at = test::waitForResult(finished, id);
+        if (at < 0) {
+            return false;
+        }
+        const auto summary = finished.at(at).at(1).value<db::CommandSummary>();
+        if (summary.error.isError()) {
+            qWarning("%s", qPrintable(summary.error.toDisplayString()));
+        }
+        return !summary.error.isError();
+    };
+
+    QVERIFY(run(QStringLiteral("DROP TABLE IF EXISTS app.facts_child, app.facts_parent")));
+    QVERIFY(run(QStringLiteral("CREATE TABLE app.facts_parent (id int PRIMARY KEY)")));
+    QVERIFY(run(
+        QStringLiteral("CREATE TABLE app.facts_child (id bigint PRIMARY KEY, "
+                       "parent_id int REFERENCES app.facts_parent(id), code varchar(32) UNIQUE, "
+                       "seen timestamptz, doc jsonb)")));
+
+    // Kept per execution: the lookups below start results of their own.
+    QHash<quint64, QList<db::ColumnMeta>> started;
+    QObject::connect(connection.get(),
+                     &app::Connection::resultStarted,
+                     this,
+                     [&started](quint64 id, const QList<db::ColumnMeta>& columns) {
+                         started.insert(id, columns);
+                     });
+    const QString select = QStringLiteral("SELECT c.*, 1 + 1 AS two FROM app.facts_child c");
+    const quint64 selectId = connection->execute(select, wholeBuffer(select));
+    QVERIFY(test::waitForResult(finished, selectId) >= 0);
+    const QList<db::ColumnMeta> columns = started.value(selectId);
+    QCOMPARE(columns.size(), 6);
+
+    QSignalSpy arrived(connection.get(), &app::Connection::columnFactsArrived);
+    QVERIFY(connection->requestColumnFacts(columns));
+    // One query for the types, one for the keys of the one table.
+    QCOMPARE(connection->columnFactQueryCount(), 2);
+    QVERIFY(test::waitForCount(arrived, 2, 15000));
+
+    const QList<app::ColumnFacts> facts = connection->columnFacts(columns);
+    QCOMPARE(facts.size(), 6);
+    QCOMPARE(facts.at(0).type, QStringLiteral("bigint"));
+    QCOMPARE(facts.at(0).key.mark(), app::KeyMark::Primary);
+    QCOMPARE(facts.at(1).type, QStringLiteral("integer"));
+    QCOMPARE(facts.at(1).key.mark(), app::KeyMark::Foreign);
+    QCOMPARE(facts.at(1).key.references, QStringList{QStringLiteral("app.facts_parent(id)")});
+    QCOMPARE(facts.at(2).type, QStringLiteral("character varying(32)"));
+    QCOMPARE(facts.at(2).key.mark(), app::KeyMark::Unique);
+    QCOMPARE(facts.at(3).type, QStringLiteral("timestamp with time zone"));
+    QCOMPARE(facts.at(3).key.mark(), app::KeyMark::None);
+    QCOMPARE(facts.at(4).type, QStringLiteral("jsonb"));
+    QCOMPARE(facts.at(5).type, QStringLiteral("integer"));
+    QCOMPARE(facts.at(5).key.mark(), app::KeyMark::None);
+
+    // Asked once: the same columns again send nothing.
+    QVERIFY(!connection->requestColumnFacts(columns));
+    QCOMPARE(connection->columnFactQueryCount(), 2);
+
+    QVERIFY(run(QStringLiteral("DROP TABLE app.facts_child, app.facts_parent")));
 }
 
 BAZASHI_INTEGRATION_MAIN(TestConnection)

@@ -31,7 +31,8 @@ namespace bazashi::db::pg::introspect {
 /// views and foreign tables, each tagged with its relkind.
 [[nodiscard]] QString relationsQuery(QStringView schema, bool includeToast);
 
-/// Columns of one relation, with type, nullability and primary-key membership.
+/// Columns of one relation, with type, nullability, default, comment, and
+/// primary-key and unique-constraint membership.
 [[nodiscard]] QString columnsQuery(QStringView schema, QStringView relation);
 
 /// Every relation and column the editor might suggest, in one query.
@@ -73,6 +74,18 @@ namespace bazashi::db::pg::introspect {
 /// is what lets a caller tell "two single-column keys" from "one two-column
 /// key" -- following the second by one column would land on the wrong row.
 [[nodiscard]] QString foreignKeysQuery(QStringView schema, QStringView relation);
+
+/// The server's own name for each (type oid, type modifier) pair in `$1` and
+/// `$2`, two arrays of equal length: one row per pair, as type oid, modifier
+/// and `format_type`'s answer. Asked of the server because a hand-written oid
+/// table is wrong about every domain, enum and extension type.
+[[nodiscard]] QString resultTypesQuery();
+
+/// The primary, foreign and unique keys of every table in `$1`, an oid array:
+/// one row per key column, as table oid, constraint oid, kind (`p`, `f`, `u`),
+/// column number, and -- for a foreign key -- the referenced schema, relation
+/// and column at the same position.
+[[nodiscard]] QString resultKeysQuery();
 
 /// The sessions holding up backend `$1`, one row each: pid, user, state,
 /// seconds in that state (-1 when unknown) and the start of their query.
