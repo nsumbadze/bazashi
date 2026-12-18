@@ -201,8 +201,9 @@ stale and the interface lies about what is possible.
 | Command palette | `Ctrl+Shift+P` | always |
 
 Right-clicking in the sidebar acts on the node clicked, not on whatever was selected
-before. A relation offers "Open in a query console" with a bounded preview already
-written; a connection offers a new console and its properties. The entries are the
+before. A relation offers its structure and a CSV import; browsing it is a double click
+(or `Ctrl+B`), and exporting acts on the grid in front, not on the table clicked. A
+connection offers a new console and its properties. The entries are the
 registry's, so a context menu cannot offer a command the palette does not have.
 
 Editing a connection distinguishes what a live session can adopt from what it cannot.
