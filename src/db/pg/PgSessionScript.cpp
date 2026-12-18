@@ -631,6 +631,8 @@ void PgSession::scriptCollectRows(const core::sql::ScriptStatement& statement,
     if (first) {
         current.ordinal = statement.ordinal;
         current.line = statement.firstLine;
+        current.statementHead = db::statementHead(statement.text);
+        current.statementCut = current.statementHead.size() < statement.text.size();
         current.columns = columnsOf(result);
         run.accounting = {};
         run.rowsSeen = 0;

@@ -26,6 +26,7 @@
 #include "app/Connection.h"
 #include "app/ScriptRun.h"
 #include "core/sql/Classifier.h"
+#include "core/sql/ResultTitle.h"
 #include "ui/PlainText.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -472,14 +473,31 @@ void ScriptTab::addResult(const db::ScriptResult& result) {
                                                  .line = result.line,
                                                  .ordinal = result.ordinal,
                                                  .truncated = result.truncated}});
-    const QString label = tr("Line %1").arg(QLocale().toString(result.line));
+    // Named for what it reads, like a console's results, and numbered by its
+    // statement in the file. A result from before the run kept its statement
+    // has only its line to go by.
+    const QString statement = QString::fromUtf8(result.statementHead).trimmed();
+    const QString label = statement.isEmpty()
+                              ? tr("Line %1").arg(QLocale().toString(result.line))
+                              : tr("%1 \u00b7 %2")
+                                    .arg(QLocale().toString(result.ordinal),
+                                         escapeMnemonic(core::sql::resultTitle(statement)));
     const int index = m_results->addTab(grid, label);
-    m_results->setTabToolTip(
-        index,
-        result.truncated ? tr("Statement %1. Only the first %2 rows are kept.")
-                               .arg(QLocale().toString(result.ordinal),
-                                    QLocale().toString(static_cast<qint64>(result.rowsKept)))
-                         : tr("Statement %1").arg(QLocale().toString(result.ordinal)));
+    QString tip = tr("Line %1, statement %2")
+                      .arg(QLocale().toString(result.line), QLocale().toString(result.ordinal));
+    if (result.truncated) {
+        tip +=
+            QLatin1Char('\n') + tr("Only the first %1 rows are kept.")
+                                    .arg(QLocale().toString(static_cast<qint64>(result.rowsKept)));
+    }
+    if (!statement.isEmpty()) {
+        tip += QLatin1Char('\n') + statement;
+        if (result.statementCut) {
+            tip += QChar(0x2026);
+        }
+    }
+    // The file's own SQL, but a tooltip is rich text all the same.
+    m_results->setTabToolTip(index, escapeForTooltip(tip));
     // The run keeps only the newest results; so does the panel.
     while (m_results->count() > db::ScriptRunRequest().keptResults) {
         QWidget* oldest = m_results->widget(0);

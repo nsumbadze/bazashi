@@ -10,6 +10,7 @@
 #include <QTest>
 
 #include "app/ScriptRun.h"
+#include "db/api/ScriptRun.h"
 #include "support/TestSupport.h"
 
 using namespace bazashi;
@@ -72,6 +73,7 @@ private slots:
     void commitOnAReadOnlyConnectionIsRefusedBeforeConnecting();
     void aFileChangedAfterTheCheckIsRefusedBeforeConnecting();
     void aRefusedStartDoesNotCountAsACheck();
+    void aResultKeepsOnlyTheStartOfItsStatement();
 
 private:
     QTemporaryDir m_directory;
@@ -178,6 +180,29 @@ void TestScriptRun::aRefusedStartDoesNotCountAsACheck() {
     QCOMPARE(second.outcome, db::ScriptOutcome::NotRun);
     // Not the file-changed refusal (kind Input) a regression would produce.
     QCOMPARE(second.error.kind(), core::ErrorKind::Internal);
+}
+
+void TestScriptRun::aResultKeepsOnlyTheStartOfItsStatement() {
+    // A short statement is kept whole.
+    QCOMPARE(db::statementHead("SELECT * FROM t"), QByteArray("SELECT * FROM t"));
+    QCOMPARE(db::statementHead(QByteArray(db::kStatementHeadBytes, 'x')).size(),
+             db::kStatementHeadBytes);
+
+    // A long one is cut at the limit.
+    const QByteArray longOne = "SELECT * FROM t WHERE x IN (" + QByteArray(10000, '1') + ")";
+    QCOMPARE(db::statementHead(longOne).size(), db::kStatementHeadBytes);
+    QVERIFY(longOne.startsWith(db::statementHead(longOne)));
+
+    // Never inside a character: "ა" is three bytes, so a limit that falls on
+    // its second or third byte keeps none of it.
+    const QByteArray georgian = QStringLiteral("abაcd").toUtf8();
+    QCOMPARE(georgian.size(), 7);
+    QCOMPARE(db::statementHead(georgian, 2), QByteArray("ab"));
+    QCOMPARE(db::statementHead(georgian, 3), QByteArray("ab"));
+    QCOMPARE(db::statementHead(georgian, 4), QByteArray("ab"));
+    QCOMPARE(db::statementHead(georgian, 5), georgian.first(5));
+    QCOMPARE(QString::fromUtf8(db::statementHead(georgian, 5)), QStringLiteral("abა"));
+    QCOMPARE(db::statementHead(georgian, 0), QByteArray());
 }
 
 QTEST_GUILESS_MAIN(TestScriptRun)

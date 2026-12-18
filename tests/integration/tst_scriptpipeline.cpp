@@ -372,6 +372,9 @@ void TestScriptPipeline::aLargeSelectIsCappedAndTheRestDiscarded() {
     QVERIFY(kept.truncated);
     QCOMPARE(kept.line, 1);
     QCOMPARE(kept.columns.size(), 1);
+    // The statement it came from, for its tab's title: whole, because short.
+    QCOMPARE(kept.statementHead, QByteArray("SELECT generate_series(1, 50000)"));
+    QVERIFY(!kept.statementCut);
     // The log still reports what the server returned.
     QCOMPARE(run.log.entries().front().verb, QStringLiteral("SELECT"));
     QCOMPARE(run.log.entries().front().rows, 50000);
@@ -395,6 +398,10 @@ void TestScriptPipeline::onlyTheNewestResultsAreKept() {
     QVERIFY(run.mostResultsInOneReport <= 20U);
     QVERIFY(!run.results.empty());
     QCOMPARE(run.results.back().line, 30);
+    // Each result carries its own statement, not the first or the last sent.
+    QCOMPARE(run.results.back().statementHead, QByteArray("SELECT 30"));
+    QCOMPARE(run.results.front().statementHead,
+             "SELECT " + QByteArray::number(run.results.front().line));
     // Every one of the thirty is accounted for: reported, or counted as not
     // kept. A panel that says "N more were not kept" needs the second number.
     QCOMPARE(static_cast<qint64>(run.results.size()) + run.resultsNotKept, 30);

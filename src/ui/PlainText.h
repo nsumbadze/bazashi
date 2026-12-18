@@ -28,4 +28,9 @@ namespace bazashi::ui {
 /// Sets `Qt::PlainText` on a label, so markup in it is shown, not obeyed.
 void makePlain(QLabel* label);
 
+/// Text for a tab or button label, where `&` marks the next character as a
+/// shortcut: `R&D` would show as "RD" with an underlined D. Doubled, it is an
+/// ampersand.
+[[nodiscard]] QString escapeMnemonic(const QString& text);
+
 } // namespace bazashi::ui

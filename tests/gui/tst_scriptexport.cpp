@@ -154,6 +154,7 @@ private slots:
 
     void theResultInFrontIsTheOneExported();
     void aScriptResultIsNamedForItsLineAndSaysItWasCut();
+    void aScriptResultTabIsTitledByWhatItReads();
     void theRightClickMenuOffersExport();
 
     void exportAllWritesOneOwnerOnlyFilePerResult();
@@ -269,6 +270,46 @@ void TestScriptExport::aScriptResultIsNamedForItsLineAndSaysItWasCut() {
     surface.actions.exportResult();
     QCOMPARE(suggested, QStringLiteral("report.v2-line-3.csv"));
     QVERIFY2(!notes.contains(QStringLiteral("kept only")), qPrintable(notes));
+}
+
+void TestScriptExport::aScriptResultTabIsTitledByWhatItReads() {
+    Surface surface;
+    ui::ScriptTab* tab = addScriptTab(surface);
+    db::ScriptProgress progress;
+    db::ScriptResult joined =
+        resultOf(7, 4, {{QStringLiteral("1"), QStringLiteral("one")}}, /*truncated=*/true);
+    joined.statementHead = "SELECT * FROM app.\"R&D\" r JOIN users u ON u.id = r.owner";
+    progress.results.push_back(joined);
+    db::ScriptResult cut = resultOf(9, 5, {{QStringLiteral("2"), QStringLiteral("two")}});
+    cut.statementHead = "SELECT '<img src=\"http://elsewhere/x\">' FROM changes WHERE";
+    cut.statementCut = true;
+    progress.results.push_back(cut);
+    // A result without its statement still has its line.
+    progress.results.push_back(resultOf(3, 1, {{QStringLiteral("3"), QStringLiteral("three")}}));
+    tab->onProgress(progress);
+
+    auto* results = tab->findChild<QTabWidget*>();
+    QVERIFY(results != nullptr);
+    QCOMPARE(results->count(), 3);
+    // The statement's number and what it reads. An ampersand in a name is
+    // doubled, or the tab would show "RD" with the D underlined.
+    QCOMPARE(results->tabText(0), QStringLiteral("4 \u00b7 R&&D + users"));
+    QCOMPARE(results->tabText(1), QStringLiteral("5 \u00b7 changes"));
+    QCOMPARE(results->tabText(2), QStringLiteral("Line 3"));
+
+    // The tooltip keeps the line, says when rows were cut, and quotes the
+    // statement -- escaped, so markup in it is shown rather than fetched.
+    const QString first = results->tabToolTip(0);
+    QVERIFY2(first.startsWith(QStringLiteral("Line 7, statement 4\nOnly the first 1 rows are "
+                                             "kept.\nSELECT * FROM app.")),
+             qPrintable(first));
+    const QString second = results->tabToolTip(1);
+    QVERIFY2(second.startsWith(QStringLiteral("Line 9, statement 5\nSELECT '")),
+             qPrintable(second));
+    QVERIFY2(!second.contains(QStringLiteral("<img")), qPrintable(second));
+    QVERIFY2(second.contains(QStringLiteral("&lt;img")), qPrintable(second));
+    QVERIFY2(second.endsWith(QStringLiteral("WHERE\u2026")), qPrintable(second));
+    QCOMPARE(results->tabToolTip(2), QStringLiteral("Line 3, statement 1"));
 }
 
 void TestScriptExport::theRightClickMenuOffersExport() {

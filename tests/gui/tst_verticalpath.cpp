@@ -234,7 +234,8 @@ void TestVerticalPath::aSelectionOfSeveralStatementsRunsEachInItsOwnTab() {
     QVERIFY(connection != nullptr);
 
     ui::QueryTab* tab = window.addQueryTab(connection);
-    tab->setText(QStringLiteral("SELECT 111 AS a;\n\n-- the second one\nSELECT 222 AS b;\n"));
+    tab->setText(QStringLiteral("SELECT 111 AS a;\n\n-- the second one\n"
+                                "SELECT 222 AS b FROM pg_catalog.pg_database LIMIT 1;\n"));
     tab->editor()->selectAll();
 
     const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
@@ -253,6 +254,14 @@ void TestVerticalPath::aSelectionOfSeveralStatementsRunsEachInItsOwnTab() {
     QVERIFY(tabs != nullptr);
     QVERIFY(!tabs->isHidden());
     QCOMPARE(tabs->count(), 2);
+    // Each tab is named for what its query reads, numbered by its statement;
+    // one that reads no table is named by its opening words. The line it
+    // starts on and the statement itself are the tooltip.
+    QCOMPARE(tabs->tabText(0), QStringLiteral("1 \u00b7 SELECT 111 AS a"));
+    QCOMPARE(tabs->tabText(1), QStringLiteral("2 \u00b7 pg_database"));
+    QCOMPARE(tabs->tabToolTip(0), QStringLiteral("Line 1\nSELECT 111 AS a"));
+    QCOMPARE(tabs->tabToolTip(1),
+             QStringLiteral("Line 4\nSELECT 222 AS b FROM pg_catalog.pg_database LIMIT 1"));
     // What the window exports and copies is the tab in front.
     tabs->setCurrentIndex(1);
     QCOMPARE(tab->resultModel(), results.at(1).model);

@@ -25,6 +25,7 @@
 #include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
 #include "core/sql/Formatter.h"
+#include "core/sql/ResultTitle.h"
 #include "core/sql/RowWindow.h"
 #include "core/sql/Splitter.h"
 #include "ui/PlainText.h"
@@ -790,11 +791,18 @@ void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>&
 
         const auto ordinal = static_cast<qint64>(m_batch->currentNumber());
         const auto line = static_cast<qint64>(m_span.editorFirstLineOneBased);
-        const int index = m_resultTabs->addTab(
-            grid,
-            tr("%1 \u00b7 line %2").arg(QLocale().toString(ordinal), QLocale().toString(line)));
+        const QString statement = m_span.submittedText.trimmed();
+        // Named for what it reads; the number keeps two queries of one table
+        // apart.
+        const int index =
+            m_resultTabs->addTab(grid,
+                                 tr("%1 \u00b7 %2")
+                                     .arg(QLocale().toString(ordinal),
+                                          escapeMnemonic(core::sql::resultTitle(statement))));
         // The user's own SQL, but a tooltip is rich text all the same.
-        m_resultTabs->setTabToolTip(index, escapeForTooltip(m_span.submittedText.trimmed()));
+        m_resultTabs->setTabToolTip(index,
+                                    escapeForTooltip(tr("Line %1").arg(QLocale().toString(line)) +
+                                                     QLatin1Char('\n') + statement));
         m_batchResults.append(
             BatchResult{.model = model, .line = line, .ordinal = ordinal, .page = m_pendingPage});
         m_batchModel = model;
