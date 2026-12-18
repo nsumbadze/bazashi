@@ -750,6 +750,10 @@ quint64 Connection::requestConstraints(const QString& schema, const QString& rel
     return executeMetadata(db::pg::introspect::constraintsQuery(schema, relation));
 }
 
+quint64 Connection::requestTableDefinition(const QString& schema, const QString& relation) {
+    return executeMetadata(db::pg::introspect::tableDefinitionQuery(schema, relation));
+}
+
 quint64 Connection::requestColumns(const QString& schema, const QString& relation) {
     return executeMetadata(db::pg::introspect::columnsQuery(schema, relation));
 }

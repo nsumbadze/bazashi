@@ -224,6 +224,11 @@ public:
     /// The foreign keys leaving a relation, for cell-level navigation.
     quint64 requestForeignKeys(const QString& schema, const QString& relation);
 
+    /// Everything a relation's CREATE script needs, as one row holding one
+    /// JSON document. One statement, so the script describes one snapshot.
+    /// Read it with `parseTableDefinition`.
+    quint64 requestTableDefinition(const QString& schema, const QString& relation);
+
     /// A bounded preview query for a relation, with both identifiers quoted.
     ///
     /// Static today because PostgreSQL is the only engine; callers already say

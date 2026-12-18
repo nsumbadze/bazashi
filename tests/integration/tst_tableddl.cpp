@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// A table's DDL, read from a real catalog.
+//
+// The assembly is unit-tested against hand-written definitions. What needs a
+// server is whether the catalog query says what the table is -- on both
+// PostgreSQL 13 and 18, whose catalogs differ in exactly the places a CREATE
+// script touches: 18 records NOT NULL in pg_constraint and has virtual
+// generated columns.
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTest>
+
+#include <memory>
+
+#include "PgTestFixture.h"
+#include "app/Connection.h"
+#include "support/TestSupport.h"
+
+using namespace bazashi;
+
+namespace {
+
+core::QuerySourceSpan wholeBuffer(const QString& sql) {
+    core::QuerySourceSpan span;
+    span.submittedText = sql;
+    span.editorLengthUtf16 = static_cast<int>(sql.size());
+    return span;
+}
+
+const QString kSchema = QStringLiteral("ddl_test");
+const QString kTable = QStringLiteral("Order Items");
+
+} // namespace
+
+class TestTableDdl : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init();
+    void cleanup();
+
+    void theCatalogDescribesEveryPartOfTheTable();
+    void aRelationThatIsNotThereReturnsNothing();
+
+private:
+    [[nodiscard]] std::unique_ptr<app::Connection> open();
+    db::CommandSummary run(app::Connection& connection, const QString& sql);
+    /// Runs a metadata request and returns its rows, or nothing when it failed.
+    QList<db::ResultChunkPtr>
+    fetch(app::Connection& connection, quint64 executionId, db::CommandSummary* summary = nullptr);
+    [[nodiscard]] bool createFixture(app::Connection& connection);
+
+    std::unique_ptr<app::Connection> m_connection;
+};
+
+void TestTableDdl::init() {
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
+    m_connection = open();
+    QVERIFY(m_connection != nullptr);
+    run(*m_connection, QStringLiteral("DROP SCHEMA IF EXISTS ddl_test CASCADE"));
+    QVERIFY(!run(*m_connection, QStringLiteral("CREATE SCHEMA ddl_test")).error.isError());
+}
+
+void TestTableDdl::cleanup() {
+    if (m_connection) {
+        run(*m_connection, QStringLiteral("DROP SCHEMA IF EXISTS ddl_test CASCADE"));
+    }
+    m_connection.reset();
+}
+
+std::unique_ptr<app::Connection> TestTableDdl::open() {
+    auto connection = std::make_unique<app::Connection>(test::configFromDsn());
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    connection->open(test::passwordFromDsn());
+    return test::waitForCount(opened, 1, 15000) ? std::move(connection) : nullptr;
+}
+
+db::CommandSummary TestTableDdl::run(app::Connection& connection, const QString& sql) {
+    QSignalSpy finished(&connection, &app::Connection::resultFinished);
+    const quint64 id = connection.execute(sql, wholeBuffer(sql));
+    const int index = test::waitForResult(finished, id, 20000);
+    if (index < 0) {
+        return {};
+    }
+    return finished.at(index).at(1).value<db::CommandSummary>();
+}
+
+QList<db::ResultChunkPtr>
+TestTableDdl::fetch(app::Connection& connection, quint64 executionId, db::CommandSummary* summary) {
+    QList<db::ResultChunkPtr> chunks;
+    auto binding =
+        QObject::connect(&connection,
+                         &app::Connection::rowsChunk,
+                         this,
+                         [&chunks, executionId](quint64 id, const db::ResultChunkPtr& chunk) {
+                             if (id == executionId) {
+                                 chunks.append(chunk);
+                             }
+                         });
+    QSignalSpy finished(&connection, &app::Connection::resultFinished);
+    const int index = test::waitForResult(finished, executionId, 20000);
+    QObject::disconnect(binding);
+    if (index >= 0 && summary != nullptr) {
+        *summary = finished.at(index).at(1).value<db::CommandSummary>();
+    }
+    return chunks;
+}
+
+bool TestTableDdl::createFixture(app::Connection& connection) {
+    // Every part a CREATE script has to carry, on one table, under a name
+    // that needs quoting: a key, a foreign key, a check, a unique, a
+    // default, a collation, a generated column, an identity column, an index
+    // no constraint owns, and comments -- one with a quote in it.
+    const QStringList statements = {
+        QStringLiteral("CREATE TABLE ddl_test.parent (id int PRIMARY KEY)"),
+        QStringLiteral(R"SQL(CREATE TABLE ddl_test."Order Items" (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            parent_id int NOT NULL REFERENCES ddl_test.parent (id) ON DELETE CASCADE,
+            code text COLLATE "C" NOT NULL,
+            quantity int NOT NULL DEFAULT 1 CONSTRAINT quantity_positive CHECK (quantity > 0),
+            price numeric(10,2) NOT NULL DEFAULT 0,
+            total numeric GENERATED ALWAYS AS (price * quantity) STORED,
+            ordinal int GENERATED BY DEFAULT AS IDENTITY,
+            created_at timestamptz DEFAULT now(),
+            "select" text,
+            CONSTRAINT order_items_code_key UNIQUE (code)))SQL"),
+        QStringLiteral(R"SQL(CREATE INDEX order_items_created_idx
+            ON ddl_test."Order Items" (created_at DESC) WHERE created_at IS NOT NULL)SQL"),
+        QStringLiteral(
+            R"SQL(COMMENT ON TABLE ddl_test."Order Items" IS 'it''s the order''s lines')SQL"),
+        QStringLiteral(
+            R"SQL(COMMENT ON COLUMN ddl_test."Order Items".code IS 'stock keeping unit')SQL"),
+    };
+    for (const QString& statement : statements) {
+        const db::CommandSummary summary = run(connection, statement);
+        if (summary.error.isError()) {
+            qWarning("%s: %s", qPrintable(statement), qPrintable(summary.error.message()));
+            return false;
+        }
+    }
+    return true;
+}
+
+void TestTableDdl::theCatalogDescribesEveryPartOfTheTable() {
+    QVERIFY(createFixture(*m_connection));
+
+    db::CommandSummary summary;
+    const QList<db::ResultChunkPtr> chunks =
+        fetch(*m_connection, m_connection->requestTableDefinition(kSchema, kTable), &summary);
+    QVERIFY2(!summary.error.isError(), qPrintable(summary.error.message()));
+    QCOMPARE(chunks.size(), 1);
+    QCOMPARE(chunks.first()->rowCount(), 1);
+
+    const QJsonObject root =
+        QJsonDocument::fromJson(chunks.first()->value(0, 0).text.toUtf8()).object();
+    QCOMPARE(root.value(QStringLiteral("kind")).toString(), QStringLiteral("r"));
+    // Quoted by the server, which is the only party that knows every keyword.
+    QCOMPARE(root.value(QStringLiteral("name")).toString(),
+             QStringLiteral("ddl_test.\"Order Items\""));
+    QCOMPARE(root.value(QStringLiteral("comment")).toString(),
+             QStringLiteral("'it''s the order''s lines'"));
+
+    QHash<QString, QJsonObject> columns;
+    for (const QJsonValue& value : root.value(QStringLiteral("columns")).toArray()) {
+        columns.insert(value.toObject().value(QStringLiteral("name")).toString(), value.toObject());
+    }
+    QCOMPARE(columns.size(), 9);
+    QVERIFY(columns.contains(QStringLiteral("\"select\"")));
+    QCOMPARE(columns.value(QStringLiteral("id")).value(QStringLiteral("identity")).toString(),
+             QStringLiteral("a"));
+    QCOMPARE(columns.value(QStringLiteral("ordinal")).value(QStringLiteral("identity")).toString(),
+             QStringLiteral("d"));
+    QCOMPARE(columns.value(QStringLiteral("total")).value(QStringLiteral("generated")).toString(),
+             QStringLiteral("s"));
+    QVERIFY(!columns.value(QStringLiteral("total"))
+                 .value(QStringLiteral("default"))
+                 .toString()
+                 .isEmpty());
+    QVERIFY(columns.value(QStringLiteral("code"))
+                .value(QStringLiteral("collation"))
+                .toString()
+                .contains(QStringLiteral("\"C\"")));
+    // The type's own collation is not repeated on every text column.
+    QVERIFY(
+        columns.value(QStringLiteral("\"select\"")).value(QStringLiteral("collation")).isNull());
+    QVERIFY(columns.value(QStringLiteral("quantity")).value(QStringLiteral("not_null")).toBool());
+    QCOMPARE(columns.value(QStringLiteral("code")).value(QStringLiteral("comment")).toString(),
+             QStringLiteral("'stock keeping unit'"));
+
+    // Which kinds, not how many: PostgreSQL 17 and later also record NOT NULL
+    // in pg_constraint, and the query must leave those out on every version.
+    QSet<QString> kinds;
+    for (const QJsonValue& value : root.value(QStringLiteral("constraints")).toArray()) {
+        kinds.insert(value.toObject().value(QStringLiteral("type")).toString());
+    }
+    QCOMPARE(
+        kinds,
+        (QSet<QString>{
+            QStringLiteral("p"), QStringLiteral("u"), QStringLiteral("c"), QStringLiteral("f")}));
+
+    // The key's and the unique's indexes come with their constraints; only
+    // the one nobody owns is listed.
+    const QJsonArray indexes = root.value(QStringLiteral("indexes")).toArray();
+    QCOMPARE(indexes.size(), 1);
+    QVERIFY(indexes.at(0).toString().contains(QStringLiteral("order_items_created_idx")));
+}
+
+void TestTableDdl::aRelationThatIsNotThereReturnsNothing() {
+    db::CommandSummary summary;
+    const QList<db::ResultChunkPtr> chunks =
+        fetch(*m_connection,
+              m_connection->requestTableDefinition(kSchema, QStringLiteral("no_such_table")),
+              &summary);
+    QVERIFY(!summary.error.isError());
+    int rows = 0;
+    for (const db::ResultChunkPtr& chunk : chunks) {
+        rows += chunk->rowCount();
+    }
+    QCOMPARE(rows, 0);
+}
+
+BAZASHI_INTEGRATION_MAIN(TestTableDdl)
+
+#include "tst_tableddl.moc"

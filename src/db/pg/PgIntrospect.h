@@ -48,6 +48,25 @@ namespace bazashi::db::pg::introspect {
 /// server's own definition of each.
 [[nodiscard]] QString constraintsQuery(QStringView schema, QStringView relation);
 
+/// Everything a relation's DDL needs, as one row holding one JSON document.
+///
+/// One statement, so the script describes one snapshot of the catalog: three
+/// separate queries could straddle an ALTER and produce a table that never
+/// existed. JSON rather than a dozen result sets because the parts nest --
+/// columns, constraints, indexes, comments -- and a flat UNION would need a
+/// column per field of every part.
+///
+/// Every fragment comes from the server's own functions: `format_type`,
+/// `pg_get_expr`, `pg_get_constraintdef`, `pg_get_indexdef`,
+/// `pg_get_partkeydef`, `pg_get_viewdef`. Identifiers arrive already quoted by
+/// `quote_ident` and comments by `quote_literal`, so nothing on this side has
+/// to know which names are keywords. The shape is read by
+/// `core::sql::parseTableDefinition`; the two change together.
+///
+/// Zero rows means the relation does not exist (or is not visible).
+/// Every catalog column used exists in PostgreSQL 13.
+[[nodiscard]] QString tableDefinitionQuery(QStringView schema, QStringView relation);
+
 /// The foreign keys leaving a relation, one row per referencing column.
 ///
 /// Multi-column keys produce one row per column with a shared position, which
