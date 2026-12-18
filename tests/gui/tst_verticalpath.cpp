@@ -39,6 +39,7 @@ private slots:
     void aSyntaxErrorPutsTheCaretOnTheOffendingToken();
     void selectionWinsOverTheStatementUnderTheCursor();
     void runningWithNoStatementSaysWhatToDo();
+    void aSelectionOfSeveralStatementsIsRefusedBeforeSending();
     void productionConnectionsAreVisiblyMarked();
     void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
     void explainShowsAPlanInsteadOfTheGrid();
@@ -214,6 +215,48 @@ void TestVerticalPath::runningWithNoStatementSaysWhatToDo() {
         }
     }
     QVERIFY2(foundAdvice, "an empty run must explain what to do instead of failing silently");
+}
+
+void TestVerticalPath::aSelectionOfSeveralStatementsIsRefusedBeforeSending() {
+    // Selecting two statements and pressing Run used to send both, and the
+    // server answered with "[42601] cannot insert multiple commands into a
+    // prepared statement" -- true, and no help. The tab now counts them first
+    // and says what to do instead; nothing reaches the server.
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    tab->setText(QStringLiteral("SELECT 111;\n\n-- the second one\nSELECT 222;\n"));
+    tab->editor()->selectAll();
+
+    const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
+    QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
+    // Long enough for a round trip to the server, which is what this asserts
+    // never happened.
+    QTest::qWait(1000);
+
+    QVERIFY(!tab->isRunning());
+    QCOMPARE(finished.count(), 0);
+    QVERIFY2(tab->resultModel()->columnCount() == 0, "nothing should have been executed");
+
+    bool explained = false;
+    for (const QLabel* label : tab->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("2 statements")) &&
+            label->text().contains(QStringLiteral("Run SQL file"))) {
+            explained = true;
+        }
+    }
+    QVERIFY2(explained, "the refusal must say how many statements and what to do instead");
+
+    // One statement selected, with a trailing comment and semicolon, still runs.
+    tab->setText(QStringLiteral("SELECT 333; -- just the one\n"));
+    tab->editor()->selectAll();
+    QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 20000);
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("333"));
 }
 
 void TestVerticalPath::productionConnectionsAreVisiblyMarked() {

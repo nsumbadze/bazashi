@@ -33,6 +33,12 @@ escapes. PostgreSQL is the second line of defence: v0.1 sends statements through
 extended protocol, which rejects multi-statement text outright, so a lexer bug cannot
 silently execute an extra statement.
 
+A selection that holds more than one statement is refused before anything is sent, and
+the status bar says how many it holds and what to do instead: select one, or save the
+file and use **Run SQL file…**, which runs every statement and keeps a result tab for each
+`SELECT`. EXPLAIN refuses the same way. Without this the server's own refusal reached the
+user as "[42601] cannot insert multiple commands into a prepared statement".
+
 ## Cancelling — the exact rule
 
 > **Cancel** (`Esc`): cancels the execution owned by the **active tab**.
