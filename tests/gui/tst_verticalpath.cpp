@@ -437,6 +437,14 @@ void TestVerticalPath::theResultRowOffersExport() {
     auto* exportOne = tab.findChild<QToolButton*>(QStringLiteral("resultExport"));
     auto* exportAll = tab.findChild<QToolButton*>(QStringLiteral("resultExportAll"));
     QVERIFY(row != nullptr && size != nullptr && exportOne != nullptr && exportAll != nullptr);
+    // No page smaller than 500 rows. "All rows" is the 0 entry, and it is
+    // the only one under the floor.
+    QCOMPARE(size->itemData(size->currentIndex()).toLongLong(), qint64{500});
+    for (int i = 0; i < size->count(); ++i) {
+        const qint64 rows = size->itemData(i).toLongLong();
+        QVERIFY2(rows == 0 || rows >= 500, qPrintable(size->itemText(i)));
+    }
+    QCOMPARE(size->itemData(size->count() - 1).toLongLong(), qint64{0});
     QVERIFY(exportOne->toolTip().contains(QStringLiteral("Ctrl+Shift+E")));
     QVERIFY(exportAll->toolTip().contains(QStringLiteral("Ctrl+Alt+E")));
     // Nothing has run: nothing to export.

@@ -26,6 +26,8 @@
 #include <QToolButton>
 #include <QTreeView>
 
+#include <algorithm>
+
 #include "../integration/PgTestFixture.h"
 #include "app/ColumnFacts.h"
 #include "app/Connection.h"
@@ -60,6 +62,7 @@ private slots:
     void aFilterNarrowsTheRowsAndTheTotal();
     void filteringReturnsToTheFirstPage();
     void pagingWalksTheTableAndStopsAtTheEnds();
+    void noPageSizeBelowFiveHundredIsOffered();
     void aValueThatLooksLikeSqlIsJustAValue();
     void aForeignKeyCanBeFollowedToTheRowItReferences();
     void aCompositeKeyIsNotOfferedAsFollowable();
@@ -845,21 +848,21 @@ void TestBrowse::filteringReturnsToTheFirstPage() {
     app::Connection* connection = open(window);
     QVERIFY(connection != nullptr);
 
+    // 2,000 rows: four pages of 500.
     ui::TableTab* tab =
-        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("order"));
     QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
     QVERIFY(settle(tab, refreshed, 1));
 
-    tab->setPageSize(10);
-    QVERIFY(settle(tab, refreshed, 2));
     tab->nextPage();
+    QVERIFY(settle(tab, refreshed, 2));
     tab->nextPage();
     QVERIFY(tab->query().offset > 0);
     QTRY_VERIFY_WITH_TIMEOUT(tab->rowsLoaded() > 0, 20000);
 
-    tab->addFilter(db::ColumnFilter{.column = QStringLiteral("email"),
-                                    .op = db::FilterOperator::Contains,
-                                    .value = QStringLiteral("example.com")});
+    tab->addFilter(db::ColumnFilter{.column = QStringLiteral("customer_id"),
+                                    .op = db::FilterOperator::LessThan,
+                                    .value = QStringLiteral("250")});
     QCOMPARE(tab->query().offset, 0);
     QTRY_VERIFY_WITH_TIMEOUT(tab->rowsLoaded() > 0 && tab->totalRows() >= 0, 20000);
 }
@@ -870,12 +873,9 @@ void TestBrowse::pagingWalksTheTableAndStopsAtTheEnds() {
     QVERIFY(connection != nullptr);
 
     ui::TableTab* tab =
-        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("order"));
     QSignalSpy refreshed(tab, &ui::TableTab::refreshed);
     QVERIFY(settle(tab, refreshed, 1));
-
-    tab->setPageSize(25);
-    QVERIFY(settle(tab, refreshed, 2));
     QCOMPARE(tab->query().offset, 0);
 
     // Already at the beginning: going back is a no-op rather than a negative
@@ -884,13 +884,68 @@ void TestBrowse::pagingWalksTheTableAndStopsAtTheEnds() {
     QCOMPARE(tab->query().offset, 0);
 
     tab->nextPage();
-    QCOMPARE(tab->query().offset, 25);
-    QVERIFY(settle(tab, refreshed, 3));
-    QCOMPARE(tab->rowsLoaded(), 25);
+    QCOMPARE(tab->query().offset, 500);
+    QVERIFY(settle(tab, refreshed, 2));
+    QCOMPARE(tab->rowsLoaded(), 500);
 
     tab->previousPage();
     QCOMPARE(tab->query().offset, 0);
-    QVERIFY(settle(tab, refreshed, 4));
+    QVERIFY(settle(tab, refreshed, 3));
+}
+
+void TestBrowse::noPageSizeBelowFiveHundredIsOffered() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    const auto offered = [](ui::TableTab* tab) {
+        auto* box = tab->findChild<QComboBox*>(QStringLiteral("browsePageSize"));
+        QList<QPair<QString, int>> items;
+        if (box != nullptr) {
+            for (int i = 0; i < box->count(); ++i) {
+                items.append({box->itemText(i), box->itemData(i).toInt()});
+            }
+        }
+        return items;
+    };
+    // "All" on a table smaller than the floor names the table's size, but
+    // what it asks for is still a page of the floor's: no entry sends less.
+    const auto noneBelowTheFloor = [](const QList<QPair<QString, int>>& items) {
+        return !items.isEmpty() && std::all_of(items.begin(), items.end(), [](const auto& item) {
+            return item.second >= 500;
+        });
+    };
+
+    // 2,000 rows: the steps up to the total, then all of it.
+    ui::TableTab* orders =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("order"));
+    QSignalSpy ordersRefreshed(orders, &ui::TableTab::refreshed);
+    QVERIFY(settle(orders, ordersRefreshed, 1));
+    QTRY_VERIFY_WITH_TIMEOUT(orders->totalRows() >= 0, 20000);
+    const auto orderSizes = offered(orders);
+    QVERIFY(noneBelowTheFloor(orderSizes));
+    QCOMPARE(orderSizes.first().second, 500);
+    QVERIFY(orderSizes.last().first.startsWith(QStringLiteral("All ")));
+    QCOMPARE(orderSizes.last().second, 2000);
+
+    // A smaller page cannot be asked for, even from code, so the box never
+    // grows a custom entry below the floor.
+    orders->setPageSize(10);
+    QCOMPARE(orders->query().limit, 500);
+    QVERIFY(noneBelowTheFloor(offered(orders)));
+
+    // 200 rows, fewer than the floor: "All" is still offered, by name.
+    ui::TableTab* products =
+        window.addTableTab(connection, QStringLiteral("app"), QStringLiteral("product"));
+    QSignalSpy productsRefreshed(products, &ui::TableTab::refreshed);
+    QVERIFY(settle(products, productsRefreshed, 1));
+    QTRY_VERIFY_WITH_TIMEOUT(products->totalRows() >= 0, 20000);
+    const auto productSizes = offered(products);
+    QVERIFY(noneBelowTheFloor(productSizes));
+    QCOMPARE(productSizes.size(), 1);
+    QCOMPARE(productSizes.first().first, QStringLiteral("All 200 rows"));
+    QCOMPARE(productSizes.first().second, 500);
+    QCOMPARE(products->rowsLoaded(), 200);
 }
 
 void TestBrowse::aValueThatLooksLikeSqlIsJustAValue() {
@@ -1205,14 +1260,13 @@ void TestBrowse::aBrowseHeaderShowsTypesAndKeysFromItsOwnTable() {
     // even for a table that has no foreign keys at all.
     QVERIFY(!run(*connection,
                  QStringLiteral("INSERT INTO app.browse_header_parent "
-                                "SELECT g FROM generate_series(1, 5) AS g"))
+                                "SELECT g FROM generate_series(1, 600) AS g"))
                  .error.isError());
+    // 600 rows: a second page at the smallest page size there is.
     ui::TableTab* parent = window.addTableTab(
         connection, QStringLiteral("app"), QStringLiteral("browse_header_parent"));
     QSignalSpy parentRefreshed(parent, &ui::TableTab::refreshed);
     QVERIFY(settle(parent, parentRefreshed, 1));
-    parent->setPageSize(2);
-    QVERIFY(settle(parent, parentRefreshed, 2));
     ui::ResultTableModel* parentModel = parent->resultModel();
     QTRY_VERIFY_WITH_TIMEOUT(
         parentModel->headerData(0, Qt::Horizontal, ui::ResultTableModel::kColumnKeyRole).toInt() ==
@@ -1222,7 +1276,7 @@ void TestBrowse::aBrowseHeaderShowsTypesAndKeysFromItsOwnTable() {
 
     QSignalSpy finished(connection, &app::Connection::resultFinished);
     parent->nextPage();
-    QVERIFY(settle(parent, parentRefreshed, 3));
+    QVERIFY(settle(parent, parentRefreshed, 2));
     QTest::qWait(300);
     QCOMPARE(finished.count(), 2);
     QCOMPARE(parentModel->headerData(0, Qt::Horizontal, ui::ResultTableModel::kColumnTypeRole)
