@@ -338,6 +338,38 @@ in a SQL file run. Each button asks the window for the same command as the menu 
 shortcut, and is greyed out exactly when that command is: no result with columns in front,
 or, for Export all, a console run that is still going. Its tooltip names the shortcut.
 
+**Copy**, beside Export in the same dialog, puts on the clipboard exactly what Export
+would write — the same format, CSV separator and header, SQL table and columns — and
+closes the dialog. It is the same exporter writing into memory rather than a second
+formatter, so a pasted copy and a file written with the same choices are the same text,
+and Pretty's 100,000-row ceiling applies to it as it does to a file. Copy needs no file
+name, so an empty path greys out Export but not Copy. It takes the loaded rows only: with
+a browse tab's whole-table choice selected it is greyed out, and the dialog says "Copy
+takes the loaded rows; export the whole table to a file." Export stays the default
+button, so Enter still writes a file. The status bar reads "Copied 3 rows to the
+clipboard".
+
+From **Export all results…**, Copy puts every result on the clipboard, in the order the
+files would be written, each under the name its file would get without the extension.
+CSV and Pretty put a `-- migrate-line-12` line before each result and a blank line
+between them:
+
+```
+-- migrate-line-12
+id,name
+1,one
+
+-- migrate-line-14
+id
+7
+```
+
+JSON is one object instead, keyed by those names, each value that result's array, so
+what is pasted is still JSON: `{"migrate-line-12": [...], "migrate-line-14": [...]}`.
+If any result cannot be copied — a Pretty result over the ceiling — nothing is copied and
+the message names its line. The status bar reads "Copied 2 results (2 rows) to the
+clipboard".
+
 ### Editing rows
 
 Queued, not immediate. Edits accumulate as a change set and are applied together, because
