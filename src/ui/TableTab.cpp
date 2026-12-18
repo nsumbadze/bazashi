@@ -605,7 +605,7 @@ void TableTab::showCellMenu(const QPoint& position) {
     });
 
     menu.addSeparator();
-    QAction* exportRows = menu.addAction(tr("Export loaded page\u2026"));
+    QAction* exportRows = menu.addAction(tr("Export result\u2026"));
     connect(exportRows, &QAction::triggered, this, [this] { emit exportRequested(); });
 
     menu.exec(m_grid->viewport()->mapToGlobal(position));

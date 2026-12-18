@@ -169,7 +169,7 @@ private slots:
             QVERIFY(actions.front()->text().startsWith(QStringLiteral("Copy 2 rows")));
             QCOMPARE(actions.at(1)->text(), QStringLiteral("Copy with column headers"));
             QCOMPARE(actions.at(2)->text(), QStringLiteral("Copy as INSERT"));
-            QCOMPARE(actions.back()->text(), QStringLiteral("Export loaded page\u2026"));
+            QCOMPARE(actions.back()->text(), QStringLiteral("Export result\u2026"));
             actions.front()->trigger();
         });
         emit grid->customContextMenuRequested(
