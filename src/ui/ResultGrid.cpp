@@ -9,6 +9,7 @@
 
 #include "ui/ClipboardCommands.h"
 #include "ui/GridHeader.h"
+#include "ui/ResultCellDelegate.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -22,6 +23,9 @@ ResultGrid::ResultGrid(QWidget* parent)
     setWordWrap(false);
     setShowGrid(true);
     setCornerButtonEnabled(false);
+    // Paints no more of a value than its cell can show. See ResultCellDelegate
+    // for why, and for why the model still serves the whole value.
+    setItemDelegate(new ResultCellDelegate(this));
 
     // Its own header, because a browse view has to mark the sorted column and
     // the filtered ones and the stylesheet cannot draw either.

@@ -22,12 +22,21 @@
 #include <QHeaderView>
 #include <QImage>
 #include <QPainter>
+#include <QProxyStyle>
 #include <QRegularExpression>
 #include <QStandardItemModel>
+#include <QStyleFactory>
+#include <QStyleOptionViewItem>
 #include <QTest>
 
+#include <memory>
+
+#include "db/api/ResultChunk.h"
 #include "support/TestSupport.h"
+#include "ui/ExportRunner.h"
+#include "ui/ResultCellDelegate.h"
 #include "ui/ResultGrid.h"
+#include "ui/ResultTableModel.h"
 #include "ui/Theme.h"
 
 using namespace bazashi::ui;
@@ -123,6 +132,56 @@ ResultGrid* fittedGrid(QWidget* parent, const QStringList& headers, const QStrin
     return grid;
 }
 
+/// Remembers the text of every cell it is asked to draw: what the grid
+/// actually paints, rather than what the model would say if asked.
+class PaintedText : public QProxyStyle {
+public:
+    PaintedText()
+        : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion"))) {}
+
+    void drawControl(ControlElement element,
+                     const QStyleOption* option,
+                     QPainter* painter,
+                     const QWidget* widget) const override {
+        if (const auto* item = qstyleoption_cast<const QStyleOptionViewItem*>(option);
+            element == CE_ItemViewItem && item != nullptr) {
+            texts.insert(item->index.column(), item->text);
+        }
+        QProxyStyle::drawControl(element, option, painter, widget);
+    }
+
+    mutable QHash<int, QString> texts;
+};
+
+/// A pretty-printed JSON document of `lines` lines, the shape of a `json`
+/// column that kept the application's newlines.
+QString multiLineJson(int lines) {
+    QString text = QStringLiteral("{\n  \"events\": [\n");
+    for (int line = 0; line < lines; ++line) {
+        text += QStringLiteral("    {\"ac_event_id\": %1, \"kind\": \"card.corner.updated\"},\n")
+                    .arg(57774734 + line);
+    }
+    return text + QStringLiteral("    {}\n  ]\n}");
+}
+
+bazashi::db::ResultChunkPtr oneRow(const QString& id, const QString& value) {
+    const QByteArray idBytes = id.toUtf8();
+    const QByteArray valueBytes = value.toUtf8();
+    auto chunk = std::make_shared<bazashi::db::ResultChunk>(2);
+    chunk->reserve(1, static_cast<std::size_t>(idBytes.size() + valueBytes.size()));
+    chunk->appendValue(idBytes.constData(), static_cast<int>(idBytes.size()), false);
+    chunk->appendValue(valueBytes.constData(), static_cast<int>(valueBytes.size()), false);
+    return chunk;
+}
+
+QList<bazashi::db::ColumnMeta> idAndResult() {
+    bazashi::db::ColumnMeta id;
+    id.name = QStringLiteral("id");
+    bazashi::db::ColumnMeta result;
+    result.name = QStringLiteral("result");
+    return {id, result};
+}
+
 } // namespace
 
 class TestResultGrid : public QObject {
@@ -139,6 +198,9 @@ private slots:
     void aLongValueGetsAWideColumnUpToTheCap();
     void aShortColumnIsStillWideEnoughToRead();
     void aFittedColumnHasRoomBeyondItsContents();
+
+    void aLongValueIsPaintedCutDownButReadInFull();
+    void aShortValueIsPaintedWhole();
 
 private:
     QWidget m_parent;
@@ -277,6 +339,66 @@ void TestResultGrid::aFittedColumnHasRoomBeyondItsContents() {
     QVERIFY(content + ResultGrid::kColumnPadding < ResultGrid::kMaxFittedColumnWidth);
     QVERIFY(content + ResultGrid::kColumnPadding > ResultGrid::kMinFittedColumnWidth);
     QCOMPARE(grid->columnWidth(0), content + ResultGrid::kColumnPadding);
+}
+
+void TestResultGrid::aLongValueIsPaintedCutDownButReadInFull() {
+    // Painting a cell lays out its whole text, so a 20 KB value cost a scroll
+    // step 190 ms (tst_resultscroll). The grid paints only what a cell can
+    // show -- and nothing that reads the value for real may get that cut.
+    const QString value = multiLineJson(400);
+    QVERIFY(value.size() > 20000);
+
+    ResultTableModel model;
+    model.beginResult(idAndResult());
+    model.appendChunk(oneRow(QStringLiteral("1"), value));
+    model.endResult({});
+
+    auto* grid = new ResultGrid(&m_parent);
+    PaintedText style;
+    grid->setStyle(&style);
+    grid->setModel(&model);
+    grid->resize(1600, 300);
+    grid->fitColumnsOnce();
+    QImage image(grid->size(), QImage::Format_ARGB32);
+    QPainter painter(&image);
+    grid->render(&painter);
+    painter.end();
+
+    QVERIFY2(style.texts.contains(1), "the cell was never painted, so this checked nothing");
+    const QString painted = style.texts.value(1);
+    // A fitted column is at most 600 px: a few hundred characters overfill it.
+    QVERIFY2(painted.size() < 1000,
+             qPrintable(QStringLiteral("%1 characters painted").arg(painted.size())));
+    QVERIFY(!painted.contains(QLatin1Char('\n')));
+    // The start of the value, not the middle of it, and marked as cut.
+    QVERIFY(painted.startsWith(QLatin1Char('{')));
+    QVERIFY(painted.contains(QStringLiteral("\"events\"")));
+    QVERIFY(painted.endsWith(QChar(0x2026)));
+
+    // Every reader of the value gets all of it.
+    const QModelIndex cell = model.index(0, 1);
+    QCOMPARE(cell.data(Qt::DisplayRole).toString(), value); // Copy current cell, the cell menu
+    QCOMPARE(cell.data(Qt::EditRole).toString(), value);    // in-place editing
+    QCOMPARE(copySelection(model, {cell}, QString(), false), value); // Copy
+    const QString insert = copySelection(model, {cell}, QStringLiteral("app.t"), false);
+    QVERIFY(insert.contains(value)); // Copy as INSERT
+
+    grid->setStyle(nullptr);
+    delete grid;
+}
+
+void TestResultGrid::aShortValueIsPaintedWhole() {
+    QFontMetrics metrics(QApplication::font());
+    const QString plain = QStringLiteral("succeeded");
+    QCOMPARE(ResultCellDelegate::shownText(plain, 200, metrics), plain);
+
+    // A line break is marked, never cut: nothing is left out, so no ellipsis.
+    const QString shown =
+        ResultCellDelegate::shownText(QStringLiteral("one\r\ntwo\nthree"), 600, metrics);
+    QVERIFY(!shown.contains(QLatin1Char('\n')));
+    QVERIFY(!shown.contains(QLatin1Char('\r')));
+    QVERIFY(!shown.contains(QChar(0x2026)));
+    QCOMPARE(shown.size(), QStringLiteral("one two three").size());
 }
 
 QTEST_MAIN(TestResultGrid)
