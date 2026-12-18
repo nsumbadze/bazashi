@@ -6,6 +6,7 @@
 // actually wired to each other.
 
 #include <QApplication>
+#include <QComboBox>
 #include <QLabel>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -13,6 +14,7 @@
 #include <QTabWidget>
 #include <QTableView>
 #include <QTest>
+#include <QToolButton>
 
 #include "../integration/PgTestFixture.h"
 #include "app/Connection.h"
@@ -41,6 +43,7 @@ private slots:
     void runningWithNoStatementSaysWhatToDo();
     void aSelectionOfSeveralStatementsRunsEachInItsOwnTab();
     void aFailingStatementStopsTheRestOfTheRun();
+    void aLargeResultArrivesAPageAtATime();
     void productionConnectionsAreVisiblyMarked();
     void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
     void explainShowsAPlanInsteadOfTheGrid();
@@ -310,6 +313,79 @@ void TestVerticalPath::aFailingStatementStopsTheRestOfTheRun() {
     QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 20000);
     QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
     QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("t"));
+}
+
+void TestVerticalPath::aLargeResultArrivesAPageAtATime() {
+    // A plain read is sent with a LIMIT, as DataGrip does, so a large table is
+    // a page rather than a memory error, and the pager moves through it.
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
+    const auto runAndWait = [&](const QString& sql) {
+        tab->setText(sql);
+        tab->run();
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    };
+    const auto pagerText = [&] {
+        for (const QLabel* label : tab->findChildren<QLabel*>(QStringLiteral("browsePaging"))) {
+            return label->text();
+        }
+        return QString();
+    };
+    auto* pager = tab->findChild<QWidget*>(QStringLiteral("browseHeader"));
+    QVERIFY(pager != nullptr);
+
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g ORDER BY g"));
+    QCOMPARE(tab->resultModel()->rowCount(), 500);
+    QVERIFY(!pager->isHidden());
+    QVERIFY2(pagerText().contains(QStringLiteral("Rows 1\u2013500")), qPrintable(pagerText()));
+    QVERIFY2(pagerText().contains(QStringLiteral("there may be more")), qPrintable(pagerText()));
+    // The history keeps what the user wrote, not the LIMIT that was sent.
+    QVERIFY(!finished.last().at(0).toString().contains(QStringLiteral("LIMIT")));
+
+    QToolButton* next = nullptr;
+    for (QToolButton* button : pager->findChildren<QToolButton*>()) {
+        if (button->toolTip() == QStringLiteral("Next page")) {
+            next = button;
+        }
+    }
+    QVERIFY(next != nullptr && next->isEnabled());
+    next->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(tab->resultModel()->rowCount(), 500);
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("501"));
+    // Another page is not another statement in the history.
+    QCOMPARE(finished.count(), 1);
+
+    // "All rows" from where the page starts.
+    auto* size = tab->findChild<QComboBox*>(QStringLiteral("consolePageSize"));
+    QVERIFY(size != nullptr);
+    size->setCurrentIndex(size->findData(qint64{0}));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(tab->resultModel()->rowCount(), 700);
+    QVERIFY(!next->isEnabled());
+
+    // A statement with a LIMIT of its own runs as written, with no pager.
+    // Changing the page size loads that page at once; Run waits for it.
+    size->setCurrentIndex(size->findData(qint64{500}));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g LIMIT 3"));
+    QCOMPARE(tab->resultModel()->rowCount(), 3);
+    QVERIFY(pager->isHidden());
+
+    // Inside a transaction the page is the server stopping by itself, not a
+    // cancel, so the transaction is still usable afterwards.
+    runAndWait(QStringLiteral("BEGIN"));
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g"));
+    QCOMPARE(tab->resultModel()->rowCount(), 500);
+    runAndWait(QStringLiteral("SELECT 42"));
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("42"));
+    runAndWait(QStringLiteral("ROLLBACK"));
 }
 
 void TestVerticalPath::productionConnectionsAreVisiblyMarked() {

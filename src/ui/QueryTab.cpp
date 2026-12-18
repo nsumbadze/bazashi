@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/QueryTab.h"
 
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
@@ -12,8 +13,10 @@
 #include <QStringList>
 #include <QTabWidget>
 #include <QTextDocument>
+#include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <utility>
@@ -22,6 +25,7 @@
 #include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
 #include "core/sql/Formatter.h"
+#include "core/sql/RowWindow.h"
 #include "core/sql/Splitter.h"
 #include "ui/PlainText.h"
 #include "ui/PlanView.h"
@@ -108,6 +112,63 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     m_resultTabs->setDocumentMode(true);
     m_resultTabs->hide();
     resultsLayout->addWidget(m_resultTabs, 1);
+    connect(m_resultTabs, &QTabWidget::currentChanged, this, [this](int) { updatePager(); });
+
+    // The browse tab's paging, for a console: which rows are on show, how many
+    // to a page, and the next and previous page. The same object names, so
+    // the two look alike.
+    m_pager = new QWidget(this);
+    m_pager->setObjectName(QStringLiteral("browseHeader"));
+    auto* pagerLayout = new QHBoxLayout(m_pager);
+    pagerLayout->setContentsMargins(10, 4, 8, 4);
+    pagerLayout->setSpacing(8);
+    m_pageLabel = new QLabel(m_pager);
+    makePlain(m_pageLabel);
+    m_pageLabel->setObjectName(QStringLiteral("browsePaging"));
+    m_pageSizeBox = new QComboBox(m_pager);
+    m_pageSizeBox->setObjectName(QStringLiteral("consolePageSize"));
+    m_pageSizeBox->setToolTip(tr("Rows per page"));
+    for (const qint64 size : {qint64{100}, qint64{500}, qint64{1000}, qint64{5000}}) {
+        m_pageSizeBox->addItem(tr("%L1 rows").arg(size), size);
+    }
+    m_pageSizeBox->addItem(tr("All rows"), qint64{0});
+    m_pageSizeBox->setCurrentIndex(m_pageSizeBox->findData(kDefaultPageSize));
+    connect(m_pageSizeBox, &QComboBox::currentIndexChanged, this, [this](int) {
+        m_pageSize = m_pageSizeBox->currentData().toLongLong();
+        // From the same first row, so "1,000 rows" after "500 rows" is more of
+        // the same rather than somewhere else.
+        if (const Page* page = pageInFront(); page != nullptr && page->paged) {
+            showPage(core::sql::RowWindow{.offset = page->window.offset, .limit = m_pageSize});
+        }
+    });
+    m_previousPage = new QToolButton(m_pager);
+    m_previousPage->setText(QStringLiteral("‹"));
+    m_previousPage->setAutoRaise(true);
+    m_previousPage->setToolTip(tr("Previous page"));
+    connect(m_previousPage, &QToolButton::clicked, this, [this] {
+        if (const Page* page = pageInFront(); page != nullptr && page->window.limit > 0) {
+            showPage(core::sql::RowWindow{
+                .offset = std::max<qint64>(0, page->window.offset - page->window.limit),
+                .limit = page->window.limit});
+        }
+    });
+    m_nextPage = new QToolButton(m_pager);
+    m_nextPage->setText(QStringLiteral("›"));
+    m_nextPage->setAutoRaise(true);
+    m_nextPage->setToolTip(tr("Next page"));
+    connect(m_nextPage, &QToolButton::clicked, this, [this] {
+        if (const Page* page = pageInFront(); page != nullptr && page->window.limit > 0) {
+            showPage(core::sql::RowWindow{.offset = page->window.offset + page->window.limit,
+                                          .limit = page->window.limit});
+        }
+    });
+    pagerLayout->addStretch(1);
+    pagerLayout->addWidget(m_pageLabel);
+    pagerLayout->addWidget(m_pageSizeBox);
+    pagerLayout->addWidget(m_previousPage);
+    pagerLayout->addWidget(m_nextPage);
+    m_pager->hide();
+    resultsLayout->insertWidget(0, m_pager);
 
     // Shown only for a large file: what is switched off, and the better tool
     // for a file this size.
@@ -386,7 +447,10 @@ void QueryTab::run() {
         runSeveral(statements);
         return;
     }
-    runOne(*span);
+    // The statement without the selection's trailing semicolon and comments,
+    // so a LIMIT can follow it. A selection of nothing but comments has no
+    // statement, and goes as it always did.
+    runOne(statements.isEmpty() ? *span : statements.front());
 }
 
 void QueryTab::runAll() {
@@ -431,9 +495,11 @@ void QueryTab::runOne(const core::QuerySourceSpan& span) {
     m_plan->hide();
     m_grid->show();
 
-    m_executionId = m_connection->execute(m_span.submittedText, m_span);
+    m_singlePage = firstPage(m_span);
+    m_executionId = executePage(m_singlePage);
     m_status->showRunning();
     emit runningChanged(true);
+    updatePager();
 }
 
 void QueryTab::runSeveral(const QList<core::QuerySourceSpan>& statements) {
@@ -475,6 +541,7 @@ void QueryTab::runSeveral(const QList<core::QuerySourceSpan>& statements) {
 
     m_batch.emplace(statements);
     emit runningChanged(true);
+    updatePager();
     sendNextInBatch();
 }
 
@@ -492,8 +559,111 @@ void QueryTab::sendNextInBatch() {
     m_span = *statement;
     m_batchModel = nullptr;
     m_batchGrid = nullptr;
-    m_executionId = m_connection->execute(m_span.submittedText, m_span);
+    m_pendingPage = firstPage(m_span);
+    m_executionId = executePage(m_pendingPage);
     m_status->showRunning();
+}
+
+QueryTab::Page QueryTab::firstPage(const core::QuerySourceSpan& statement) const {
+    Page page;
+    page.statement = statement;
+    page.window = core::sql::RowWindow{.offset = 0, .limit = m_pageSize};
+    page.paged = core::sql::isPageable(statement.submittedText);
+    return page;
+}
+
+quint64 QueryTab::executePage(const Page& page) {
+    if (page.paged) {
+        if (const std::optional<QString> sent =
+                core::sql::withRowWindow(page.statement.submittedText, page.window)) {
+            // Appended, so an error position in the statement still maps to
+            // the same character in the editor.
+            core::QuerySourceSpan span = page.statement;
+            span.submittedText = *sent;
+            return m_connection->execute(*sent, span);
+        }
+    }
+    return m_connection->execute(page.statement.submittedText, page.statement);
+}
+
+const QueryTab::Page* QueryTab::pageInFront() const {
+    if (!m_resultTabs->isHidden()) {
+        const int index = m_resultTabs->currentIndex();
+        if (index < 0 || index >= m_batchResults.size()) {
+            return nullptr;
+        }
+        return &m_batchResults.at(index).page;
+    }
+    return &m_singlePage;
+}
+
+void QueryTab::showPage(core::sql::RowWindow window) {
+    if (isRunning() || m_connection == nullptr || !m_connection->isOpen()) {
+        return;
+    }
+    Page* page = nullptr;
+    ResultTableModel* model = nullptr;
+    if (!m_resultTabs->isHidden()) {
+        const int index = m_resultTabs->currentIndex();
+        if (index < 0 || index >= m_batchResults.size()) {
+            return;
+        }
+        page = &m_batchResults[index].page;
+        model = m_batchResults.at(index).model;
+    } else {
+        page = &m_singlePage;
+        model = m_model;
+    }
+    if (!page->paged) {
+        return;
+    }
+    // Another page is the statement run again: pageable statements are reads
+    // (core::sql::isPageable), so running one twice changes nothing.
+    page->window = window;
+    m_reloadModel = model;
+    model->clear();
+    m_editor->clearErrorMarker();
+    m_executionId = executePage(*page);
+    m_status->showRunning();
+    emit runningChanged(true);
+    updatePager();
+}
+
+void QueryTab::updatePager() {
+    const Page* page = pageInFront();
+    const ResultTableModel* model = resultModel();
+    const bool loading = m_reloadModel != nullptr;
+    if (page == nullptr || !page->paged || (model->columnCount() == 0 && !loading)) {
+        m_pager->hide();
+        return;
+    }
+    m_pager->show();
+
+    const qint64 offset = page->window.offset;
+    const qint64 limit = page->window.limit;
+    const auto rows = static_cast<qint64>(model->rowCount());
+    // A full page is the only sign there may be more: the server was asked
+    // for a page, not for a count.
+    const bool full = limit > 0 && rows >= limit;
+    QString text;
+    if (loading) {
+        text = tr("Loading\u2026");
+    } else if (rows == 0) {
+        text = offset > 0 ? tr("No rows after row %L1").arg(offset) : tr("No rows");
+    } else {
+        text = tr("Rows %L1\u2013%L2").arg(offset + 1).arg(offset + rows);
+        if (full) {
+            text += QStringLiteral(" \u00b7 ") + tr("there may be more");
+        }
+    }
+    m_pageLabel->setText(text);
+
+    const bool idle = !isRunning();
+    m_previousPage->setEnabled(idle && offset > 0);
+    m_nextPage->setEnabled(idle && full);
+    m_pageSizeBox->setEnabled(idle);
+    const QSignalBlocker blocker(m_pageSizeBox);
+    m_pageSizeBox->setCurrentIndex(m_pageSizeBox->findData(limit));
 }
 
 void QueryTab::clearBatchResults() {
@@ -509,6 +679,7 @@ void QueryTab::clearBatchResults() {
     m_batchGrid = nullptr;
     m_resultTabs->hide();
     m_grid->show();
+    updatePager();
 }
 
 void QueryTab::cancel() {
@@ -600,6 +771,10 @@ void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>&
     if (executionId != m_executionId) {
         return;
     }
+    if (m_reloadModel != nullptr) {
+        m_reloadModel->beginResult(columns);
+        return;
+    }
     if (m_batch.has_value()) {
         if (m_batchResults.size() >= kMaxBatchResults) {
             // It still runs; its rows are simply not held.
@@ -623,7 +798,8 @@ void QueryTab::onResultStarted(quint64 executionId, const QList<db::ColumnMeta>&
             tr("%1 \u00b7 line %2").arg(QLocale().toString(ordinal), QLocale().toString(line)));
         // The user's own SQL, but a tooltip is rich text all the same.
         m_resultTabs->setTabToolTip(index, escapeForTooltip(m_span.submittedText.trimmed()));
-        m_batchResults.append(BatchResult{.model = model, .line = line, .ordinal = ordinal});
+        m_batchResults.append(
+            BatchResult{.model = model, .line = line, .ordinal = ordinal, .page = m_pendingPage});
         m_batchModel = model;
         m_batchGrid = grid;
         emit gridAdded(grid);
@@ -648,6 +824,10 @@ void QueryTab::onRowsChunk(quint64 executionId, const db::ResultChunkPtr& chunk)
     }
 
     if (executionId != m_executionId) {
+        return;
+    }
+    if (m_reloadModel != nullptr) {
+        m_reloadModel->appendChunk(chunk);
         return;
     }
     if (m_batch.has_value()) {
@@ -689,6 +869,21 @@ void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& s
     if (executionId != m_executionId) {
         return;
     }
+    if (m_reloadModel != nullptr) {
+        // Another page of a result on show: not a new statement, so not a
+        // new history entry either.
+        m_executionId = 0;
+        ResultTableModel* model = std::exchange(m_reloadModel, nullptr);
+        model->endResult(summary);
+        m_lastError = summary.error;
+        m_status->showResult(summary, model->rowCount());
+        if (const auto& location = summary.error.location(); location.has_value()) {
+            m_editor->showErrorAt(*location);
+        }
+        emit runningChanged(false);
+        updatePager();
+        return;
+    }
     if (m_batch.has_value()) {
         onBatchResultFinished(summary);
         return;
@@ -709,6 +904,7 @@ void QueryTab::onResultFinished(quint64 executionId, const db::CommandSummary& s
                            static_cast<qint64>(summary.execution.count() / 1000),
                            !summary.error.isError());
     emit runningChanged(false);
+    updatePager();
 }
 
 void QueryTab::onBatchResultFinished(const db::CommandSummary& summary) {
@@ -810,6 +1006,7 @@ void QueryTab::finishBatch(const db::CommandSummary& last) {
     m_lastError = shown.error;
     m_status->showResult(shown, 0);
     emit runningChanged(false);
+    updatePager();
 }
 
 } // namespace bazashi::ui

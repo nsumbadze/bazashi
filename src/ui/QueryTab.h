@@ -11,14 +11,17 @@
 #include "core/Error.h"
 #include "core/QuerySourceSpan.h"
 #include "core/StatementBatch.h"
+#include "core/sql/RowWindow.h"
 #include "db/api/ResultChunk.h"
 #include "ui/ResultGrid.h"
 
+class QComboBox;
 class QLabel;
 class QPoint;
 class QPushButton;
 class QSplitter;
 class QTabWidget;
+class QToolButton;
 
 namespace bazashi::app {
 class CompletionCatalog;
@@ -56,6 +59,18 @@ public:
     /// result than the one the user is looking at.
     [[nodiscard]] ResultTableModel* resultModel() const;
 
+    /// Which page of a statement's rows a result holds. A plain read is sent
+    /// with a LIMIT, as DataGrip does, so a large table is a page rather than
+    /// a memory error; anything else runs as written. See core/sql/RowWindow.
+    struct Page {
+        /// The statement as the user wrote it, not as sent.
+        core::QuerySourceSpan statement;
+        core::sql::RowWindow window;
+        bool paged = false;
+    };
+    /// Rows per page until the user picks another. DataGrip's default.
+    static constexpr qint64 kDefaultPageSize = 500;
+
     /// One result of a run of several statements.
     struct BatchResult {
         ResultTableModel* model = nullptr;
@@ -63,6 +78,7 @@ public:
         qint64 line = 0;
         /// The statement's position in the run, counted from 1.
         qint64 ordinal = 0;
+        Page page;
     };
     /// The results of the last run of several statements, in order. Empty
     /// after a run of one: its result is resultModel(), as it always was.
@@ -113,6 +129,9 @@ public slots:
     /// Every statement in the editor, one after another, as run() does with a
     /// selection of several.
     void runAll();
+    /// Shows another page of the result in front: the statement runs again
+    /// with this window. Nothing for a result that is not paged.
+    void showPage(core::sql::RowWindow window);
     /// Lays out the statement under the cursor, or the selection.
     void formatStatement();
     /// Runs EXPLAIN over the statement under the cursor and shows the plan in
@@ -162,6 +181,14 @@ private:
     /// Back to one grid with no tabs.
     void clearBatchResults();
     void onBatchResultFinished(const db::CommandSummary& summary);
+
+    /// The first page of `statement` at the chosen page size.
+    [[nodiscard]] Page firstPage(const core::QuerySourceSpan& statement) const;
+    /// Sends `page`: with its LIMIT when it is paged, as written otherwise.
+    [[nodiscard]] quint64 executePage(const Page& page);
+    /// The page of the result in front, or null when there is no result.
+    [[nodiscard]] const Page* pageInFront() const;
+    void updatePager();
     void updateLargeFileBanner();
 
     void onResultStarted(quint64 executionId, const QList<db::ColumnMeta>& columns);
@@ -204,6 +231,19 @@ private:
     ResultTableModel* m_batchModel = nullptr;
     ResultGrid* m_batchGrid = nullptr;
     int m_batchResultsNotKept = 0;
+
+    Page m_singlePage;
+    /// The page of the batch statement in flight, until its tab exists.
+    Page m_pendingPage;
+    qint64 m_pageSize = kDefaultPageSize;
+    /// Set while another page of an existing result is loading: its rows go
+    /// here, not to a new result.
+    ResultTableModel* m_reloadModel = nullptr;
+    QWidget* m_pager = nullptr;
+    QLabel* m_pageLabel = nullptr;
+    QComboBox* m_pageSizeBox = nullptr;
+    QToolButton* m_previousPage = nullptr;
+    QToolButton* m_nextPage = nullptr;
 };
 
 } // namespace bazashi::ui
