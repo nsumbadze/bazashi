@@ -138,6 +138,8 @@ stale and the interface lies about what is possible.
 | Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
 | Roll back transaction | `Ctrl+Shift+Backspace` | the tab's connection is in a transaction |
 | Browse data | `Ctrl+B` | a table is selected in the sidebar |
+| Export result… | `Ctrl+Shift+E`, `Ctrl+E` | the grid in front holds a result: a console's, a browse tab's or a SQL file run's |
+| Export all results… | `Ctrl+Alt+E` | a SQL file run is in front and holds at least one result |
 | Preferences… | `Ctrl+,` | always |
 | Command palette | `Ctrl+Shift+P` | always |
 
@@ -218,6 +220,13 @@ cells and offers **Copy with column headers** separately. **Copy current cell**
 copies only the cell under the pointer. Browse results also offer **Copy as
 INSERT** when each selected row contains the same selected columns. Exporting
 a loaded page exports the page, not only the selection.
+
+**Export result…** writes the result in front in one of the formats under "Exporting a
+result" below, through `QSaveFile` and readable by its owner only. The dialog says, before
+a file is chosen, how many rows will be written and anything that makes them fewer than
+the result: a result that did not finish, unsaved edits, or a SQL file run that kept only
+the first rows. A browse tab can also read the whole table again. The results of a SQL
+file run can be exported one at a time or all at once; see "Running a SQL file".
 
 Right-clicking a cell offers to filter that column to that value, to copy it, and — when
 the column carries a **single-column** foreign key — to open the referenced row. A NULL
@@ -364,6 +373,26 @@ A run ends in exactly one of these, and the interface says which in these terms:
 A read-only connection only checks: its writes would fail with 25006. Progress reads
 "sent 120k · done 118k" and the log collapses repeats ("INSERT ×4,210 · 84,944 rows").
 A `SELECT` inside the file keeps its first 1,000 rows, and only the newest 20 results.
+
+Each kept result is a grid, labelled with the line its statement starts on. **Export
+result…** (`Ctrl+Shift+E`, or right-click the grid) writes the one in front, as it does
+for a console result: there is no table behind it, so there is no whole-table option, and
+SQL INSERT statements need a table name typed in. The suggested name is the file's name
+and the line, `migrate-line-12.csv`, and if the run kept only the first rows of that
+result the dialog says so.
+
+**Export all results…** (`Ctrl+Alt+E`, or right-click any result grid) writes every kept
+result at once, one file each, into a folder: `migrate-line-12.csv`, and
+`migrate-line-12-statement-3.csv` when two results start on the same line. The formats
+and CSV options are the single export's; SQL INSERT is left out, because one table name
+cannot fit every result. Before the folder is chosen the dialog says how many results
+will be written, how many the run cut to their first rows, and how many more the run
+finished and did not keep -- the run counts those, so the number is not a guess. If any
+of the files already exists it asks once, naming how many would be replaced; No writes
+nothing. Each file goes through the same owner-only `QSaveFile` path as any export. A
+failure stops at that result and says which line and statement it was and why; the files
+already written stay, and the message says how many. The status bar reads "Wrote 3
+results (1,204 rows) to ~/exports".
 
 What the server says along the way -- `RAISE NOTICE`, the "does not exist, skipping" of
 `DROP … IF EXISTS`, warnings -- appears under the log once there is any, each distinct

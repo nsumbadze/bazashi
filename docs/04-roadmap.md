@@ -84,6 +84,8 @@ See [release review](08-release-review.md) for evidence and remaining gaps.
   session a stalled run is waiting on. The editor opens and saves `.sql` files, keeps
   their line endings, and switches to a large-file mode that hands a big file to the
   runner
+* **done** — Export the results of a SQL file run, one at a time or all at once into a
+  folder, one file each
 * not yet — Open an export in another application
 * not yet — Copy data between databases
 
