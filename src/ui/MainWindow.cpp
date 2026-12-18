@@ -1446,20 +1446,11 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
         menu.addSeparator();
     }
 
-    const QString preview = m_schemaModel->previewStatementFor(index);
+    // Browsing is a double click and exporting is about the grid in front, not
+    // the table clicked; both stay in the palette and on their shortcuts.
     if (kind == SchemaTreeModel::NodeKind::Relation) {
-        addCommand(QStringLiteral("data.browse"));
         addCommand(QStringLiteral("data.structure"));
         addCommand(QStringLiteral("data.import"));
-        addCommand(QStringLiteral("data.export"));
-        if (!preview.isEmpty()) {
-            QAction* action = menu.addAction(tr("Open in a query console"));
-            app::Connection* connection = m_schemaModel->connectionForIndex(index);
-            action->setEnabled(connection != nullptr);
-            connect(action, &QAction::triggered, this, [this, connection, preview] {
-                addQueryTab(connection, preview);
-            });
-        }
         menu.addSeparator();
     }
 
