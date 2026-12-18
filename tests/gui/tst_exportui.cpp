@@ -13,8 +13,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
@@ -110,6 +112,38 @@ private:
     FileObservation& m_observation;
 };
 
+/// Records every window shown, application-wide, while it is installed: a
+/// widget that becomes a window of its own is mapped by the window manager,
+/// which is something the user sees even when it is gone a moment later.
+class WindowShowRecorder : public QObject {
+public:
+    WindowShowRecorder() { qApp->installEventFilter(this); }
+    ~WindowShowRecorder() override { qApp->removeEventFilter(this); }
+    WindowShowRecorder(const WindowShowRecorder&) = delete;
+    WindowShowRecorder& operator=(const WindowShowRecorder&) = delete;
+    WindowShowRecorder(WindowShowRecorder&&) = delete;
+    WindowShowRecorder& operator=(WindowShowRecorder&&) = delete;
+
+    [[nodiscard]] const QStringList& shown() const { return m_shown; }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Show) {
+            if (const auto* widget = qobject_cast<QWidget*>(watched);
+                widget != nullptr && widget->isWindow()) {
+                const auto* label = qobject_cast<const QLabel*>(widget);
+                m_shown.append(QStringLiteral("%1 \"%2\"")
+                                   .arg(QString::fromLatin1(widget->metaObject()->className()),
+                                        label != nullptr ? label->text() : widget->windowTitle()));
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QStringList m_shown;
+};
+
 QPushButton* copyButton(const ui::ExportDialog& dialog) {
     for (auto* button : dialog.findChildren<QPushButton*>()) {
         if (button->text() == QStringLiteral("Copy")) {
@@ -179,6 +213,9 @@ private slots:
     void eachButtonSaysWhichClosedTheDialog();
     void copiedTextIsTheExportedFile_data();
     void copiedTextIsTheExportedFile();
+
+    void theDialogIsTheOnlyWindowItOpens_data();
+    void theDialogIsTheOnlyWindowItOpens();
 
 private:
     static void createPublicFile(const QString& path);
@@ -972,4 +1009,37 @@ void TestExportUi::copiedTextIsTheExportedFile() {
 }
 
 QTEST_MAIN(TestExportUi)
+void TestExportUi::theDialogIsTheOnlyWindowItOpens_data() {
+    QTest::addColumn<bool>("batch");
+    QTest::newRow("one result") << false;
+    QTest::newRow("every result") << true;
+}
+
+void TestExportUi::theDialogIsTheOnlyWindowItOpens() {
+    // A row label made visible before the form belongs to the dialog has no
+    // parent, so showing it maps a window of its own -- briefly, until the
+    // layout adopts it, which on a tiling window manager re-tiles the screen
+    // and reads as the whole screen blinking before the dialog opens.
+    QFETCH(bool, batch);
+    ui::ExportSubject subject = subjectOf(3, 10);
+    if (batch) {
+        subject.batch = ui::ExportBatch{.results = 2, .cut = 0, .notKept = 0};
+    }
+
+    const WindowShowRecorder recorder;
+    ui::ExportDialog dialog(subject);
+    QVERIFY2(recorder.shown().isEmpty(), qPrintable(recorder.shown().join(QStringLiteral(", "))));
+
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QCOMPARE(recorder.shown(),
+             QStringList{QStringLiteral("bazashi::ui::ExportDialog \"%1\"")
+                             .arg(batch ? QStringLiteral("Export all results")
+                                        : QStringLiteral("Export result"))});
+    // Built whole before it was shown: nothing moves once it is on screen.
+    const QSize size = dialog.size();
+    QTest::qWait(50);
+    QCOMPARE(dialog.size(), size);
+}
+
 #include "tst_exportui.moc"

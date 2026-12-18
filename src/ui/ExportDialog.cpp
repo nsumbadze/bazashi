@@ -105,7 +105,16 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_summary = new QLabel(this);
     m_summary->setWordWrap(true);
 
+    // The form belongs to the dialog before it has a row. QFormLayout makes
+    // each row's label itself, parentless until the layout has a widget, and
+    // showing a parentless widget opens a window: setRowVisible(..., true)
+    // below once mapped "Rows" and "Columns" as windows of their own for a
+    // moment, which a tiling window manager shows as the screen blinking.
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 12);
+    layout->setSpacing(10);
     m_form = new QFormLayout;
+    layout->addLayout(m_form);
     m_form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_form->setHorizontalSpacing(12);
     m_form->setVerticalSpacing(7);
@@ -141,10 +150,6 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     });
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 12);
-    layout->setSpacing(10);
-    layout->addLayout(m_form);
     layout->addWidget(m_summary);
     layout->addStretch(1);
     layout->addWidget(m_buttons);
