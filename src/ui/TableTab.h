@@ -81,6 +81,8 @@ public:
 
     void nextPage();
     void previousPage();
+    /// Rows per page, never fewer than app::Settings::kMinBrowsePageSize: a
+    /// smaller request gets the smallest page there is.
     void setPageSize(int rows);
 
     [[nodiscard]] int rowsLoaded() const;
