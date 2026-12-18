@@ -293,8 +293,8 @@ different row, and no row is better than the wrong one.
 
 ### Exporting a result
 
-**Export result…** (`Ctrl+Shift+E`, the last entry on a result grid's right-click menu
-in a console or a browse tab, or the **Export…** button above the result) writes the
+**Export result…** (`Ctrl+Shift+E`, the **Export…** button above the result, or the
+command palette; a result grid's right-click menu does not offer it) writes the
 loaded rows — or, from a browse tab, the whole table read again with the tab's filters and
 sort — as CSV, JSON, SQL INSERT statements, or **Pretty**: a bordered text table for
 reading, and for pasting into a chat or a ticket.
@@ -334,7 +334,7 @@ which replaces the destination only when the export is complete.
 The **Export…** buttons sit at the right end of the row above the result: the console's
 pager row, the browse tab's header beside its paging, and the corner of a SQL file run's
 result tabs. **Export all…** sits beside it after a console run of several statements and
-in a SQL file run. Each button asks the window for the same command as the menu and the
+in a SQL file run. Each button asks the window for the same command as the palette and the
 shortcut, and is greyed out exactly when that command is: no result with columns in front,
 or, for Export all, a console run that is still going. Its tooltip names the shortcut.
 
@@ -475,13 +475,13 @@ statement's number in the file and what it reads, "4 · changes". The run keeps 
 2 KB of each kept statement for this, not the statement, so a `WITH` whose final `SELECT`
 starts beyond that is named by its opening words. The tooltip gives the line and the
 statement number, says when only the first rows were kept, and quotes the statement.
-**Export result…** (`Ctrl+Shift+E`, right-click the grid, or **Export…** in the corner of the
+**Export result…** (`Ctrl+Shift+E`, or **Export…** in the corner of the
 result tabs) writes the one in front, as it does for a console result: there is no table behind it, so there is no whole-table option, and
 SQL INSERT statements need a table name typed in. The suggested name is the file's name
 and the line, `migrate-line-12.csv`, and if the run kept only the first rows of that
 result the dialog says so.
 
-**Export all results…** (`Ctrl+Alt+E`, right-click any result grid, or **Export all…**
+**Export all results…** (`Ctrl+Alt+E`, or **Export all…**
 beside **Export…**) writes every kept result at once, one file each, into a folder:
 `migrate-line-12.csv`, and `migrate-line-12-statement-3.csv` when two results start on
 the same line. The formats
