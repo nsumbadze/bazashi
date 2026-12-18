@@ -33,6 +33,18 @@ bazashi_add_test(NAME tst_splitter LABEL unit
     SOURCES tst_splitter.cpp
     LIBS bazashi_core)
 
+bazashi_add_test(NAME tst_statementbatch LABEL unit
+    SOURCES tst_statementbatch.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_rowwindow LABEL unit
+    SOURCES tst_rowwindow.cpp
+    LIBS bazashi_core)
+
+bazashi_add_test(NAME tst_resulttitle LABEL unit
+    SOURCES tst_resulttitle.cpp
+    LIBS bazashi_core)
+
 bazashi_add_test(NAME tst_scriptsplitter LABEL unit
     SOURCES tst_scriptsplitter.cpp
     LIBS bazashi_core)

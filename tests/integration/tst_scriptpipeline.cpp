@@ -33,6 +33,7 @@ struct RunResult {
     core::ScriptLog log;
     core::ScriptNotices notices;
     std::vector<db::ScriptResult> results;
+    qint64 resultsNotKept = 0;
     qint64 lastSent = 0;
     qint64 lastDone = 0;
     int backendPid = 0;
@@ -110,6 +111,7 @@ RunResult runScript(db::pg::PgSession& session,
                                         for (const db::ScriptResult& kept : progress.results) {
                                             result.results.push_back(kept);
                                         }
+                                        result.resultsNotKept += progress.resultsNotKept;
                                         if (!started && onStarted) {
                                             started = true;
                                             onStarted(runId);
@@ -170,6 +172,7 @@ private slots:
     void aReadOnlyRunCannotUpgradeItsTransaction();
     void aLargeSelectIsCappedAndTheRestDiscarded();
     void onlyTheNewestResultsAreKept();
+    void resultsNotKeptAreCounted();
     void copyFromStdinFailsAndSavesNothing();
     void aSecondRunWhileBusyIsRefused();
     void noticesArriveWithTheLinesThatRaisedThem();
@@ -369,6 +372,9 @@ void TestScriptPipeline::aLargeSelectIsCappedAndTheRestDiscarded() {
     QVERIFY(kept.truncated);
     QCOMPARE(kept.line, 1);
     QCOMPARE(kept.columns.size(), 1);
+    // The statement it came from, for its tab's title: whole, because short.
+    QCOMPARE(kept.statementHead, QByteArray("SELECT generate_series(1, 50000)"));
+    QVERIFY(!kept.statementCut);
     // The log still reports what the server returned.
     QCOMPARE(run.log.entries().front().verb, QStringLiteral("SELECT"));
     QCOMPARE(run.log.entries().front().rows, 50000);
@@ -392,6 +398,32 @@ void TestScriptPipeline::onlyTheNewestResultsAreKept() {
     QVERIFY(run.mostResultsInOneReport <= 20U);
     QVERIFY(!run.results.empty());
     QCOMPARE(run.results.back().line, 30);
+    // Each result carries its own statement, not the first or the last sent.
+    QCOMPARE(run.results.back().statementHead, QByteArray("SELECT 30"));
+    QCOMPARE(run.results.front().statementHead,
+             "SELECT " + QByteArray::number(run.results.front().line));
+    // Every one of the thirty is accounted for: reported, or counted as not
+    // kept. A panel that says "N more were not kept" needs the second number.
+    QCOMPARE(static_cast<qint64>(run.results.size()) + run.resultsNotKept, 30);
+}
+
+void TestScriptPipeline::resultsNotKeptAreCounted() {
+    // Two kept of thirty: reports come at most ten times a second, so thirty
+    // trivial SELECTs cannot all fit two to a report, and some must be dropped.
+    test::SessionHarness harness;
+    QVERIFY(harness.open());
+    QByteArray sql;
+    for (int i = 1; i <= 30; ++i) {
+        sql += "SELECT " + QByteArray::number(i) + ";\n";
+    }
+    db::ScriptRunRequest request = smallWindows(db::ScriptMode::DryRun);
+    request.keptResults = 2;
+    const RunResult run = runScript(harness.session(), sql, request, 100);
+    QVERIFY(run.finished);
+    QCOMPARE(run.summary.outcome, ScriptOutcome::Checked);
+    QVERIFY(run.mostResultsInOneReport <= 2U);
+    QVERIFY(run.resultsNotKept > 0);
+    QCOMPARE(static_cast<qint64>(run.results.size()) + run.resultsNotKept, 30);
 }
 
 void TestScriptPipeline::copyFromStdinFailsAndSavesNothing() {

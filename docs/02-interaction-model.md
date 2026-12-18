@@ -25,13 +25,69 @@ workspace. The default layout is useful with no configuration at all.
 ## Running a query — the exact rule
 
 > **Run** (`Ctrl+Return`): if the selection is non-empty, run the selection.
-> Otherwise run the statement under the cursor. **Exactly one statement per invocation.**
+> Otherwise run the statement under the cursor. **Exactly one statement per execution.**
+> A selection of several statements runs each in turn, as its own execution;
+> **Run all statements** (`Ctrl+Alt+Return`) does the same for the whole editor.
 
 The statement boundary comes from a real SQL lexer that understands single and double
 quotes, dollar-quoting (`$tag$…$tag$`), line comments, nested block comments and `E''`
 escapes. PostgreSQL is the second line of defence: v0.1 sends statements through the
 extended protocol, which rejects multi-statement text outright, so a lexer bug cannot
 silently execute an extra statement.
+
+### A page at a time
+
+A plain read — a statement that starts with SELECT, WITH, VALUES or TABLE, writes nothing
+at any depth, and has no LIMIT, OFFSET, FETCH, FOR or INTO of its own — is sent with
+`LIMIT 500` appended on a line of its own, as DataGrip does, so a large table arrives as
+a page instead of a memory error. Above the result, the browse tab's pager says which rows
+are on show ("Rows 1–500"), offers 100, 500, 1,000, 5,000 or all rows
+a page, and moves to the next and previous page. Another page runs the statement again
+with a new LIMIT and OFFSET; that is safe only because the statement is a read. The editor
+and the history keep the statement as written. The same row carries **Export…**, so it is
+there for any result with columns, paged or not; a result that is not paged shows the
+button without the page controls.
+
+The page is a LIMIT rather than a cap on the rows received for a reason: a cap stops a
+statement by cancelling it, and cancelling a statement inside an open transaction aborts
+the transaction. With a LIMIT the server stops by itself. Anything that is not a plain read
+runs exactly as written, and is subject to the limits under "Large results".
+
+### Several statements
+
+The lexer splits a selection of several statements, and the tab sends them one after
+another, each exactly as if Run had been pressed on it: one statement per execution, every
+read-only safeguard, each recorded in the history. The next is sent only when the one
+before it has finished. There is no transaction around them and no continue-on-error:
+**the first failure stops the run**, the status bar names the statement ("Statement 2 of
+3, on line 5. 1 statement after it was not sent."), and the error is marked on it in the
+editor. Esc cancels the statement in flight and sends nothing after it.
+
+Before anything is sent, every statement is checked against the safety policy, and if any
+needs confirming the tab asks **once**, listing only those; Cancel sends nothing. A run of
+SELECTs on a development connection asks nothing, as each would alone.
+
+Each statement that returns rows gets a result tab named for what it reads, after the
+statement's number in the run: "2 · changes". The name is the relation in the top-level
+`FROM`, without its schema or quotes; a join or a comma list reads "changes + activity_run",
+or "changes + 2 more" past two. A function in `FROM` gives its name (`generate_series`), a
+subquery gives the name of its own `FROM`, a `WITH` gives the `FROM` of the statement after
+it even when that names a CTE, and `INSERT`, `UPDATE`, `DELETE` and `MERGE` give their
+target. A statement that reads no relation (`SELECT 1`, `VALUES`, `SHOW`) is named by its
+opening words, cut at about 24 characters; no name is longer than 40. The number keeps two
+queries of one table apart, and the tooltip gives the line the statement starts on and then
+the statement. The name comes from the same lexer as the split, so a `FROM` in a string, a
+comment or a subquery among the columns does not count, but it is a label rather than a
+parse, and an unusual statement can get a plain one. Statements without rows get no tab and
+are counted in the final status ("3 statements · 2 results"). The first 20 results keep their rows. Everything that works on
+"the result" — Export result…, copying, the status strip — works on the tab in front, and
+**Export all results…** writes every tab, one file each, named after the file or
+`console`. An **Export all…** button joins **Export…** above the results, greyed out until
+the run has finished. A run of one statement looks exactly as it always did, with no tabs.
+
+EXPLAIN still takes one statement, and a selection of several says so rather than
+reaching the server, whose refusal reads "[42601] cannot insert multiple commands into a
+prepared statement".
 
 ## Cancelling — the exact rule
 
@@ -134,18 +190,22 @@ stale and the interface lies about what is possible.
 | Open SQL file… | `Ctrl+O` | always |
 | Save SQL file / Save SQL file as… | `Ctrl+S` / `Ctrl+Shift+S` | a query console is in front |
 | Run statement | `Ctrl+Return` | the tab has a connection and nothing running |
+| Run all statements | `Ctrl+Alt+Return` | the tab has a connection and nothing running |
 | Cancel | `Esc` | the tab is running something |
 | Commit transaction | `Ctrl+Shift+Return` | the tab's connection is in a transaction |
 | Roll back transaction | `Ctrl+Shift+Backspace` | the tab's connection is in a transaction |
 | Browse data | `Ctrl+B` | a table is selected in the sidebar |
 | Table structure… | `Ctrl+Shift+I` | a table is selected in the sidebar |
 | Copy DDL | | a table is selected in the sidebar |
+| Export result… | `Ctrl+Shift+E`, `Ctrl+E` | the grid in front holds a result: a console's, a browse tab's or a SQL file run's |
+| Export all results… | `Ctrl+Alt+E` | a SQL file run holding a result, or a console whose run of several statements has finished with one, is in front |
 | Preferences… | `Ctrl+,` | always |
 | Command palette | `Ctrl+Shift+P` | always |
 
 Right-clicking in the sidebar acts on the node clicked, not on whatever was selected
-before. A relation offers "Open in a query console" with a bounded preview already
-written; a connection offers a new console and its properties. The entries are the
+before. A relation offers its structure and a CSV import; browsing it is a double click
+(or `Ctrl+B`), and exporting acts on the grid in front, not on the table clicked. A
+connection offers a new console and its properties. The entries are the
 registry's, so a context menu cannot offer a command the palette does not have.
 
 Editing a connection distinguishes what a live session can adopt from what it cannot.
@@ -221,6 +281,13 @@ copies only the cell under the pointer. Browse results also offer **Copy as
 INSERT** when each selected row contains the same selected columns. Exporting
 a loaded page exports the page, not only the selection.
 
+**Export result…** writes the result in front in one of the formats under "Exporting a
+result" below, through `QSaveFile` and readable by its owner only. The dialog says, before
+a file is chosen, how many rows will be written and anything that makes them fewer than
+the result: a result that did not finish, unsaved edits, or a SQL file run that kept only
+the first rows. A browse tab can also read the whole table again. The results of a SQL
+file run can be exported one at a time or all at once; see "Running a SQL file".
+
 Right-clicking a cell offers to filter that column to that value, to copy it, and — when
 the column carries a **single-column** foreign key — to open the referenced row. A NULL
 references nothing, so the jump is not offered for one. A composite key is not offered
@@ -256,11 +323,11 @@ of the catalog; a read that fails shows the error, never part of a script.
 
 ### Exporting a result
 
-**Export result…** (`Ctrl+Shift+E`, and the last entry on a result grid's right-click
-menu in a console or a browse tab) writes the loaded rows — or, from a browse tab, the
-whole table read again with the tab's filters and sort — as CSV, JSON, SQL INSERT
-statements, or **Pretty**: a bordered text table for reading, and for pasting into a
-chat or a ticket.
+**Export result…** (`Ctrl+Shift+E`, the **Export…** button above the result, or the
+command palette; a result grid's right-click menu does not offer it) writes the
+loaded rows — or, from a browse tab, the whole table read again with the tab's filters and
+sort — as CSV, JSON, SQL INSERT statements, or **Pretty**: a bordered text table for
+reading, and for pasting into a chat or a ticket.
 
 ```
 +----+----------+-----------------+
@@ -293,6 +360,45 @@ table of very wide rows can stop sooner, with the same advice.
 
 Every format is written through a temporary file created readable by its owner only,
 which replaces the destination only when the export is complete.
+
+The **Export…** buttons sit at the right end of the row above the result: the console's
+pager row, the browse tab's header beside its paging, and the corner of a SQL file run's
+result tabs. **Export all…** sits beside it after a console run of several statements and
+in a SQL file run. Each button asks the window for the same command as the palette and the
+shortcut, and is greyed out exactly when that command is: no result with columns in front,
+or, for Export all, a console run that is still going. Its tooltip names the shortcut.
+
+**Copy**, beside Export in the same dialog, puts on the clipboard exactly what Export
+would write — the same format, CSV separator and header, SQL table and columns — and
+closes the dialog. It is the same exporter writing into memory rather than a second
+formatter, so a pasted copy and a file written with the same choices are the same text,
+and Pretty's 100,000-row ceiling applies to it as it does to a file. Copy needs no file
+name, so an empty path greys out Export but not Copy. It takes the loaded rows only: with
+a browse tab's whole-table choice selected it is greyed out, and the dialog says "Copy
+takes the loaded rows; export the whole table to a file." Export stays the default
+button, so Enter still writes a file. The status bar reads "Copied 3 rows to the
+clipboard".
+
+From **Export all results…**, Copy puts every result on the clipboard, in the order the
+files would be written, each under the name its file would get without the extension.
+CSV and Pretty put a `-- migrate-line-12` line before each result and a blank line
+between them:
+
+```
+-- migrate-line-12
+id,name
+1,one
+
+-- migrate-line-14
+id
+7
+```
+
+JSON is one object instead, keyed by those names, each value that result's array, so
+what is pasted is still JSON: `{"migrate-line-12": [...], "migrate-line-14": [...]}`.
+If any result cannot be copied — a Pretty result over the ceiling — nothing is copied and
+the message names its line. The status bar reads "Copied 2 results (2 rows) to the
+clipboard".
 
 ### Editing rows
 
@@ -393,6 +499,31 @@ A run ends in exactly one of these, and the interface says which in these terms:
 A read-only connection only checks: its writes would fail with 25006. Progress reads
 "sent 120k · done 118k" and the log collapses repeats ("INSERT ×4,210 · 84,944 rows").
 A `SELECT` inside the file keeps its first 1,000 rows, and only the newest 20 results.
+
+Each kept result is a grid, in a tab named the way a console names its results: the
+statement's number in the file and what it reads, "4 · changes". The run keeps the first
+2 KB of each kept statement for this, not the statement, so a `WITH` whose final `SELECT`
+starts beyond that is named by its opening words. The tooltip gives the line and the
+statement number, says when only the first rows were kept, and quotes the statement.
+**Export result…** (`Ctrl+Shift+E`, or **Export…** in the corner of the
+result tabs) writes the one in front, as it does for a console result: there is no table behind it, so there is no whole-table option, and
+SQL INSERT statements need a table name typed in. The suggested name is the file's name
+and the line, `migrate-line-12.csv`, and if the run kept only the first rows of that
+result the dialog says so.
+
+**Export all results…** (`Ctrl+Alt+E`, or **Export all…**
+beside **Export…**) writes every kept result at once, one file each, into a folder:
+`migrate-line-12.csv`, and `migrate-line-12-statement-3.csv` when two results start on
+the same line. The formats
+and CSV options are the single export's; SQL INSERT is left out, because one table name
+cannot fit every result. Before the folder is chosen the dialog says how many results
+will be written, how many the run cut to their first rows, and how many more the run
+finished and did not keep -- the run counts those, so the number is not a guess. If any
+of the files already exists it asks once, naming how many would be replaced; No writes
+nothing. Each file goes through the same owner-only `QSaveFile` path as any export. A
+failure stops at that result and says which line and statement it was and why; the files
+already written stay, and the message says how many. The status bar reads "Wrote 3
+results (1,204 rows) to ~/exports".
 
 What the server says along the way -- `RAISE NOTICE`, the "does not exist, skipping" of
 `DROP … IF EXISTS`, warnings -- appears under the log once there is any, each distinct

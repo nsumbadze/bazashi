@@ -11,11 +11,14 @@ add_library(bazashi_core STATIC
     LockWait.cpp
     ScriptLog.cpp
     ScriptNotices.cpp
+    StatementBatch.cpp
     sql/Classifier.cpp
     sql/Completion.cpp
     sql/ExplainPlan.cpp
     sql/Formatter.cpp
     sql/Redact.cpp
+    sql/ResultTitle.cpp
+    sql/RowWindow.cpp
     sql/ScriptCheck.cpp
     sql/ScriptSplitter.cpp
     sql/Splitter.cpp

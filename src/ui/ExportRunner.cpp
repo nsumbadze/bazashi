@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/ExportRunner.h"
 
+#include <QBuffer>
 #include <QFileDevice>
 #include <QSaveFile>
 
@@ -11,6 +12,23 @@
 #include "ui/ResultTableModel.h"
 
 namespace bazashi::ui {
+namespace {
+
+/// Every chunk the model holds, through one exporter, begin to end. Shared by
+/// the file and the clipboard so the two cannot drift apart.
+bool writeModel(db::ResultExporter& exporter, const ResultTableModel& model) {
+    if (!exporter.begin()) {
+        return false;
+    }
+    for (const db::ResultChunkPtr& chunk : model.chunks()) {
+        if (!exporter.writeChunk(chunk)) {
+            return false;
+        }
+    }
+    return exporter.end();
+}
+
+} // namespace
 
 QString copySelection(const ResultTableModel& model,
                       const QModelIndexList& selected,
@@ -289,15 +307,7 @@ exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOpt
         return outcome;
     };
 
-    if (!exporter.begin()) {
-        return fail(file);
-    }
-    for (const db::ResultChunkPtr& chunk : model.chunks()) {
-        if (!exporter.writeChunk(chunk)) {
-            return fail(file);
-        }
-    }
-    if (!exporter.end()) {
+    if (!writeModel(exporter, model)) {
         return fail(file);
     }
 
@@ -308,6 +318,24 @@ exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOpt
 
     outcome.ok = true;
     outcome.rows = exporter.rowsWritten();
+    return outcome;
+}
+
+TextExport exportResultToText(const ResultTableModel& model, const db::ExportOptions& options) {
+    TextExport outcome;
+    QBuffer buffer;
+    if (!buffer.open(QIODevice::WriteOnly)) {
+        outcome.error = buffer.errorString();
+        return outcome;
+    }
+    db::ResultExporter exporter(buffer, model.columns(), options);
+    if (!writeModel(exporter, model)) {
+        outcome.error = exporter.error().isEmpty() ? buffer.errorString() : exporter.error();
+        return outcome;
+    }
+    outcome.ok = true;
+    outcome.rows = exporter.rowsWritten();
+    outcome.text = QString::fromUtf8(buffer.data());
     return outcome;
 }
 

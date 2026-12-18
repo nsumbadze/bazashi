@@ -631,6 +631,8 @@ void PgSession::scriptCollectRows(const core::sql::ScriptStatement& statement,
     if (first) {
         current.ordinal = statement.ordinal;
         current.line = statement.firstLine;
+        current.statementHead = db::statementHead(statement.text);
+        current.statementCut = current.statementHead.size() < statement.text.size();
         current.columns = columnsOf(result);
         run.accounting = {};
         run.rowsSeen = 0;
@@ -684,6 +686,7 @@ void PgSession::scriptStatementDone(const core::sql::ScriptStatement& statement,
             // Dropping the oldest returns its rows to the shared budget.
             while (std::cmp_greater(run.finished.size(), std::max(0, run.request.keptResults))) {
                 run.finished.pop_front();
+                ++run.finishedDropped;
             }
         }
         run.current.reset();
@@ -787,6 +790,8 @@ void PgSession::scriptEmitProgress() {
         progress.results.push_back(std::move(result));
     }
     run.finished.clear();
+    progress.resultsNotKept = run.finishedDropped;
+    run.finishedDropped = 0;
     run.reportedSent = run.sent;
     run.reportedDone = run.done;
     emit scriptProgress(run.request.runId, std::move(progress));

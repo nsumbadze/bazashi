@@ -125,6 +125,12 @@ bazashi_add_test(NAME tst_scripttab LABEL gui
     SOURCES tst_scripttab.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
 
+# Also without a server: a run's results reach the panel through its public
+# onProgress, which is all an export of them needs.
+bazashi_add_test(NAME tst_scriptexport LABEL gui
+    SOURCES tst_scriptexport.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+
 # Its own process because Typography::shared() resolves once per process: this
 # one starts with no system fonts at all, the way Ubuntu has no Nerd Font, and
 # reads src/ui for every icon code point the interface draws.

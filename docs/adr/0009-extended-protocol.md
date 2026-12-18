@@ -51,3 +51,11 @@ amended with the failing case.
   mean a future "run script" feature needs a separate path.
 * Text containing a literal `$1` is interpreted as a parameter placeholder. With
   `nParams = 0` this produces a clear server error rather than silent misbehaviour.
+
+## Running several statements
+
+A console can run a selection of several statements, or all of them. That does not
+change this decision: the splitter divides them and each is sent as its own execution,
+one after another, through the same `PQsendQueryParams` path. The server still refuses
+multi-statement text, so a splitter bug still produces an error rather than a statement
+nobody asked for.

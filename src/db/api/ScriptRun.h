@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QList>
 #include <QMetaType>
 
@@ -55,15 +56,29 @@ struct ScriptRunRequest {
     int chunkRows = 1000;
 };
 
+/// How much of its statement a ScriptResult keeps: enough to name the result
+/// and show it in a tooltip, without holding the statement itself.
+inline constexpr qsizetype kStatementHeadBytes = 2048;
+
+/// The first `maxBytes` of a UTF-8 statement, never ending inside a character.
+[[nodiscard]] QByteArray statementHead(QByteArrayView text,
+                                       qsizetype maxBytes = kStatementHeadBytes);
+
 /// A SELECT that ran inside a script, as far as it was kept.
 struct ScriptResult {
     qint64 ordinal = 0;
     qint64 line = 0;
     QList<ColumnMeta> columns;
     std::vector<ResultChunkPtr> chunks;
+    /// The statement's first kStatementHeadBytes, UTF-8, for its title. Only
+    /// the start: twenty kept results of a 30 MB INSERT ... SELECT would
+    /// otherwise hold 600 MB of SQL nobody reads.
+    QByteArray statementHead;
     quint64 rowsKept = 0;
     /// The statement returned more rows than were kept.
     bool truncated = false;
+    /// statementHead is not the whole statement.
+    bool statementCut = false;
 };
 
 /// What changed since the last progress report. Sent at most ten times a
@@ -84,6 +99,11 @@ struct ScriptProgress {
     /// SELECT results completed since the previous report, oldest first, at
     /// most `keptResults` of them.
     std::vector<ScriptResult> results;
+    /// SELECT results completed since the previous report that are not in
+    /// `results`: more than `keptResults` finished in between, and the oldest
+    /// were dropped. Counted so that "only the newest are kept" can say how
+    /// many were not.
+    qint64 resultsNotKept = 0;
 };
 
 enum class ScriptOutcome : std::uint8_t {

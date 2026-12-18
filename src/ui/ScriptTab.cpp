@@ -17,6 +17,7 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <chrono>
@@ -25,6 +26,7 @@
 #include "app/Connection.h"
 #include "app/ScriptRun.h"
 #include "core/sql/Classifier.h"
+#include "core/sql/ResultTitle.h"
 #include "ui/PlainText.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -205,6 +207,33 @@ ScriptTab::ScriptTab(app::Connection* connection,
     m_results = new QTabWidget(this);
     m_results->setDocumentMode(true);
     m_results->hide();
+    connect(m_results, &QTabWidget::currentChanged, this, [this](int) { emit resultsChanged(); });
+
+    // Export, beside the result tabs it writes, for anyone who would not think
+    // to right-click a grid. In the tab bar's corner rather than a row of its
+    // own, and only there while there are results, as the tabs are. The tab
+    // asks; the window owns the commands.
+    auto* exportBar = new QWidget(m_results);
+    auto* exportLayout = new QHBoxLayout(exportBar);
+    exportLayout->setContentsMargins(0, 0, 8, 0);
+    exportLayout->setSpacing(4);
+    m_exportResult = new QToolButton(exportBar);
+    m_exportResult->setObjectName(QStringLiteral("resultExport"));
+    m_exportResult->setText(tr("Export\u2026"));
+    m_exportResult->setAutoRaise(true);
+    m_exportResult->setToolTip(tr("Export the result in front (Ctrl+Shift+E)"));
+    connect(m_exportResult, &QToolButton::clicked, this, [this] { emit exportRequested(); });
+    m_exportAll = new QToolButton(exportBar);
+    m_exportAll->setObjectName(QStringLiteral("resultExportAll"));
+    m_exportAll->setText(tr("Export all\u2026"));
+    m_exportAll->setAutoRaise(true);
+    m_exportAll->setToolTip(tr("Export every result this run kept (Ctrl+Alt+E)"));
+    connect(m_exportAll, &QToolButton::clicked, this, [this] { emit exportAllRequested(); });
+    exportLayout->addWidget(m_exportResult);
+    exportLayout->addWidget(m_exportAll);
+    m_results->setCornerWidget(exportBar, Qt::TopRightCorner);
+    connect(this, &ScriptTab::resultsChanged, this, &ScriptTab::updateExportButtons);
+    updateExportButtons();
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
     splitter->addWidget(logSide);
@@ -240,7 +269,12 @@ ScriptTab::ScriptTab(app::Connection* connection,
 
 // Out of line: app::ScriptRun is incomplete in the header. Destroying it rolls
 // back a run still in flight, by closing its session.
-ScriptTab::~ScriptTab() = default;
+ScriptTab::~ScriptTab() {
+    // The result tabs go after the members do, and a tab widget losing its
+    // pages may say its current one changed. Nobody should hear about it from
+    // a panel that is already half gone.
+    m_results->disconnect(this);
+}
 
 bool ScriptTab::isRunning() const noexcept {
     return m_running;
@@ -370,12 +404,7 @@ void ScriptTab::start(db::ScriptMode mode) {
     m_failure->hide();
     m_statement->hide();
     m_statement->clear();
-    while (m_results->count() > 0) {
-        QWidget* page = m_results->widget(0);
-        m_results->removeTab(0);
-        delete page;
-    }
-    m_results->hide();
+    clearResults();
     m_progress->setRange(0, 0);
     m_progress->show();
     setStatus(tr("Connecting…"));
@@ -424,6 +453,8 @@ void ScriptTab::onProgress(const db::ScriptProgress& progress) {
         m_noticeTitle->show();
         m_noticeView->show();
     }
+    m_resultsFinished +=
+        static_cast<qint64>(progress.results.size()) + qMax<qint64>(0, progress.resultsNotKept);
     for (const db::ScriptResult& result : progress.results) {
         addResult(result);
     }
@@ -432,6 +463,18 @@ void ScriptTab::onProgress(const db::ScriptProgress& progress) {
     if (view->verticalScrollBar()->value() >= view->verticalScrollBar()->maximum() - 1) {
         m_logView->scrollToBottom();
     }
+}
+
+void ScriptTab::clearResults() {
+    m_held.clear();
+    m_resultsFinished = 0;
+    while (m_results->count() > 0) {
+        QWidget* page = m_results->widget(0);
+        m_results->removeTab(0);
+        delete page;
+    }
+    m_results->hide();
+    emit resultsChanged();
 }
 
 void ScriptTab::addResult(const db::ScriptResult& result) {
@@ -447,21 +490,72 @@ void ScriptTab::addResult(const db::ScriptResult& result) {
     summary.producedRows = true;
     model->endResult(summary);
 
-    const QString label = tr("Line %1").arg(QLocale().toString(result.line));
+    m_held.append(HeldResult{.grid = grid,
+                             .facts = KeptResult{.model = model,
+                                                 .line = result.line,
+                                                 .ordinal = result.ordinal,
+                                                 .truncated = result.truncated}});
+    // Named for what it reads, like a console's results, and numbered by its
+    // statement in the file. A result from before the run kept its statement
+    // has only its line to go by.
+    const QString statement = QString::fromUtf8(result.statementHead).trimmed();
+    const QString label = statement.isEmpty()
+                              ? tr("Line %1").arg(QLocale().toString(result.line))
+                              : tr("%1 \u00b7 %2")
+                                    .arg(QLocale().toString(result.ordinal),
+                                         escapeMnemonic(core::sql::resultTitle(statement)));
     const int index = m_results->addTab(grid, label);
-    m_results->setTabToolTip(
-        index,
-        result.truncated ? tr("Statement %1. Only the first %2 rows are kept.")
-                               .arg(QLocale().toString(result.ordinal),
-                                    QLocale().toString(static_cast<qint64>(result.rowsKept)))
-                         : tr("Statement %1").arg(QLocale().toString(result.ordinal)));
+    QString tip = tr("Line %1, statement %2")
+                      .arg(QLocale().toString(result.line), QLocale().toString(result.ordinal));
+    if (result.truncated) {
+        tip +=
+            QLatin1Char('\n') + tr("Only the first %1 rows are kept.")
+                                    .arg(QLocale().toString(static_cast<qint64>(result.rowsKept)));
+    }
+    if (!statement.isEmpty()) {
+        tip += QLatin1Char('\n') + statement;
+        if (result.statementCut) {
+            tip += QChar(0x2026);
+        }
+    }
+    // The file's own SQL, but a tooltip is rich text all the same.
+    m_results->setTabToolTip(index, escapeForTooltip(tip));
     // The run keeps only the newest results; so does the panel.
     while (m_results->count() > db::ScriptRunRequest().keptResults) {
         QWidget* oldest = m_results->widget(0);
+        m_held.removeFirst();
         m_results->removeTab(0);
         delete oldest;
     }
     m_results->show();
+    emit resultsChanged();
+}
+
+std::optional<ScriptTab::KeptResult> ScriptTab::currentResult() const {
+    QWidget* front = m_results->currentWidget();
+    for (const HeldResult& held : m_held) {
+        if (held.grid == front) {
+            return held.facts;
+        }
+    }
+    return std::nullopt;
+}
+
+QList<ScriptTab::KeptResult> ScriptTab::results() const {
+    QList<KeptResult> kept;
+    kept.reserve(m_held.size());
+    for (const HeldResult& held : m_held) {
+        kept.append(held.facts);
+    }
+    return kept;
+}
+
+void ScriptTab::updateExportButtons() {
+    // The commands' own conditions, so a button and its shortcut never
+    // disagree: columns for the one in front, any result at all for every one.
+    const std::optional<KeptResult> front = currentResult();
+    m_exportResult->setEnabled(front.has_value() && front->model->columnCount() > 0);
+    m_exportAll->setEnabled(!m_held.isEmpty());
 }
 
 QString ScriptTab::outcomeText(const db::ScriptSummary& summary) {
