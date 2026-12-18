@@ -225,6 +225,46 @@ references nothing, so the jump is not offered for one. A composite key is not o
 either: following one column of a two-column key matches on half a key, which is a
 different row, and no row is better than the wrong one.
 
+### Exporting a result
+
+**Export result…** (`Ctrl+Shift+E`, and the last entry on a result grid's right-click
+menu in a console or a browse tab) writes the loaded rows — or, from a browse tab, the
+whole table read again with the tab's filters and sort — as CSV, JSON, SQL INSERT
+statements, or **Pretty**: a bordered text table for reading, and for pasting into a
+chat or a ticket.
+
+```
++----+----------+-----------------+
+| id | bc_id    | league_name     |
++----+----------+-----------------+
+|  1 | 24008102 | Brazil. Serie A |
+|  2 |   <null> | ქართული ლიგა    |
++----+----------+-----------------+
+```
+
+Numeric columns are right-aligned and everything else left-aligned; the header is always
+written. Widths are counted in terminal columns rather than UTF-16 units: Georgian and
+accented Latin take one column a letter, CJK, fullwidth forms and emoji two, combining
+marks none, so the borders line up in a terminal or a code block and not only for ASCII.
+A line break, carriage return or tab inside a value is written as `\n`, `\r` or `\t`, and
+other control and bidirectional-override characters as `\uXXXX`, so one row is one line.
+The file ends in `.txt`.
+
+Pretty is the one format not meant to be read back. NULL is written `<null>`, which is
+also what the text `<null>` looks like, and an escaped tab looks like a value that
+contained a backslash and a `t`. CSV, JSON and SQL keep NULL and the empty string apart.
+
+Pretty cannot stream either: a column is as wide as its widest value, so nothing is
+written until every row has been seen. It holds the rows the grid already has without
+copying them, and stops at **100,000 rows** with an error that says to use CSV. When the
+row count the dialog knows — the loaded rows, or the browse tab's total for the whole
+table — is over that, the dialog says so before a file is chosen and does not offer
+Export. A whole-table Pretty read also keeps the ordinary 128 MiB per-result limit, so a
+table of very wide rows can stop sooner, with the same advice.
+
+Every format is written through a temporary file created readable by its owner only,
+which replaces the destination only when the export is complete.
+
 ### Editing rows
 
 Queued, not immediate. Edits accumulate as a change set and are applied together, because
@@ -285,7 +325,7 @@ Query results stop at one million rows or 128 MiB of owned chunk storage per exe
 Open results and chunks awaiting GUI delivery share a 256 MiB budget. Rows already
 delivered remain visible with an incomplete-result error and a suggested next action.
 Close result tabs, narrow the query, or use whole-table export, which releases chunks
-as it writes. Export still obeys the shared live-memory limit and refuses to publish an
+as it writes — except as Pretty, which holds them and has a row cap of its own. Export still obeys the shared live-memory limit and refuses to publish an
 incomplete output. None of these limits promises that a write with `RETURNING` was
 rolled back; transaction status still comes from PostgreSQL.
 
