@@ -23,6 +23,7 @@ add_library(bazashi_ui STATIC
     PlanView.cpp
     PlainText.cpp
     QueryTab.cpp
+    ResultCellDelegate.cpp
     ResultGrid.cpp
     ResultTableModel.cpp
     SchemaPicker.cpp

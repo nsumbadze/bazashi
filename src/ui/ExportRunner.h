@@ -47,6 +47,24 @@ exportResult(const ResultTableModel& model, const QString& path, const db::Expor
 [[nodiscard]] ExportOutcome
 exportResult(const ResultTableModel& model, QSaveFile& file, const db::ExportOptions& options);
 
+/// What exportResultToText() produced.
+struct TextExport {
+    bool ok = false;
+    quint64 rows = 0;
+    /// The export, decoded from UTF-8. Empty when it failed.
+    QString text;
+    /// Why it failed. Empty when it did not.
+    QString error;
+};
+
+/// The text exportResult() would write to a file, for the clipboard.
+///
+/// The same db::ResultExporter writing into a buffer, so a copy and a file
+/// written with the same options hold the same characters -- including
+/// Pretty's row cap, which is the exporter's and so applies here too.
+[[nodiscard]] TextExport exportResultToText(const ResultTableModel& model,
+                                            const db::ExportOptions& options);
+
 /// Writes a result to a file as it arrives from the server.
 ///
 /// The other exportResult() writes the rows the grid is holding, which for a

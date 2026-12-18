@@ -486,6 +486,28 @@ void MainWindow::registerCommands() {
                                },
                            .invoke = [this] { m_data->exportResult(); }});
 
+    // The results of a SQL file's run, every one at once. A console holds one
+    // result, so there is nothing for this to do there.
+    m_commands.add(Command{.id = QStringLiteral("data.exportAll"),
+                           .title = tr("Export all results\u2026"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Alt+E"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const auto* script =
+                                       qobject_cast<ScriptTab*>(m_tabs->currentWidget());
+                                   if (script != nullptr) {
+                                       return script->resultCount() > 0;
+                                   }
+                                   // A console's run of several statements,
+                                   // once it has finished.
+                                   const QueryTab* query = currentTab();
+                                   return query != nullptr && !query->isRunning() &&
+                                          !query->batchResults().isEmpty();
+                               },
+                           .invoke = [this] { m_data->exportAllResults(); }});
+
     // F1 is the desktop convention and Ctrl+/ the editor one. "?" is what
     // anyone coming from vim will press, but it is not registered here: a
     // window-wide shortcut on a printable character makes that character
@@ -677,6 +699,24 @@ void MainWindow::registerCommands() {
                                           !tab->isRunning();
                                },
                            .invoke = [this] { runCurrentTab(); }});
+
+    m_commands.add(Command{.id = QStringLiteral("query.runAll"),
+                           .title = tr("Run all statements"),
+                           .category = CommandCategory::Query,
+                           .defaultShortcut = QStringLiteral("Ctrl+Alt+Return"),
+                           .alternateShortcuts = {},
+                           .isEnabled =
+                               [this] {
+                                   const QueryTab* tab = currentTab();
+                                   return tab != nullptr && tab->connection() != nullptr &&
+                                          !tab->isRunning();
+                               },
+                           .invoke =
+                               [this] {
+                                   if (QueryTab* tab = currentTab()) {
+                                       tab->runAll();
+                                   }
+                               }});
 
     const auto canExplain = [this] {
         const QueryTab* tab = currentTab();
@@ -1130,6 +1170,15 @@ void MainWindow::runSqlFile(const QString& chosenPath) {
         },
         m_tabs);
     connect(tab, &ScriptTab::runningChanged, this, [this] { m_commands.contextChanged(); });
+    connect(tab, &ScriptTab::resultsChanged, this, [this] { m_commands.contextChanged(); });
+    connect(tab, &ScriptTab::exportRequested, this, [this, tab] {
+        m_tabs->setCurrentWidget(tab);
+        m_data->exportResult();
+    });
+    connect(tab, &ScriptTab::exportAllRequested, this, [this, tab] {
+        m_tabs->setCurrentWidget(tab);
+        m_data->exportAllResults();
+    });
     const int index = m_tabs->addTab(tab, QFileInfo(path).fileName());
     m_tabs->setTabToolTip(index, escapeForTooltip(path));
     m_tabs->setCurrentIndex(index);
@@ -1417,21 +1466,12 @@ void MainWindow::showSidebarMenu(const QPoint& position) {
         menu.addSeparator();
     }
 
-    const QString preview = m_schemaModel->previewStatementFor(index);
+    // Browsing is a double click and exporting is about the grid in front, not
+    // the table clicked; both stay in the palette and on their shortcuts.
     if (kind == SchemaTreeModel::NodeKind::Relation) {
-        addCommand(QStringLiteral("data.browse"));
         addCommand(QStringLiteral("data.structure"));
         addCommand(QStringLiteral("data.copyDdl"));
         addCommand(QStringLiteral("data.import"));
-        addCommand(QStringLiteral("data.export"));
-        if (!preview.isEmpty()) {
-            QAction* action = menu.addAction(tr("Open in a query console"));
-            app::Connection* connection = m_schemaModel->connectionForIndex(index);
-            action->setEnabled(connection != nullptr);
-            connect(action, &QAction::triggered, this, [this, connection, preview] {
-                addQueryTab(connection, preview);
-            });
-        }
         menu.addSeparator();
     }
 
@@ -1713,6 +1753,13 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     auto* tab = new QueryTab(connection, this);
     m_clipboard->bind(tab->editor());
     m_clipboard->bind(tab->resultGrid());
+    // A run of several statements makes a grid per result; each needs the
+    // same copy commands as the first.
+    connect(tab, &QueryTab::gridAdded, this, [this](ResultGrid* grid) {
+        m_clipboard->bind(grid);
+        m_commands.contextChanged();
+    });
+    connect(tab, &QueryTab::exportAllRequested, this, [this] { m_data->exportAllResults(); });
     if (!sql.isEmpty()) {
         tab->setText(sql);
     }

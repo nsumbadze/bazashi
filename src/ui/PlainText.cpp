@@ -13,6 +13,11 @@ QString escapeForTooltip(const QString& serverText) {
     return serverText.toHtmlEscaped();
 }
 
+QString escapeMnemonic(const QString& text) {
+    QString escaped = text;
+    return escaped.replace(QLatin1Char('&'), QStringLiteral("&&"));
+}
+
 void makePlain(QLabel* label) {
     if (label != nullptr) {
         label->setTextFormat(Qt::PlainText);

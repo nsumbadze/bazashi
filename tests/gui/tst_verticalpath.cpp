@@ -6,6 +6,7 @@
 // actually wired to each other.
 
 #include <QApplication>
+#include <QComboBox>
 #include <QLabel>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -13,6 +14,7 @@
 #include <QTabWidget>
 #include <QTableView>
 #include <QTest>
+#include <QToolButton>
 
 #include "../integration/PgTestFixture.h"
 #include "app/Connection.h"
@@ -22,6 +24,7 @@
 #include "ui/MainWindow.h"
 #include "ui/PlanView.h"
 #include "ui/QueryTab.h"
+#include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SqlEditor.h"
 #include "ui/Theme.h"
@@ -39,6 +42,10 @@ private slots:
     void aSyntaxErrorPutsTheCaretOnTheOffendingToken();
     void selectionWinsOverTheStatementUnderTheCursor();
     void runningWithNoStatementSaysWhatToDo();
+    void aSelectionOfSeveralStatementsRunsEachInItsOwnTab();
+    void aFailingStatementStopsTheRestOfTheRun();
+    void aLargeResultArrivesAPageAtATime();
+    void theResultRowOffersExport();
     void productionConnectionsAreVisiblyMarked();
     void anOpenTransactionIsVisibleOnEveryTabOfItsConnection();
     void explainShowsAPlanInsteadOfTheGrid();
@@ -214,6 +221,272 @@ void TestVerticalPath::runningWithNoStatementSaysWhatToDo() {
         }
     }
     QVERIFY2(foundAdvice, "an empty run must explain what to do instead of failing silently");
+}
+
+void TestVerticalPath::aSelectionOfSeveralStatementsRunsEachInItsOwnTab() {
+    // Selecting two statements and pressing Run used to send both at once, and
+    // the server answered "[42601] cannot insert multiple commands into a
+    // prepared statement". Now each runs on its own, one after the other, and
+    // each result gets a tab.
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    tab->setText(QStringLiteral("SELECT 111 AS a;\n\n-- the second one\n"
+                                "SELECT 222 AS b FROM pg_catalog.pg_database LIMIT 1;\n"));
+    tab->editor()->selectAll();
+
+    const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
+    QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+
+    // Each statement is its own execution, and each is in the history.
+    QCOMPARE(finished.count(), 2);
+    const auto& results = tab->batchResults();
+    QCOMPARE(results.size(), 2);
+    QCOMPARE(results.at(0).model->index(0, 0).data().toString(), QStringLiteral("111"));
+    QCOMPARE(results.at(1).model->index(0, 0).data().toString(), QStringLiteral("222"));
+    QCOMPARE(results.at(1).line, 4);
+
+    auto* tabs = tab->findChild<QTabWidget*>(QStringLiteral("resultTabs"));
+    QVERIFY(tabs != nullptr);
+    QVERIFY(!tabs->isHidden());
+    QCOMPARE(tabs->count(), 2);
+    // Each tab is named for what its query reads, numbered by its statement;
+    // one that reads no table is named by its opening words. The line it
+    // starts on and the statement itself are the tooltip.
+    QCOMPARE(tabs->tabText(0), QStringLiteral("1 \u00b7 SELECT 111 AS a"));
+    QCOMPARE(tabs->tabText(1), QStringLiteral("2 \u00b7 pg_database"));
+    QCOMPARE(tabs->tabToolTip(0), QStringLiteral("Line 1\nSELECT 111 AS a"));
+    QCOMPARE(tabs->tabToolTip(1),
+             QStringLiteral("Line 4\nSELECT 222 AS b FROM pg_catalog.pg_database LIMIT 1"));
+    // What the window exports and copies is the tab in front.
+    tabs->setCurrentIndex(1);
+    QCOMPARE(tab->resultModel(), results.at(1).model);
+
+    // EXPLAIN still takes one statement, and says so.
+    tab->editor()->selectAll();
+    tab->explain(false);
+    bool explained = false;
+    for (const QLabel* label : tab->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("2 statements")) &&
+            label->text().contains(QStringLiteral("EXPLAIN takes one"))) {
+            explained = true;
+        }
+    }
+    QVERIFY2(explained, "EXPLAIN of two statements must say it takes one");
+
+    // One statement is the old layout: no tabs.
+    tab->setText(QStringLiteral("SELECT 333; -- just the one\n"));
+    tab->editor()->selectAll();
+    QTest::keyClick(tab->editor(), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QVERIFY(tabs->isHidden());
+    QVERIFY(tab->batchResults().isEmpty());
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("333"));
+}
+
+void TestVerticalPath::aFailingStatementStopsTheRestOfTheRun() {
+    // The first failure ends the run: nothing after it is sent. Proven with a
+    // statement that would leave a trace -- a temporary table -- after the
+    // failing one, and a check that the table does not exist.
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    tab->setText(QStringLiteral("SELECT 1;\n"
+                                "SELECT * FROM bazashi_no_such_table;\n"
+                                "CREATE TEMP TABLE bazashi_after_failure (i int);\n"));
+    const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
+    tab->runAll();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(finished.count(), 2);
+
+    bool explained = false;
+    for (const QLabel* label : tab->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("Statement 2 of 3, on line 2")) &&
+            label->text().contains(QStringLiteral("1 statement after it was not sent"))) {
+            explained = true;
+        }
+    }
+    QVERIFY2(explained,
+             "the status must say which statement failed and that the rest were not sent");
+
+    tab->setText(QStringLiteral("SELECT to_regclass('pg_temp.bazashi_after_failure') IS NULL"));
+    tab->run();
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("t"));
+}
+
+void TestVerticalPath::aLargeResultArrivesAPageAtATime() {
+    // A plain read is sent with a LIMIT, as DataGrip does, so a large table is
+    // a page rather than a memory error, and the pager moves through it.
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    ui::QueryTab* tab = window.addQueryTab(connection);
+    const QSignalSpy finished(tab, &ui::QueryTab::statementFinished);
+    const auto runAndWait = [&](const QString& sql) {
+        tab->setText(sql);
+        tab->run();
+        QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    };
+    const auto pagerText = [&] {
+        for (const QLabel* label : tab->findChildren<QLabel*>(QStringLiteral("browsePaging"))) {
+            return label->text();
+        }
+        return QString();
+    };
+    auto* pager = tab->findChild<QWidget*>(QStringLiteral("browseHeader"));
+    QVERIFY(pager != nullptr);
+
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g ORDER BY g"));
+    QCOMPARE(tab->resultModel()->rowCount(), 500);
+    QVERIFY(!pager->isHidden());
+    QCOMPARE(pagerText(), QStringLiteral("Rows 1\u2013500"));
+    // The history keeps what the user wrote, not the LIMIT that was sent.
+    QVERIFY(!finished.last().at(0).toString().contains(QStringLiteral("LIMIT")));
+
+    QToolButton* next = nullptr;
+    for (QToolButton* button : pager->findChildren<QToolButton*>()) {
+        if (button->toolTip() == QStringLiteral("Next page")) {
+            next = button;
+        }
+    }
+    // A width the user dragged is theirs: another page of the same result
+    // keeps it, rather than dropping every column to the default.
+    ui::ResultGrid* grid = nullptr;
+    for (ui::ResultGrid* candidate : tab->findChildren<ui::ResultGrid*>()) {
+        if (candidate->model() == tab->resultModel()) {
+            grid = candidate;
+        }
+    }
+    QVERIFY(grid != nullptr);
+    constexpr int kDragged = 287;
+    grid->setColumnWidth(0, kDragged);
+
+    QVERIFY(next != nullptr && next->isEnabled());
+    next->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(tab->resultModel()->rowCount(), 500);
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("501"));
+    QCOMPARE(grid->columnWidth(0), kDragged);
+    // Another page is not another statement in the history.
+    QCOMPARE(finished.count(), 1);
+
+    // "All rows" from where the page starts.
+    auto* size = tab->findChild<QComboBox*>(QStringLiteral("consolePageSize"));
+    QVERIFY(size != nullptr);
+    size->setCurrentIndex(size->findData(qint64{0}));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    QCOMPARE(tab->resultModel()->rowCount(), 700);
+    QVERIFY(!next->isEnabled());
+    QCOMPARE(grid->columnWidth(0), kDragged);
+
+    // A statement with a LIMIT of its own runs as written, with no pager.
+    // Changing the page size loads that page at once; Run waits for it.
+    size->setCurrentIndex(size->findData(qint64{500}));
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g LIMIT 3"));
+    QCOMPARE(tab->resultModel()->rowCount(), 3);
+    // The row stays, for export; the page controls go.
+    QVERIFY(!pager->isHidden());
+    QVERIFY(size->isHidden());
+    QVERIFY(next->isHidden());
+
+    // Inside a transaction the page is the server stopping by itself, not a
+    // cancel, so the transaction is still usable afterwards.
+    runAndWait(QStringLiteral("BEGIN"));
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g"));
+    QCOMPARE(tab->resultModel()->rowCount(), 500);
+    runAndWait(QStringLiteral("SELECT 42"));
+    QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("42"));
+    runAndWait(QStringLiteral("ROLLBACK"));
+}
+
+void TestVerticalPath::theResultRowOffersExport() {
+    ui::MainWindow window;
+    window.show();
+
+    app::Connection* connection = openConnection(window, db::Environment::Development);
+    QVERIFY(connection != nullptr);
+
+    // Outside the window, so that a click is only the request: inside it, the
+    // window would answer with the export dialog. That half of the route is
+    // the one the menu and the shortcut already take.
+    ui::QueryTab tab(connection);
+    tab.show();
+    auto* row = tab.findChild<QWidget*>(QStringLiteral("browseHeader"));
+    auto* size = tab.findChild<QComboBox*>(QStringLiteral("consolePageSize"));
+    auto* exportOne = tab.findChild<QToolButton*>(QStringLiteral("resultExport"));
+    auto* exportAll = tab.findChild<QToolButton*>(QStringLiteral("resultExportAll"));
+    QVERIFY(row != nullptr && size != nullptr && exportOne != nullptr && exportAll != nullptr);
+    QVERIFY(exportOne->toolTip().contains(QStringLiteral("Ctrl+Shift+E")));
+    QVERIFY(exportAll->toolTip().contains(QStringLiteral("Ctrl+Alt+E")));
+    // Nothing has run: nothing to export.
+    QVERIFY(!exportOne->isVisible());
+
+    const QSignalSpy requested(&tab, &ui::QueryTab::exportRequested);
+    const QSignalSpy requestedAll(&tab, &ui::QueryTab::exportAllRequested);
+    const auto runAndWait = [&](const QString& sql) {
+        tab.setText(sql);
+        tab.runAll();
+        QTRY_VERIFY_WITH_TIMEOUT(!tab.isRunning(), 20000);
+    };
+
+    // One statement, and one that is not paged: the row is there for export
+    // alone, and there is no "all" to export.
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 3) AS g LIMIT 3"));
+    QVERIFY(row->isVisible());
+    QVERIFY(!size->isVisible());
+    QVERIFY(exportOne->isVisible());
+    QVERIFY(exportOne->isEnabled());
+    QVERIFY(!exportAll->isVisible());
+    exportOne->click();
+    QCOMPARE(requested.count(), 1);
+
+    // A paged result has both on one row.
+    runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 3) AS g"));
+    QVERIFY(size->isVisible());
+    QVERIFY(exportOne->isVisible() && exportOne->isEnabled());
+
+    // A statement without columns has nothing to write.
+    runAndWait(QStringLiteral("SET application_name = 'bazashi export buttons'"));
+    QVERIFY(!exportOne->isVisible());
+
+    // Several statements: Export all as well, and each asks for its own.
+    runAndWait(QStringLiteral("SELECT 1 AS a;\nSELECT 2 AS b;\n"));
+    QCOMPARE(tab.batchResults().size(), 2);
+    QVERIFY(exportOne->isVisible() && exportOne->isEnabled());
+    QVERIFY(exportAll->isVisible() && exportAll->isEnabled());
+    exportAll->click();
+    QCOMPARE(requestedAll.count(), 1);
+    QCOMPARE(requested.count(), 1);
+
+    // While the run is going, Export all waits: what has arrived is not all
+    // of it. The first result is in front and can be exported already.
+    tab.setText(QStringLiteral("SELECT 1 AS a;\nSELECT pg_sleep(30) AS b;\n"));
+    tab.runAll();
+    QTRY_VERIFY_WITH_TIMEOUT(exportAll->isVisible(), 20000);
+    QVERIFY(tab.isRunning());
+    QVERIFY(!exportAll->isEnabled());
+    QVERIFY(exportOne->isEnabled());
+    exportAll->click();
+    QCOMPARE(requestedAll.count(), 1);
+    tab.cancel();
+    QTRY_VERIFY_WITH_TIMEOUT(!tab.isRunning(), 20000);
+    QVERIFY(exportAll->isEnabled());
 }
 
 void TestVerticalPath::productionConnectionsAreVisiblyMarked() {

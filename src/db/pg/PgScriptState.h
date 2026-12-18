@@ -85,6 +85,8 @@ struct PgScriptState {
     quint64 rowsSeen = 0;
     /// Completed SELECTs not yet reported, at most keptResults of them.
     std::deque<ScriptResult> finished;
+    /// Completed SELECTs dropped from `finished` since the last report.
+    qint64 finishedDropped = 0;
 
     bool stopSending = false;
     /// The first error wins. A later "current transaction is aborted" would

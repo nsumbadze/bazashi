@@ -80,6 +80,17 @@ TableTab::TableTab(app::Connection* connection,
     m_next->setToolTip(tr("Next page"));
     connect(m_next, &QToolButton::clicked, this, &TableTab::nextPage);
 
+    // Export, over the rows it writes, for anyone who would not think to
+    // right-click a cell. The tab only asks, as the menu does; enabled when
+    // the command would be, once there is a result with columns.
+    m_export = new QToolButton(this);
+    m_export->setObjectName(QStringLiteral("resultExport"));
+    m_export->setText(tr("Export\u2026"));
+    m_export->setAutoRaise(true);
+    m_export->setToolTip(tr("Export these rows or the whole table (Ctrl+Shift+E)"));
+    m_export->setEnabled(false);
+    connect(m_export, &QToolButton::clicked, this, [this] { emit exportRequested(); });
+
     auto* headerRow = new QWidget(this);
     headerRow->setObjectName(QStringLiteral("browseHeader"));
     auto* header = new QHBoxLayout(headerRow);
@@ -91,6 +102,8 @@ TableTab::TableTab(app::Connection* connection,
     header->addWidget(m_pageSize);
     header->addWidget(m_previous);
     header->addWidget(m_next);
+    header->addSpacing(8);
+    header->addWidget(m_export);
 
     m_model = new ResultTableModel(this);
     m_grid = new ResultGrid(this);
@@ -559,6 +572,7 @@ void TableTab::swapInResult() {
         m_grid->resetFitState();
     }
     m_model->beginResult(m_incomingColumns);
+    m_export->setEnabled(m_model->columnCount() > 0);
     if (sameShape) {
         m_grid->horizontalScrollBar()->setValue(horizontal);
     }
@@ -603,10 +617,6 @@ void TableTab::showCellMenu(const QPoint& position) {
         setColumnFilter(
             db::ColumnFilter{.column = column, .op = db::FilterOperator::Equals, .value = value});
     });
-
-    menu.addSeparator();
-    QAction* exportRows = menu.addAction(tr("Export result\u2026"));
-    connect(exportRows, &QAction::triggered, this, [this] { emit exportRequested(); });
 
     menu.exec(m_grid->viewport()->mapToGlobal(position));
 }
@@ -745,6 +755,9 @@ void TableTab::updatePagingLabel() {
 
     m_previous->setEnabled(m_query.offset > 0);
     m_next->setEnabled(m_totalRows < 0 || m_query.offset + m_query.limit < m_totalRows);
+    // Columns rather than rows, as data.export asks: a filter that matched
+    // nothing still leaves a result worth writing out.
+    m_export->setEnabled(m_model->columnCount() > 0);
 
     rebuildFilterBar();
     updateHeaderMarks();

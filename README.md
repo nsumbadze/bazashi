@@ -31,7 +31,7 @@ PostgreSQL first, through `libpq` directly.
 
 | | |
 |---|---|
-| Run the statement under the cursor, or the selection | `Ctrl+Return` |
+| Run the statement under the cursor, or the selection; several statements run in turn, a result tab each | `Ctrl+Return`, `Ctrl+Alt+Return` for all |
 | Cancel the running query on the server | `Esc` |
 | Find any command | `Ctrl+Shift+P` |
 | Schema-aware completion: tables, columns, aliases | `Ctrl+Space` |
@@ -40,7 +40,7 @@ PostgreSQL first, through `libpq` directly.
 | A table's structure, and its `CREATE` script copied as DDL | `Ctrl+Shift+I` |
 | Edit cells; changes are applied together in one transaction | |
 | Follow foreign keys from a cell | |
-| Export to CSV, JSON, SQL or a pretty text table; import CSV, all rows or none | `Ctrl+Shift+E`, `Ctrl+I` |
+| Export to CSV, JSON, SQL or a pretty text table, or every result of a SQL file run at once; import CSV, all rows or none | `Ctrl+Shift+E`, `Ctrl+Alt+E`, `Ctrl+I` |
 | Dump and restore through `pg_dump` / `pg_restore` | `Ctrl+Shift+D` |
 | Query history, redacted, and possible to turn off | `Ctrl+H` |
 | SSH tunnels with host keys always checked | |

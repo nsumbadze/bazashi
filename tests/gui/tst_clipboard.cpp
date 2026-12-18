@@ -169,7 +169,12 @@ private slots:
             QVERIFY(actions.front()->text().startsWith(QStringLiteral("Copy 2 rows")));
             QCOMPARE(actions.at(1)->text(), QStringLiteral("Copy with column headers"));
             QCOMPARE(actions.at(2)->text(), QStringLiteral("Copy as INSERT"));
-            QCOMPARE(actions.back()->text(), QStringLiteral("Export result\u2026"));
+            // Export is on the buttons, the shortcuts and the palette, not here.
+            for (const QAction* action : actions) {
+                QVERIFY2(!action->text().startsWith(QStringLiteral("Export")),
+                         qPrintable(action->text()));
+            }
+            QVERIFY(!actions.back()->isSeparator());
             actions.front()->trigger();
         });
         emit grid->customContextMenuRequested(

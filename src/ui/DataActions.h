@@ -43,6 +43,9 @@ public:
     [[nodiscard]] db::TableQuery relationInFront(const db::TableQuery& fallback) const;
 
     void exportResult();
+    /// Every result of the SQL file run in front, one file each, into a
+    /// folder the user picks -- or all of them onto the clipboard.
+    void exportAllResults();
     void importInto(app::Connection& connection, const db::TableQuery& target);
     void showStructure(app::Connection& connection, const db::TableQuery& target);
     /// Puts the relation's CREATE script on the clipboard, without opening
@@ -57,6 +60,9 @@ signals:
 
 private:
     void exportWholeTable(TableTab& tab, const QString& path, const db::ExportOptions& options);
+    /// Every result of the tab in front on the clipboard at once, in the order
+    /// their files would be written, each under the name its file would get.
+    void copyAllResults(QWidget& front, const db::ExportOptions& options);
     /// The password held in memory for a connection, if any. Only that: the
     /// keyring is read asynchronously, and blocking on a locked one here would
     /// freeze the interface at the worst moment.

@@ -10,9 +10,11 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QStatusBar>
@@ -20,6 +22,7 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 
@@ -32,6 +35,7 @@
 #include "ui/MainWindow.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
+#include "ui/SchemaTreeModel.h"
 #include "ui/Sidebar.h"
 #include "ui/StructureDialog.h"
 #include "ui/TableTab.h"
@@ -66,16 +70,21 @@ private slots:
     void aTableWithAKeyLetsTheGridStartAnEdit();
     void closeTabWorksOnABrowseTabToo();
     void theWholeTableCanBeExportedNotJustThePage();
+    void theExportButtonAsksForTheRowsOnShow();
     void theStructureViewShowsIndexesAndConstraints();
     void theStructureViewCopiesTheTablesDdl();
     void theCopyDdlCommandPutsTheScriptOnTheClipboard();
     void tabsSayWhichDatabaseTheyRunAgainst();
+    void aTablesMenuOffersStructureAndImportOnly();
+    void doubleClickingATableInTheSidebarBrowsesIt();
 
 private:
     [[nodiscard]] app::Connection* open(ui::MainWindow& window);
     db::CommandSummary run(app::Connection& connection, const QString& sql);
     /// Waits until the tab has finished loading a page.
     [[nodiscard]] static bool settle(ui::TableTab* tab, QSignalSpy& refreshed, int count);
+    /// Expands the sidebar down to app.customer and returns its row.
+    [[nodiscard]] static QModelIndex customerInSidebar(ui::MainWindow& window);
 };
 
 void TestBrowse::init() {
@@ -267,6 +276,34 @@ db::CommandSummary TestBrowse::run(app::Connection& connection, const QString& s
     return finished.at(index).at(1).value<db::CommandSummary>();
 }
 
+void TestBrowse::theExportButtonAsksForTheRowsOnShow() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+
+    // Outside the window, so that a click is only the request: inside it, the
+    // window would answer with the export dialog, which is the route the menu
+    // and the shortcut already take.
+    ui::TableTab tab(connection, QStringLiteral("app"), QStringLiteral("customer"));
+    tab.show();
+    QSignalSpy refreshed(&tab, &ui::TableTab::refreshed);
+    auto* button = tab.findChild<QToolButton*>(QStringLiteral("resultExport"));
+    QVERIFY(button != nullptr);
+    QVERIFY(button->toolTip().contains(QStringLiteral("Ctrl+Shift+E")));
+    // In the header, beside the paging, and with nothing to export yet.
+    auto* header = tab.findChild<QWidget*>(QStringLiteral("browseHeader"));
+    QVERIFY(header != nullptr && header->isAncestorOf(button));
+    QVERIFY(!button->isEnabled());
+
+    QVERIFY(settle(&tab, refreshed, 1));
+    QVERIFY(button->isVisible());
+    QVERIFY(button->isEnabled());
+
+    const QSignalSpy requested(&tab, &ui::TableTab::exportRequested);
+    button->click();
+    QCOMPARE(requested.count(), 1);
+}
+
 void TestBrowse::theStructureViewShowsIndexesAndConstraints() {
     ui::MainWindow window;
     app::Connection* connection = open(window);
@@ -431,6 +468,129 @@ bool TestBrowse::settle(ui::TableTab* tab, QSignalSpy& refreshed, int count) {
     // foreign-key query is what exposed it.
     Q_UNUSED(tab);
     return test::waitForCount(refreshed, count, 20000);
+}
+
+QModelIndex TestBrowse::customerInSidebar(ui::MainWindow& window) {
+    QTreeView* view = window.sidebar()->view();
+    QAbstractItemModel* model = view->model();
+    // Loads one level and waits for the load to finish, not for rows to
+    // appear: the children are searched afterwards.
+    const auto expand = [view, model](const QModelIndex& index) {
+        view->expand(index);
+        if (model->canFetchMore(index)) {
+            model->fetchMore(index);
+        }
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (model->canFetchMore(index) && elapsed.elapsed() < 15000) {
+            QTest::qWait(5);
+        }
+        QTest::qWait(50);
+    };
+    // Not QTRY_VERIFY: it returns void, and this returns the row. An invalid
+    // index is what the caller checks.
+    const auto waitFor = [](const auto& condition) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!condition() && elapsed.elapsed() < 15000) {
+            QTest::qWait(5);
+        }
+    };
+    const auto child = [model](const QModelIndex& parent, const QString& name) {
+        for (int row = 0; row < model->rowCount(parent); ++row) {
+            const QModelIndex candidate = model->index(row, 0, parent);
+            if (candidate.data().toString() == name) {
+                return candidate;
+            }
+        }
+        return QModelIndex();
+    };
+
+    const QModelIndex server = model->index(0, 0);
+    expand(server);
+    const QModelIndex connection = model->index(0, 0, server);
+    expand(connection);
+    waitFor([&] { return child(connection, QStringLiteral("app")).isValid(); });
+    const QModelIndex schema = child(connection, QStringLiteral("app"));
+    expand(schema);
+    waitFor([&] { return child(schema, QStringLiteral("customer")).isValid(); });
+    return child(schema, QStringLiteral("customer"));
+}
+
+void TestBrowse::aTablesMenuOffersStructureAndImportOnly() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+    window.show();
+
+    const QModelIndex customer = customerInSidebar(window);
+    QVERIFY(customer.isValid());
+    QCOMPARE(static_cast<ui::SchemaTreeModel::NodeKind>(
+                 customer.data(ui::SchemaTreeModel::kNodeKindRole).toInt()),
+             ui::SchemaTreeModel::NodeKind::Relation);
+
+    QTreeView* view = window.sidebar()->view();
+    view->scrollTo(customer);
+    const QPoint position = view->visualRect(customer).center();
+    QCOMPARE(view->indexAt(position), customer);
+
+    QStringList entries;
+    bool startsOrEndsWithSeparator = false;
+    bool doublesASeparator = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menu == nullptr) {
+            return;
+        }
+        const auto actions = menu->actions();
+        startsOrEndsWithSeparator =
+            !actions.isEmpty() && (actions.front()->isSeparator() || actions.back()->isSeparator());
+        for (qsizetype i = 0; i < actions.size(); ++i) {
+            entries << (actions.at(i)->isSeparator() ? QStringLiteral("--")
+                                                     : actions.at(i)->text());
+            if (i > 0 && actions.at(i)->isSeparator() && actions.at(i - 1)->isSeparator()) {
+                doublesASeparator = true;
+            }
+        }
+        menu->close();
+    });
+    emit view->customContextMenuRequested(position);
+    QVERIFY2(!entries.isEmpty(), "the sidebar menu never opened");
+    const QString shown = entries.join(QLatin1Char('|'));
+
+    // Browsing is a double click and exporting is about the grid in front;
+    // neither belongs on a table's menu, nor does a second way to a console.
+    QVERIFY2(!entries.contains(QStringLiteral("Browse data")), qPrintable(shown));
+    QVERIFY2(!entries.contains(QStringLiteral("Export result\u2026")), qPrintable(shown));
+    QVERIFY2(!entries.contains(QStringLiteral("Open in a query console")), qPrintable(shown));
+    QVERIFY2(entries.contains(QStringLiteral("Table structure\u2026")), qPrintable(shown));
+    QVERIFY2(entries.contains(QStringLiteral("Import CSV\u2026")), qPrintable(shown));
+    QVERIFY2(!startsOrEndsWithSeparator, qPrintable(shown));
+    QVERIFY2(!doublesASeparator, qPrintable(shown));
+
+    // The commands themselves are still there, for the palette and the keys.
+    QVERIFY(window.commands().find(QStringLiteral("data.browse")) != nullptr);
+    QVERIFY(window.commands().find(QStringLiteral("data.export")) != nullptr);
+    QVERIFY2(window.commands().isEnabled(QStringLiteral("data.browse")),
+             "the right-clicked table is selected, so Ctrl+B still browses it");
+}
+
+void TestBrowse::doubleClickingATableInTheSidebarBrowsesIt() {
+    ui::MainWindow window;
+    app::Connection* connection = open(window);
+    QVERIFY(connection != nullptr);
+    window.show();
+
+    const QModelIndex customer = customerInSidebar(window);
+    QVERIFY(customer.isValid());
+    const int before = window.tabCount();
+
+    emit window.sidebar()->view()->doubleClicked(customer);
+    QCOMPARE(window.tabCount(), before + 1);
+    auto* tab = qobject_cast<ui::TableTab*>(window.tabAtIndex(window.tabCount() - 1));
+    QVERIFY2(tab != nullptr, "a double click on a table must open a browse tab");
+    QCOMPARE(tab->query().schema, QStringLiteral("app"));
+    QCOMPARE(tab->query().relation, QStringLiteral("customer"));
 }
 
 void TestBrowse::aTableOpensWithItsFirstPage() {

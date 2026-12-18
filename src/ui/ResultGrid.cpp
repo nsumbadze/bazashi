@@ -5,8 +5,11 @@
 #include <QMouseEvent>
 #include <QScrollBar>
 
+#include <algorithm>
+
 #include "ui/ClipboardCommands.h"
 #include "ui/GridHeader.h"
+#include "ui/ResultCellDelegate.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -20,6 +23,9 @@ ResultGrid::ResultGrid(QWidget* parent)
     setWordWrap(false);
     setShowGrid(true);
     setCornerButtonEnabled(false);
+    // Paints no more of a value than its cell can show. See ResultCellDelegate
+    // for why, and for why the model still serves the whole value.
+    setItemDelegate(new ResultCellDelegate(this));
 
     // Its own header, because a browse view has to mark the sorted column and
     // the filtered ones and the stylesheet cannot draw either.
@@ -74,6 +80,42 @@ void ResultGrid::applyTheme() {
 
 void ResultGrid::resetFitState() {
     m_fitted = false;
+    m_keptWidths.clear();
+}
+
+void ResultGrid::setModel(QAbstractItemModel* model) {
+    disconnect(m_aboutToReset);
+    disconnect(m_reset);
+    m_keptWidths.clear();
+    QTableView::setModel(model);
+    if (model == nullptr) {
+        return;
+    }
+    // Connected after the base class, so the header has already rebuilt its
+    // sections by the time the widths go back.
+    m_aboutToReset = connect(model, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
+        const int columns = horizontalHeader()->count();
+        if (columns == 0) {
+            return; // The emptied model between two pages: keep what was kept.
+        }
+        m_keptWidths.clear();
+        m_keptWidths.reserve(columns);
+        for (int column = 0; column < columns; ++column) {
+            m_keptWidths.append(columnWidth(column));
+        }
+    });
+    m_reset = connect(model, &QAbstractItemModel::modelReset, this, [this] {
+        const int columns = horizontalHeader()->count();
+        if (columns == 0) {
+            return;
+        }
+        if (columns == m_keptWidths.size()) {
+            for (int column = 0; column < columns; ++column) {
+                setColumnWidth(column, m_keptWidths.at(column));
+            }
+        }
+        m_keptWidths.clear();
+    });
 }
 
 void ResultGrid::fitColumnsOnce() {
@@ -87,11 +129,13 @@ void ResultGrid::fitColumnsOnce() {
     // design exists to avoid.
     horizontalHeader()->resizeSections(QHeaderView::ResizeToContents);
 
-    constexpr int kMaxInitialWidth = 320;
+    // The measurement already covers the header label and its marks; padding
+    // goes on before the clamp so a capped column is exactly the cap.
     for (int column = 0; column < model()->columnCount(); ++column) {
-        if (columnWidth(column) > kMaxInitialWidth) {
-            setColumnWidth(column, kMaxInitialWidth);
-        }
+        setColumnWidth(column,
+                       std::clamp(columnWidth(column) + kColumnPadding,
+                                  kMinFittedColumnWidth,
+                                  kMaxFittedColumnWidth));
     }
 }
 

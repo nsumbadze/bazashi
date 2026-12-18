@@ -110,9 +110,10 @@ public:
 signals:
     void titleHintChanged(const QString& hint);
 
-    /// The user asked to write these rows to a file. The window owns the
-    /// export command, so the tab asks rather than opening a dialog itself --
-    /// the same route the palette and the shortcut take.
+    /// The user asked to write these rows to a file, from the grid's menu or
+    /// the Export button in the header. The window owns the export command,
+    /// so the tab asks rather than opening a dialog itself -- the same route
+    /// the palette and the shortcut take.
     void exportRequested();
 
     /// Both halves of a refresh have landed: the page and the row count.
@@ -186,6 +187,7 @@ private:
     QComboBox* m_pageSize = nullptr;
     QToolButton* m_previous = nullptr;
     QToolButton* m_next = nullptr;
+    QToolButton* m_export = nullptr;
     QWidget* m_filterBar = nullptr;
     QHBoxLayout* m_chips = nullptr;
     QPushButton* m_filterClear = nullptr;
