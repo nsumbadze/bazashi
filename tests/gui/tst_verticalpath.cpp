@@ -343,8 +343,7 @@ void TestVerticalPath::aLargeResultArrivesAPageAtATime() {
     runAndWait(QStringLiteral("SELECT g FROM generate_series(1, 1200) AS g ORDER BY g"));
     QCOMPARE(tab->resultModel()->rowCount(), 500);
     QVERIFY(!pager->isHidden());
-    QVERIFY2(pagerText().contains(QStringLiteral("Rows 1\u2013500")), qPrintable(pagerText()));
-    QVERIFY2(pagerText().contains(QStringLiteral("there may be more")), qPrintable(pagerText()));
+    QCOMPARE(pagerText(), QStringLiteral("Rows 1\u2013500"));
     // The history keeps what the user wrote, not the LIMIT that was sent.
     QVERIFY(!finished.last().at(0).toString().contains(QStringLiteral("LIMIT")));
 

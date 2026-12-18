@@ -652,9 +652,6 @@ void QueryTab::updatePager() {
         text = offset > 0 ? tr("No rows after row %L1").arg(offset) : tr("No rows");
     } else {
         text = tr("Rows %L1\u2013%L2").arg(offset + 1).arg(offset + rows);
-        if (full) {
-            text += QStringLiteral(" \u00b7 ") + tr("there may be more");
-        }
     }
     m_pageLabel->setText(text);
 

@@ -41,7 +41,7 @@ A plain read — a statement that starts with SELECT, WITH, VALUES or TABLE, wri
 at any depth, and has no LIMIT, OFFSET, FETCH, FOR or INTO of its own — is sent with
 `LIMIT 500` appended on a line of its own, as DataGrip does, so a large table arrives as
 a page instead of a memory error. Above the result, the browse tab's pager says which rows
-are on show ("Rows 1–500 · there may be more"), offers 100, 500, 1,000, 5,000 or all rows
+are on show ("Rows 1–500"), offers 100, 500, 1,000, 5,000 or all rows
 a page, and moves to the next and previous page. Another page runs the statement again
 with a new LIMIT and OFFSET; that is safe only because the statement is a read. The editor
 and the history keep the statement as written.
