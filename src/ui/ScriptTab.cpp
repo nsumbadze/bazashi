@@ -8,7 +8,6 @@
 #include <QLabel>
 #include <QListView>
 #include <QLocale>
-#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -482,10 +481,6 @@ void ScriptTab::addResult(const db::ScriptResult& result) {
     auto* grid = new ResultGrid(m_results);
     auto* model = new ResultTableModel(grid);
     grid->setModel(model);
-    grid->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(grid, &QWidget::customContextMenuRequested, this, [this, grid](const QPoint& position) {
-        showResultMenu(*grid, position);
-    });
     model->beginResult(result.columns);
     for (const db::ResultChunkPtr& chunk : result.chunks) {
         model->appendChunk(chunk);
@@ -561,18 +556,6 @@ void ScriptTab::updateExportButtons() {
     const std::optional<KeptResult> front = currentResult();
     m_exportResult->setEnabled(front.has_value() && front->model->columnCount() > 0);
     m_exportAll->setEnabled(!m_held.isEmpty());
-}
-
-void ScriptTab::showResultMenu(ResultGrid& grid, const QPoint& position) {
-    // The grid clicked is the one in front: the others are hidden tabs, and
-    // the export commands read the one in front.
-    QMenu menu(this);
-    QAction* exportResult = menu.addAction(tr("Export result\u2026"));
-    exportResult->setEnabled(grid.model() != nullptr && grid.model()->columnCount() > 0);
-    connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
-    QAction* exportAll = menu.addAction(tr("Export all results\u2026"));
-    connect(exportAll, &QAction::triggered, this, [this] { emit exportAllRequested(); });
-    menu.exec(grid.viewport()->mapToGlobal(position));
 }
 
 QString ScriptTab::outcomeText(const db::ScriptSummary& summary) {

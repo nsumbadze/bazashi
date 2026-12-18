@@ -17,7 +17,6 @@
 class QLabel;
 class QListView;
 class QPlainTextEdit;
-class QPoint;
 class QProgressBar;
 class QPushButton;
 class QTabWidget;
@@ -132,11 +131,10 @@ signals:
     void runningChanged(bool running);
     /// A result arrived or went, or another one came to the front.
     void resultsChanged();
-    /// "Export result…" from a result grid's menu, or the Export button by
-    /// the result tabs. The window owns the command, as for
+    /// The Export button by the result tabs. The window owns the command, as for
     /// QueryTab::exportRequested().
     void exportRequested();
-    /// "Export all results…" from a result grid's menu, or its button.
+    /// The Export all button by the result tabs.
     void exportAllRequested();
 
 private:
@@ -145,7 +143,6 @@ private:
     void onChecked(const core::sql::ScriptCheck& check);
     void addResult(const db::ScriptResult& result);
     void clearResults();
-    void showResultMenu(ResultGrid& grid, const QPoint& position);
     /// Enables the export buttons when their commands would be.
     void updateExportButtons();
     void showFailure(const db::ScriptSummary& summary);

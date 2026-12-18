@@ -15,6 +15,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -201,7 +202,7 @@ private slots:
     void theResultInFrontIsTheOneExported();
     void aScriptResultIsNamedForItsLineAndSaysItWasCut();
     void aScriptResultTabIsTitledByWhatItReads();
-    void theRightClickMenuOffersExport();
+    void theRightClickMenuOffersNoExport();
     void theButtonsByTheResultsAskForExport();
 
     void exportAllWritesOneOwnerOnlyFilePerResult();
@@ -371,7 +372,7 @@ void TestScriptExport::aScriptResultTabIsTitledByWhatItReads() {
     QCOMPARE(results->tabToolTip(2), QStringLiteral("Line 3, statement 1"));
 }
 
-void TestScriptExport::theRightClickMenuOffersExport() {
+void TestScriptExport::theRightClickMenuOffersNoExport() {
     Surface surface;
     ui::ScriptTab* tab = addScriptTab(surface);
     db::ScriptProgress progress;
@@ -381,32 +382,22 @@ void TestScriptExport::theRightClickMenuOffersExport() {
     QVERIFY(grid != nullptr);
 
     int requested = 0;
-    int requestedAll = 0;
     connect(tab, &ui::ScriptTab::exportRequested, this, [&requested] { ++requested; });
-    connect(tab, &ui::ScriptTab::exportAllRequested, this, [&requestedAll] { ++requestedAll; });
-    QStringList titles;
-    whenShown<QMenu>(&surface.window, [&](QMenu& menu) {
-        for (const QAction* action : menu.actions()) {
-            if (!action->isSeparator()) {
-                titles.append(action->text());
-            }
-        }
-        menu.actions().front()->trigger();
-        menu.close();
-    });
-    emit grid->customContextMenuRequested(QPoint(5, 5));
-    QCOMPARE(titles.value(0), QStringLiteral("Export result\u2026"));
-    QCOMPARE(requested, 1);
+    connect(tab, &ui::ScriptTab::exportAllRequested, this, [&requested] { ++requested; });
 
-    // Export all sits next to it.
-    QCOMPARE(titles.value(1), QStringLiteral("Export all results\u2026"));
-    whenShown<QMenu>(&surface.window, [&](QMenu& menu) {
-        menu.actions().at(1)->trigger();
-        menu.close();
-    });
-    emit grid->customContextMenuRequested(QPoint(5, 5));
-    QCOMPARE(requestedAll, 1);
-    QCOMPARE(requested, 1);
+    // Export was the whole menu, so there is no menu: the buttons above the
+    // results, the shortcuts and the palette are where export lives.
+    QCOMPARE(grid->contextMenuPolicy(), Qt::DefaultContextMenu);
+    const QPoint at(5, 5);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, at, grid->viewport()->mapToGlobal(at));
+    QApplication::sendEvent(grid->viewport(), &event);
+    emit grid->customContextMenuRequested(at);
+    QCoreApplication::processEvents();
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        QVERIFY2(qobject_cast<QMenu*>(widget) == nullptr || !widget->isVisible(),
+                 "a right-click on a script result opened a menu");
+    }
+    QCOMPARE(requested, 0);
 }
 
 ui::ScriptTab* TestScriptExport::addThreeResults(Surface& surface) const {

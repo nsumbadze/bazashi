@@ -790,17 +790,11 @@ void QueryTab::setCompletionCatalog(const app::CompletionCatalog& catalog) {
 void QueryTab::showResultMenu(ResultGrid* grid, const QPoint& position) {
     QMenu menu(this);
     grid->addCopyActions(menu);
-
-    menu.addSeparator();
-    QAction* exportResult = menu.addAction(tr("Export result\u2026"));
-    exportResult->setEnabled(grid->model() != nullptr && grid->model()->columnCount() > 0);
-    connect(exportResult, &QAction::triggered, this, [this] { emit exportRequested(); });
-    if (!m_batchResults.isEmpty()) {
-        QAction* exportAll = menu.addAction(tr("Export all results\u2026"));
-        exportAll->setEnabled(!isRunning());
-        connect(exportAll, &QAction::triggered, this, [this] { emit exportAllRequested(); });
+    // Export is not here: it has the buttons above the results, its
+    // shortcuts and the palette.
+    if (menu.isEmpty()) {
+        return;
     }
-
     menu.exec(grid->viewport()->mapToGlobal(position));
 }
 
