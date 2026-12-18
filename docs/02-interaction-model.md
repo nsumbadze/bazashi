@@ -35,6 +35,22 @@ escapes. PostgreSQL is the second line of defence: v0.1 sends statements through
 extended protocol, which rejects multi-statement text outright, so a lexer bug cannot
 silently execute an extra statement.
 
+### A page at a time
+
+A plain read — a statement that starts with SELECT, WITH, VALUES or TABLE, writes nothing
+at any depth, and has no LIMIT, OFFSET, FETCH, FOR or INTO of its own — is sent with
+`LIMIT 500` appended on a line of its own, as DataGrip does, so a large table arrives as
+a page instead of a memory error. Above the result, the browse tab's pager says which rows
+are on show ("Rows 1–500 · there may be more"), offers 100, 500, 1,000, 5,000 or all rows
+a page, and moves to the next and previous page. Another page runs the statement again
+with a new LIMIT and OFFSET; that is safe only because the statement is a read. The editor
+and the history keep the statement as written.
+
+The page is a LIMIT rather than a cap on the rows received for a reason: a cap stops a
+statement by cancelling it, and cancelling a statement inside an open transaction aborts
+the transaction. With a LIMIT the server stops by itself. Anything that is not a plain read
+runs exactly as written, and is subject to the limits under "Large results".
+
 ### Several statements
 
 The lexer splits a selection of several statements, and the tab sends them one after
