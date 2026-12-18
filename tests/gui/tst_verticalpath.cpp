@@ -24,6 +24,7 @@
 #include "ui/MainWindow.h"
 #include "ui/PlanView.h"
 #include "ui/QueryTab.h"
+#include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
 #include "ui/SqlEditor.h"
 #include "ui/Theme.h"
@@ -353,11 +354,24 @@ void TestVerticalPath::aLargeResultArrivesAPageAtATime() {
             next = button;
         }
     }
+    // A width the user dragged is theirs: another page of the same result
+    // keeps it, rather than dropping every column to the default.
+    ui::ResultGrid* grid = nullptr;
+    for (ui::ResultGrid* candidate : tab->findChildren<ui::ResultGrid*>()) {
+        if (candidate->model() == tab->resultModel()) {
+            grid = candidate;
+        }
+    }
+    QVERIFY(grid != nullptr);
+    constexpr int kDragged = 287;
+    grid->setColumnWidth(0, kDragged);
+
     QVERIFY(next != nullptr && next->isEnabled());
     next->click();
     QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
     QCOMPARE(tab->resultModel()->rowCount(), 500);
     QCOMPARE(tab->resultModel()->index(0, 0).data().toString(), QStringLiteral("501"));
+    QCOMPARE(grid->columnWidth(0), kDragged);
     // Another page is not another statement in the history.
     QCOMPARE(finished.count(), 1);
 
@@ -368,6 +382,7 @@ void TestVerticalPath::aLargeResultArrivesAPageAtATime() {
     QTRY_VERIFY_WITH_TIMEOUT(!tab->isRunning(), 20000);
     QCOMPARE(tab->resultModel()->rowCount(), 700);
     QVERIFY(!next->isEnabled());
+    QCOMPARE(grid->columnWidth(0), kDragged);
 
     // A statement with a LIMIT of its own runs as written, with no pager.
     // Changing the page size loads that page at once; Run waits for it.

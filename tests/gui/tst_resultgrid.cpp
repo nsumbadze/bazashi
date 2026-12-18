@@ -16,7 +16,8 @@
 // not.
 //
 // And how wide a column is when the grid first fits it: wide enough to read a
-// long value, never so narrow that a one-character value is a sliver.
+// long value, never so narrow that a one-character value is a sliver -- and
+// that another page of the same result keeps whatever widths it had.
 
 #include <QApplication>
 #include <QHeaderView>
@@ -39,6 +40,7 @@
 #include "ui/ResultTableModel.h"
 #include "ui/Theme.h"
 
+using namespace bazashi;
 using namespace bazashi::ui;
 
 namespace {
@@ -182,6 +184,31 @@ QList<bazashi::db::ColumnMeta> idAndResult() {
     return {id, result};
 }
 
+QList<db::ColumnMeta> pageColumns() {
+    db::ColumnMeta id;
+    id.name = QStringLiteral("id");
+    db::ColumnMeta label;
+    label.name = QStringLiteral("label");
+    return {id, label};
+}
+
+db::ResultChunkPtr pageChunk() {
+    auto chunk = std::make_shared<db::ResultChunk>(2);
+    for (int row = 0; row < 5; ++row) {
+        const QByteArray id = QByteArray::number(row + 1);
+        const QByteArray label = "a label of some length " + id;
+        chunk->appendValue(id.constData(), static_cast<int>(id.size()), false);
+        chunk->appendValue(label.constData(), static_cast<int>(label.size()), false);
+    }
+    return chunk;
+}
+
+/// What QueryTab does for a chunk: append it, then fit -- once.
+void deliver(ResultGrid& grid, ResultTableModel& model) {
+    model.appendChunk(pageChunk());
+    grid.fitColumnsOnce();
+}
+
 } // namespace
 
 class TestResultGrid : public QObject {
@@ -198,6 +225,7 @@ private slots:
     void aLongValueGetsAWideColumnUpToTheCap();
     void aShortColumnIsStillWideEnoughToRead();
     void aFittedColumnHasRoomBeyondItsContents();
+    void anotherPageKeepsTheColumnWidths();
 
     void aLongValueIsPaintedCutDownButReadInFull();
     void aShortValueIsPaintedWhole();
@@ -399,6 +427,48 @@ void TestResultGrid::aShortValueIsPaintedWhole() {
     QVERIFY(!shown.contains(QLatin1Char('\r')));
     QVERIFY(!shown.contains(QChar(0x2026)));
     QCOMPARE(shown.size(), QStringLiteral("one two three").size());
+}
+
+void TestResultGrid::anotherPageKeepsTheColumnWidths() {
+    // Changing the page size or pressing next reloads the result into the
+    // same model: clear(), then beginResult() with the same columns. The
+    // header drops its sections at the empty model in between, and the grid
+    // had already fitted, so every column fell back to the default width --
+    // the fitted ones and the one the user dragged alike.
+    auto* grid = new ResultGrid(&m_parent);
+    auto* model = new ResultTableModel(grid);
+    grid->setModel(model);
+    grid->resize(1200, 300);
+    model->beginResult(pageColumns());
+    deliver(*grid, *model);
+
+    const int fitted = grid->columnWidth(0);
+    const int dragged = grid->columnWidth(1) + 137;
+    grid->setColumnWidth(1, dragged);
+    QVERIFY(fitted != grid->horizontalHeader()->defaultSectionSize());
+
+    // Reset straight into the same columns.
+    model->beginResult(pageColumns());
+    deliver(*grid, *model);
+    QCOMPARE(grid->columnWidth(0), fitted);
+    QCOMPARE(grid->columnWidth(1), dragged);
+
+    // And by way of the empty model, which is what another page does.
+    model->clear();
+    model->beginResult(pageColumns());
+    deliver(*grid, *model);
+    QCOMPARE(grid->columnWidth(0), fitted);
+    QCOMPARE(grid->columnWidth(1), dragged);
+
+    // A new run fits afresh: the first chunk still wins over what was kept.
+    model->clear();
+    grid->resetFitState();
+    model->beginResult(pageColumns());
+    grid->resetFitState();
+    deliver(*grid, *model);
+    QCOMPARE(grid->columnWidth(0), fitted);
+    QVERIFY(grid->columnWidth(1) != dragged);
+    QCOMPARE(grid->columnWidth(1), dragged - 137);
 }
 
 QTEST_MAIN(TestResultGrid)

@@ -43,7 +43,11 @@ public:
     /// long as it took to arrive.
     void fitColumnsOnce();
 
+    /// Forgets the fit and the widths kept across a reload, so the next
+    /// chunk fits afresh. For a new run, not for another page of the same one.
     void resetFitState();
+
+    void setModel(QAbstractItemModel* model) override;
 
     /// The column header, for the marks a browse view puts on it. A console
     /// result leaves them alone -- nothing there is sorted or filtered by us.
@@ -57,6 +61,13 @@ private:
     ClipboardCommands* m_clipboard = nullptr;
     QString m_qualifiedTable;
     bool m_fitted = false;
+    /// Column widths from before the model last reset, put back when the
+    /// same number of columns returns. Another page is a clear() and then a
+    /// beginResult(): the header drops every section at the empty model in
+    /// between, so without this a fitted or dragged width is lost.
+    QList<int> m_keptWidths;
+    QMetaObject::Connection m_aboutToReset;
+    QMetaObject::Connection m_reset;
 };
 
 } // namespace bazashi::ui

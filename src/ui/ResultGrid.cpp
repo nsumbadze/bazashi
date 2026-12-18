@@ -80,6 +80,42 @@ void ResultGrid::applyTheme() {
 
 void ResultGrid::resetFitState() {
     m_fitted = false;
+    m_keptWidths.clear();
+}
+
+void ResultGrid::setModel(QAbstractItemModel* model) {
+    disconnect(m_aboutToReset);
+    disconnect(m_reset);
+    m_keptWidths.clear();
+    QTableView::setModel(model);
+    if (model == nullptr) {
+        return;
+    }
+    // Connected after the base class, so the header has already rebuilt its
+    // sections by the time the widths go back.
+    m_aboutToReset = connect(model, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
+        const int columns = horizontalHeader()->count();
+        if (columns == 0) {
+            return; // The emptied model between two pages: keep what was kept.
+        }
+        m_keptWidths.clear();
+        m_keptWidths.reserve(columns);
+        for (int column = 0; column < columns; ++column) {
+            m_keptWidths.append(columnWidth(column));
+        }
+    });
+    m_reset = connect(model, &QAbstractItemModel::modelReset, this, [this] {
+        const int columns = horizontalHeader()->count();
+        if (columns == 0) {
+            return;
+        }
+        if (columns == m_keptWidths.size()) {
+            for (int column = 0; column < columns; ++column) {
+                setColumnWidth(column, m_keptWidths.at(column));
+            }
+        }
+        m_keptWidths.clear();
+    });
 }
 
 void ResultGrid::fitColumnsOnce() {
