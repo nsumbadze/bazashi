@@ -21,6 +21,7 @@
 #include "app/ColumnFacts.h"
 #include "app/Connection.h"
 #include "app/SchemaCatalog.h"
+#include "app/Settings.h"
 #include "ui/ColumnMenu.h"
 #include "ui/DialogRunner.h"
 #include "ui/GridHeader.h"
@@ -31,6 +32,10 @@
 
 namespace bazashi::ui {
 namespace {
+
+/// The same floor the preference has. "All" on a table smaller than this is
+/// a page of this size too, so no limit below it is ever sent.
+constexpr int kMinPageSize = app::Settings::kMinBrowsePageSize;
 
 QString describe(const db::ColumnFilter& filter) {
     const QString op = QString::fromUtf8(db::toString(filter.op));
@@ -63,6 +68,7 @@ TableTab::TableTab(app::Connection* connection,
     // the table in front of you, and a preference buried in a dialog is not
     // where anyone changes their mind about it.
     m_pageSize = new QComboBox(this);
+    m_pageSize->setObjectName(QStringLiteral("browsePageSize"));
     m_pageSize->setToolTip(tr("Rows per page"));
     connect(m_pageSize, &QComboBox::currentIndexChanged, this, [this](int) {
         setPageSize(m_pageSize->currentData().toInt());
@@ -474,7 +480,7 @@ void TableTab::refreshPageSizeChoices() {
     QSignalBlocker blocker(m_pageSize);
     m_pageSize->clear();
 
-    for (const int size : {50, 100, 200, 500, 1000, 5000, 20000, 50000}) {
+    for (const int size : {500, 1000, 5000, 20000, 50000}) {
         if (m_totalRows >= 0 && size > m_totalRows && size != current) {
             break;
         }
@@ -485,20 +491,36 @@ void TableTab::refreshPageSizeChoices() {
     // docs/07-performance-budgets.md. Offering it on a ten-million-row table
     // would be offering to hang the application.
     if (m_totalRows >= 0 && m_totalRows <= kAllRowsCeiling) {
-        const int all = static_cast<int>(qMax(m_totalRows, qint64{1}));
-        if (m_pageSize->findData(all) < 0) {
-            m_pageSize->addItem(tr("All %L1 rows").arg(all), all);
+        // A table smaller than the floor is read with a page of the floor's
+        // size, which is all of it: "All 37 rows" is the 500-row step, named
+        // for what it shows.
+        const int all = static_cast<int>(qMax(m_totalRows, qint64{kMinPageSize}));
+        const QString label = tr("All %L1 rows").arg(qMax(m_totalRows, qint64{1}));
+        if (const int existing = m_pageSize->findData(all); existing >= 0) {
+            if (all > m_totalRows) {
+                m_pageSize->setItemText(existing, label);
+            }
+        } else {
+            m_pageSize->addItem(label, all);
         }
     }
 
-    if (m_pageSize->findData(current) < 0) {
+    // A page size nothing above offered: one from the preferences, say. Never
+    // one below the floor -- setPageSize() refuses those.
+    if (m_pageSize->findData(current) < 0 && current >= kMinPageSize) {
         m_pageSize->addItem(tr("%L1 rows").arg(current), current);
     }
     m_pageSize->setCurrentIndex(m_pageSize->findData(current));
 }
 
 void TableTab::setPageSize(int rows) {
-    if (rows <= 0 || rows == m_query.limit) {
+    if (rows <= 0) {
+        return;
+    }
+    // Raised rather than refused, so a smaller request still means "the
+    // smallest page there is".
+    rows = qMax(rows, kMinPageSize);
+    if (rows == m_query.limit) {
         return;
     }
     m_query.limit = rows;

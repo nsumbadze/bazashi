@@ -133,7 +133,7 @@ QueryTab::QueryTab(app::Connection* connection, QWidget* parent)
     m_pageSizeBox = new QComboBox(m_pager);
     m_pageSizeBox->setObjectName(QStringLiteral("consolePageSize"));
     m_pageSizeBox->setToolTip(tr("Rows per page"));
-    for (const qint64 size : {qint64{100}, qint64{500}, qint64{1000}, qint64{5000}}) {
+    for (const qint64 size : {qint64{500}, qint64{1000}, qint64{5000}}) {
         m_pageSizeBox->addItem(tr("%L1 rows").arg(size), size);
     }
     m_pageSizeBox->addItem(tr("All rows"), qint64{0});
