@@ -32,6 +32,11 @@ private slots:
     void aWhereInsideASubqueryDoesNotQualifyTheDelete();
     void sessionStatementsChangeNothing();
     void anUnrecognisedStatementFailsClosed();
+    void aWriteHiddenInsideAnotherStatementIsStillOne_data();
+    void aWriteHiddenInsideAnotherStatementIsStillOne();
+    void aWordThatOnlyLooksLikeAWriteIsNotOne_data();
+    void aWordThatOnlyLooksLikeAWriteIsNotOne();
+    void anInnerDeleteWithoutAWhereIsCalledOut();
     void anEmptyStatementIsHarmless();
 };
 
@@ -189,6 +194,83 @@ void TestClassifier::anUnrecognisedStatementFailsClosed() {
     const auto strange = classify(QStringLiteral("WITH x AS (SELECT 1) FROBNICATE x"));
     QCOMPARE(strange.kind, StatementKind::Unknown);
     QVERIFY(strange.changesAnything());
+}
+
+void TestClassifier::aWriteHiddenInsideAnotherStatementIsStillOne_data() {
+    QTest::addColumn<QString>("sql");
+    const auto row = [](const char* sql) { QTest::newRow(sql) << QString::fromUtf8(sql); };
+
+    row("WITH d AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT * FROM d");
+    row("WITH a AS (SELECT 1), d AS MATERIALIZED (INSERT INTO t VALUES (1)) SELECT 1");
+    row("WITH a AS (WITH b AS (SELECT 1) UPDATE t SET n = 1 WHERE id = 2) TABLE a");
+    row("WITH m AS (MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE) SELECT 1");
+    row("WITH values AS (SELECT 1) DELETE FROM t WHERE id = 1");
+    row("WITH RECURSIVE a AS (SELECT 1) SEARCH DEPTH FIRST BY n SET o DELETE FROM t WHERE id = 1");
+    row("(WITH d AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT * FROM d)");
+    row("WITH a AS (SELECT 1) SELECT * INTO copied FROM a");
+
+    row("COPY (DELETE FROM t WHERE id = 1 RETURNING *) TO STDOUT");
+    row("COPY (WITH d AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT 1) TO STDOUT");
+    row("COPY t TO PROGRAM 'cat'");
+    row("COPY (SELECT 1) TO PROGRAM 'cat'");
+    row("COPY t (a, b) FROM PROGRAM 'cat'");
+
+    row("SELECT * INTO copied FROM t");
+    row("(SELECT 1 INTO copied)");
+    row("SELECT 1 -- note\r INTO copied");
+}
+
+void TestClassifier::aWriteHiddenInsideAnotherStatementIsStillOne() {
+    QFETCH(const QString, sql);
+    const auto plain = classify(sql);
+    QCOMPARE(plain.kind, StatementKind::Write);
+    QVERIFY(plain.changesAnything());
+
+    if (sql.startsWith(QStringLiteral("COPY"))) {
+        return; // not something EXPLAIN takes
+    }
+    // Options in parentheses, and possibly the statement too.
+    for (const char* prefix : {"EXPLAIN ANALYZE ", "EXPLAIN (ANALYZE, FORMAT JSON) "}) {
+        const auto analyzed = classify(QString::fromUtf8(prefix) + sql);
+        QCOMPARE(analyzed.kind, StatementKind::Write);
+        QVERIFY(analyzed.executesDespiteExplain);
+    }
+    const auto planned = classify(QStringLiteral("EXPLAIN ") + sql);
+    QVERIFY(!planned.changesAnything());
+    QVERIFY(!planned.unqualifiedWrite);
+}
+
+void TestClassifier::aWordThatOnlyLooksLikeAWriteIsNotOne_data() {
+    QTest::addColumn<QString>("sql");
+    const auto row = [](const char* sql) { QTest::newRow(sql) << QString::fromUtf8(sql); };
+
+    row("SELECT * FROM t FOR UPDATE");
+    row("WITH a AS (SELECT * FROM t FOR UPDATE) SELECT * FROM a");
+    row("WITH a AS (SELECT * FROM t FOR NO KEY UPDATE) SELECT * FROM a");
+    row("WITH a AS (SELECT t.delete, \"insert\" FROM t) SELECT 'DELETE FROM t' FROM a");
+    row("WITH a AS (SELECT 1 /* DELETE FROM t */) SELECT * FROM a -- INTO b");
+    row("(WITH a AS (SELECT 1) SELECT * FROM a)");
+    row("SELECT 'x' AS \"into\"");
+    row("COPY (SELECT * FROM t) TO STDOUT");
+    row("COPY program TO STDOUT");
+}
+
+void TestClassifier::aWordThatOnlyLooksLikeAWriteIsNotOne() {
+    // Confirmations are worth something only while they are rare.
+    QFETCH(const QString, sql);
+    QCOMPARE(classify(sql).kind, StatementKind::Read);
+}
+
+void TestClassifier::anInnerDeleteWithoutAWhereIsCalledOut() {
+    // The WHERE belongs to the SELECT. The delete takes every row.
+    const auto every = classify(
+        QStringLiteral("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id = 1"));
+    QVERIFY(every.unqualifiedWrite);
+    QCOMPARE(every.verb, QStringLiteral("DELETE"));
+
+    QVERIFY(!classify(QStringLiteral("WITH a AS (SELECT 1) INSERT INTO t SELECT 1 "
+                                     "ON CONFLICT (id) DO UPDATE SET n = 1"))
+                 .unqualifiedWrite);
 }
 
 void TestClassifier::anEmptyStatementIsHarmless() {

@@ -26,6 +26,7 @@
 #include "ui/ImportDialog.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
+#include "ui/SafetyPrompt.h"
 #include "ui/ScriptTab.h"
 #include "ui/StructureDialog.h"
 #include "ui/TableTab.h"
@@ -474,6 +475,14 @@ void DataActions::importInto(app::Connection& connection, const db::TableQuery& 
 
     ImportDialog dialog(connection, target.schema, target.relation, &m_parent);
     if (runDialog(dialog) != QDialog::Accepted) {
+        return;
+    }
+
+    // Built for the prompt only: Connection writes the real one, with the
+    // columns that were mapped.
+    const QString copy = QStringLiteral("COPY %1 FROM STDIN")
+                             .arg(app::Connection::quotedTableName(target.schema, target.relation));
+    if (!confirmStatements(&m_parent, connection.config(), {copy})) {
         return;
     }
 

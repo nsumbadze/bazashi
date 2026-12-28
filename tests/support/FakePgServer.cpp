@@ -70,12 +70,23 @@ QByteArray FakePgServer::errorResponse(const QByteArray& sqlState, const QByteAr
                        cstring('M' + text) + '\0');
 }
 
-QByteArray FakePgServer::singleValue(const QByteArray& column, const QByteArray& value) {
+QByteArray FakePgServer::oneRow(const QList<QByteArray>& columns, const QList<QByteArray>& values) {
     constexpr quint32 textOid = 25;
-    const QByteArray description = int16(1) + cstring(column) + int32(0) + int16(0) +
-                                   int32(textOid) + int16(0xFFFF) + int32(0xFFFFFFFF) + int16(0);
-    const QByteArray row = int16(1) + int32(static_cast<quint32>(value.size())) + value;
+    const QByteArray count = int16(static_cast<quint16>(columns.size()));
+    QByteArray description = count;
+    for (const QByteArray& column : columns) {
+        description += cstring(column) + int32(0) + int16(0) + int32(textOid) + int16(0xFFFF) +
+                       int32(0xFFFFFFFF) + int16(0);
+    }
+    QByteArray row = count;
+    for (const QByteArray& value : values) {
+        row += int32(static_cast<quint32>(value.size())) + value;
+    }
     return message('T', description) + message('D', row) + commandComplete("SELECT 1");
+}
+
+QByteArray FakePgServer::singleValue(const QByteArray& column, const QByteArray& value) {
+    return oneRow({column}, {value});
 }
 
 QByteArray FakePgServer::copyResponse(char type) {

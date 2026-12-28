@@ -6,7 +6,6 @@
 
 #include <optional>
 
-#include "app/SafetyPolicy.h"
 #include "app/SqlFile.h"
 #include "core/Error.h"
 #include "core/QuerySourceSpan.h"
@@ -163,10 +162,6 @@ signals:
     void runAsScriptRequested(const QString& path);
 
 private:
-    /// Shows the confirmation and returns whether to go ahead.
-    [[nodiscard]] bool confirmDangerousStatement(const app::SafetyDecision& decision,
-                                                 const QString& sql);
-
     void showResultMenu(ResultGrid* grid, const QPoint& position);
 
     /// Whether Run can go ahead at all; says why not on the status strip.

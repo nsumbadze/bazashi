@@ -127,6 +127,12 @@ bazashi_add_test(NAME tst_scripttab LABEL gui
 
 # Also without a server: a run's results reach the panel through its public
 # onProgress, which is all an export of them needs.
+# A production connection to a stand-in server, to see what is asked and what
+# is sent.
+bazashi_add_test(NAME tst_safetyprompt LABEL gui
+    SOURCES tst_safetyprompt.cpp ../support/FakePgServer.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core Qt6::Network)
+
 bazashi_add_test(NAME tst_scriptexport LABEL gui
     SOURCES tst_scriptexport.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)

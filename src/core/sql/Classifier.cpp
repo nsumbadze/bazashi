@@ -2,6 +2,7 @@
 #include "core/sql/Classifier.h"
 
 #include <QHash>
+#include <QList>
 
 namespace bazashi::core::sql {
 namespace {
@@ -54,6 +55,7 @@ public:
                     ++m_index;
                 }
                 m_lastWordDepth = m_depth;
+                m_afterDot = start > 0 && m_sql[start - 1] == QLatin1Char('.');
                 return m_sql.mid(start, m_index - start);
             }
             ++m_index;
@@ -62,6 +64,8 @@ public:
     }
 
     [[nodiscard]] int lastWordDepth() const noexcept { return m_lastWordDepth; }
+    /// `t.delete` is a column, whatever its name.
+    [[nodiscard]] bool lastWordFollowsADot() const noexcept { return m_afterDot; }
 
 private:
     bool skipComment() {
@@ -69,7 +73,9 @@ private:
             return false;
         }
         if (m_sql[m_index] == QLatin1Char('-') && m_sql[m_index + 1] == QLatin1Char('-')) {
-            while (m_index < m_sql.size() && m_sql[m_index] != QLatin1Char('\n')) {
+            // The server ends one at a carriage return as well.
+            while (m_index < m_sql.size() && m_sql[m_index] != QLatin1Char('\n') &&
+                   m_sql[m_index] != QLatin1Char('\r')) {
                 ++m_index;
             }
             return true;
@@ -171,6 +177,7 @@ private:
     qsizetype m_index = 0;
     int m_depth = 0;
     int m_lastWordDepth = 0;
+    bool m_afterDot = false;
 };
 
 StatementKind kindForVerb(QStringView verb) {
@@ -235,17 +242,199 @@ bool equalsKeyword(QStringView word, const char* keyword) {
     return word.compare(QLatin1StringView(keyword), Qt::CaseInsensitive) == 0;
 }
 
-/// True when an UPDATE or DELETE has no top-level WHERE. Only depth 0 counts:
-/// the WHERE inside `USING (SELECT ... WHERE ...)` qualifies the subquery, not
-/// the delete. Consumes the scanner, so it is the last thing a caller does.
-bool lacksTopLevelWhere(Scanner& scanner) {
-    QStringView next;
-    while (!(next = scanner.nextWord()).isEmpty()) {
-        if (scanner.lastWordDepth() == 0 && equalsKeyword(next, "WHERE")) {
+struct Word {
+    QStringView text;
+    int depth = 0;
+    bool afterDot = false;
+
+    [[nodiscard]] bool is(const char* keyword) const {
+        return !afterDot && equalsKeyword(text, keyword);
+    }
+    template<typename... Keywords>
+    [[nodiscard]] bool isAny(Keywords... keywords) const {
+        return (is(keywords) || ...);
+    }
+};
+
+using Words = QList<Word>;
+
+Words wordsOf(QStringView sql) {
+    Words words;
+    Scanner scanner(sql);
+    for (QStringView text = scanner.nextWord(); !text.isEmpty(); text = scanner.nextWord()) {
+        words.append(Word{.text = text,
+                          .depth = scanner.lastWordDepth(),
+                          .afterDot = scanner.lastWordFollowsADot()});
+    }
+    return words;
+}
+
+/// Whether the word at `at` starts a data-modifying statement, rather than
+/// being the same word inside another one: `FOR UPDATE` takes a lock, and
+/// `ON CONFLICT DO UPDATE` and `WHEN MATCHED THEN DELETE` belong to an INSERT
+/// or a MERGE that has been counted already.
+///
+/// A column called `delete` counts, which costs a prompt nobody needed. The
+/// other way round costs a write nobody was asked about.
+bool startsAWrite(const Words& words, qsizetype at) {
+    if (!words.at(at).isAny("INSERT", "UPDATE", "DELETE", "MERGE")) {
+        return false;
+    }
+    if (at == 0) {
+        return true;
+    }
+    const Word& before = words.at(at - 1);
+    const bool lock =
+        words.at(at).is("UPDATE") &&
+        (before.is("FOR") || (before.is("KEY") && at > 1 && words.at(at - 2).is("NO")));
+    return !lock && !before.isAny("DO", "THEN");
+}
+
+/// True when the UPDATE or DELETE at `at` has no WHERE of its own. Only the
+/// same depth counts: the WHERE inside `USING (SELECT ... WHERE ...)`
+/// qualifies the subquery, not the delete, and once the depth drops below it
+/// the statement is over.
+bool lacksWhere(const Words& words, qsizetype at) {
+    const int depth = words.at(at).depth;
+    if (!words.at(at).isAny("UPDATE", "DELETE")) {
+        return false;
+    }
+    for (qsizetype i = at + 1; i < words.size() && words.at(i).depth >= depth; ++i) {
+        if (words.at(i).depth == depth && words.at(i).is("WHERE")) {
             return false;
         }
     }
     return true;
+}
+
+/// Marks `result` as a write if any statement nested from `from` on is one.
+void lookForNestedWrites(const Words& words, qsizetype from, Classification& result) {
+    for (qsizetype i = from; i < words.size(); ++i) {
+        if (!startsAWrite(words, i)) {
+            continue;
+        }
+        if (result.kind != StatementKind::Write) {
+            result.kind = StatementKind::Write;
+            result.verb = words.at(i).text.toString();
+        }
+        result.unqualifiedWrite = result.unqualifiedWrite || lacksWhere(words, i);
+    }
+}
+
+/// `SELECT ... INTO t` creates a table and fills it. INTO is reserved, so in a
+/// query it means nothing else.
+void lookForInto(const Words& words, qsizetype from, Classification& result) {
+    for (qsizetype i = from; result.kind == StatementKind::Read && i < words.size(); ++i) {
+        if (words.at(i).is("INTO")) {
+            result.kind = StatementKind::Write;
+            result.verb = QStringLiteral("SELECT INTO");
+        }
+    }
+}
+
+Classification classifyFrom(const Words& words, qsizetype at);
+
+/// A leading CTE hides the real verb: `WITH x AS (...) DELETE FROM t` is a
+/// delete, and so is `WITH x AS (DELETE ...) SELECT`.
+Classification classifyWith(const Words& words, qsizetype at) {
+    Classification result;
+    result.verb = QStringLiteral("WITH");
+    for (qsizetype i = at + 1; i < words.size(); ++i) {
+        if (words.at(i).depth == words.at(at).depth &&
+            words.at(i).isAny("SELECT", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "MERGE")) {
+            result.verb = words.at(i).text.toString();
+            result.kind = kindForVerb(words.at(i).text);
+            break;
+        }
+    }
+    lookForNestedWrites(words, at + 1, result);
+    lookForInto(words, at + 1, result);
+    return result;
+}
+
+/// `EXPLAIN DELETE ...` plans. `EXPLAIN ANALYZE DELETE ...` *runs* the delete
+/// and then reports on it. Treating every EXPLAIN as a read would be wrong
+/// about precisely the case that destroys data.
+Classification classifyExplain(const Words& words, qsizetype at) {
+    bool analyze = false;
+    qsizetype inner = at + 1;
+    // At any depth, since the statement may be in parentheses as the options
+    // are. No option shares a name with one of these.
+    while (inner < words.size() && !words.at(inner).isAny("SELECT",
+                                                          "VALUES",
+                                                          "TABLE",
+                                                          "WITH",
+                                                          "INSERT",
+                                                          "UPDATE",
+                                                          "DELETE",
+                                                          "MERGE",
+                                                          "CREATE",
+                                                          "REFRESH",
+                                                          "DECLARE",
+                                                          "EXECUTE")) {
+        analyze = analyze || words.at(inner).isAny("ANALYZE", "ANALYSE");
+        ++inner;
+    }
+
+    Classification result;
+    result.kind = StatementKind::Read;
+    result.verb = QStringLiteral("EXPLAIN");
+    if (inner == words.size()) {
+        return result;
+    }
+    const Classification explained = classifyFrom(words, inner);
+    if (!analyze) {
+        // A plan is a plan, whatever it is a plan of.
+        result.verb = explained.verb;
+        return result;
+    }
+    result = explained;
+    result.executesDespiteExplain = result.changesAnything();
+    return result;
+}
+
+/// COPY moves data in both directions. Reading a table out is a read; loading
+/// one, running a program, or copying out the rows a write returns is not.
+Classification classifyCopy(const Words& words, qsizetype at) {
+    Classification result;
+    result.kind = StatementKind::Read;
+    result.verb = words.at(at).text.toString();
+    lookForNestedWrites(words, at + 1, result);
+    for (qsizetype i = at + 1; i < words.size(); ++i) {
+        if (words.at(i).depth != words.at(at).depth || !words.at(i).isAny("FROM", "TO")) {
+            continue;
+        }
+        const bool program = i + 1 < words.size() && words.at(i + 1).is("PROGRAM");
+        if (words.at(i).is("FROM") || program) {
+            result.kind = StatementKind::Write;
+        }
+        break;
+    }
+    return result;
+}
+
+Classification classifyFrom(const Words& words, qsizetype at) {
+    const Word& word = words.at(at);
+    if (word.is("WITH")) {
+        return classifyWith(words, at);
+    }
+    if (word.is("EXPLAIN")) {
+        return classifyExplain(words, at);
+    }
+    if (word.is("COPY")) {
+        return classifyCopy(words, at);
+    }
+
+    Classification result;
+    result.verb = word.text.toString();
+    result.kind = kindForVerb(word.text);
+    if (word.is("SELECT")) {
+        lookForInto(words, at + 1, result);
+    }
+    // An UPDATE or DELETE with no WHERE is the statement that empties a table
+    // when a row was meant.
+    result.unqualifiedWrite = lacksWhere(words, at);
+    return result;
 }
 
 } // namespace
@@ -273,106 +462,14 @@ const char* toString(StatementKind kind) noexcept {
 }
 
 Classification classify(QStringView sql) {
-    Classification result;
-
-    Scanner scanner(sql);
-    QStringView word = scanner.nextWord();
-    if (word.isEmpty()) {
+    const Words words = wordsOf(sql);
+    if (words.isEmpty()) {
         // Nothing to run is nothing to warn about.
-        result.kind = StatementKind::Read;
-        return result;
+        Classification nothing;
+        nothing.kind = StatementKind::Read;
+        return nothing;
     }
-
-    // A leading CTE hides the real verb: `WITH x AS (...) DELETE FROM t` is a
-    // delete. The scanner already tracks depth, so the verb is simply the next
-    // word back at depth 0 that is a verb we know.
-    if (equalsKeyword(word, "WITH")) {
-        while (!(word = scanner.nextWord()).isEmpty()) {
-            if (scanner.lastWordDepth() != 0) {
-                continue;
-            }
-            const StatementKind candidate = kindForVerb(word);
-            if (candidate != StatementKind::Unknown && !equalsKeyword(word, "AS")) {
-                break;
-            }
-        }
-        if (word.isEmpty()) {
-            result.kind = StatementKind::Unknown;
-            result.verb = QStringLiteral("WITH");
-            return result;
-        }
-    }
-
-    // `EXPLAIN DELETE ...` plans. `EXPLAIN ANALYZE DELETE ...` *runs* the
-    // delete and then reports on it. Treating every EXPLAIN as a read would be
-    // wrong about precisely the case that destroys data.
-    if (equalsKeyword(word, "EXPLAIN")) {
-        bool analyze = false;
-        QStringView next;
-        while (!(next = scanner.nextWord()).isEmpty()) {
-            if (equalsKeyword(next, "ANALYZE") || equalsKeyword(next, "ANALYSE")) {
-                analyze = true;
-                continue;
-            }
-            // Option words appear inside parentheses; the statement itself
-            // starts with the first verb back at depth 0.
-            if (scanner.lastWordDepth() == 0 && kindForVerb(next) != StatementKind::Unknown) {
-                break;
-            }
-            if (scanner.lastWordDepth() == 0 && equalsKeyword(next, "VERBOSE")) {
-                continue;
-            }
-        }
-
-        if (next.isEmpty()) {
-            result.kind = StatementKind::Read;
-            result.verb = QStringLiteral("EXPLAIN");
-            return result;
-        }
-
-        const StatementKind inner = kindForVerb(next);
-        result.verb = next.toString();
-        if (!analyze) {
-            // A plan is a plan, whatever it is a plan of.
-            result.kind = StatementKind::Read;
-            return result;
-        }
-        result.kind = inner;
-        result.executesDespiteExplain = result.changesAnything();
-        if (equalsKeyword(next, "UPDATE") || equalsKeyword(next, "DELETE")) {
-            // The inner statement is the one that runs, so its missing WHERE
-            // is just as missing as it would be without the EXPLAIN.
-            result.unqualifiedWrite = lacksTopLevelWhere(scanner);
-        }
-        return result;
-    }
-
-    result.verb = word.toString();
-    result.kind = kindForVerb(word);
-
-    // COPY moves data in both directions, and only one of them writes.
-    if (equalsKeyword(word, "COPY")) {
-        result.kind = StatementKind::Read;
-        QStringView next;
-        while (!(next = scanner.nextWord()).isEmpty()) {
-            if (scanner.lastWordDepth() == 0 && equalsKeyword(next, "FROM")) {
-                result.kind = StatementKind::Write;
-                break;
-            }
-            if (scanner.lastWordDepth() == 0 && equalsKeyword(next, "TO")) {
-                break;
-            }
-        }
-        return result;
-    }
-
-    // An UPDATE or DELETE with no WHERE is the statement that empties a table
-    // when a row was meant.
-    if (equalsKeyword(word, "UPDATE") || equalsKeyword(word, "DELETE")) {
-        result.unqualifiedWrite = lacksTopLevelWhere(scanner);
-    }
-
-    return result;
+    return classifyFrom(words, 0);
 }
 
 } // namespace bazashi::core::sql

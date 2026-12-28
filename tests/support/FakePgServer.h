@@ -35,6 +35,9 @@ public:
     [[nodiscard]] static QByteArray commandComplete(const QByteArray& tag);
     [[nodiscard]] static QByteArray errorResponse(const QByteArray& sqlState,
                                                   const QByteArray& text);
+    /// Text columns, and one row of them.
+    [[nodiscard]] static QByteArray oneRow(const QList<QByteArray>& columns,
+                                           const QList<QByteArray>& values);
     /// One text column, one row.
     [[nodiscard]] static QByteArray singleValue(const QByteArray& column, const QByteArray& value);
     /// 'G' for COPY IN, 'H' for COPY OUT, 'W' for COPY BOTH.

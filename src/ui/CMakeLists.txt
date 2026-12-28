@@ -26,6 +26,7 @@ add_library(bazashi_ui STATIC
     ResultCellDelegate.cpp
     ResultGrid.cpp
     ResultTableModel.cpp
+    SafetyPrompt.cpp
     SchemaPicker.cpp
     Sidebar.cpp
     SchemaTreeDelegate.cpp

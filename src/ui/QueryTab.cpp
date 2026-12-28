@@ -23,7 +23,6 @@
 #include <utility>
 
 #include "app/Connection.h"
-#include "app/SafetyPolicy.h"
 #include "core/sql/ExplainPlan.h"
 #include "core/sql/Formatter.h"
 #include "core/sql/ResultTitle.h"
@@ -33,6 +32,7 @@
 #include "ui/PlanView.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
+#include "ui/SafetyPrompt.h"
 #include "ui/SqlCompleter.h"
 #include "ui/SqlEditor.h"
 #include "ui/StatusStrip.h"
@@ -334,31 +334,6 @@ void QueryTab::restoreSplitterState(const QByteArray& state) {
     }
 }
 
-bool QueryTab::confirmDangerousStatement(const app::SafetyDecision& decision, const QString& sql) {
-    QMessageBox box(this);
-    box.setIcon(QMessageBox::Warning);
-    box.setWindowTitle(decision.title);
-    box.setText(decision.message);
-
-    // The statement itself, verbatim and in the editor's font. A prompt that
-    // describes a statement without showing it asks the user to trust our
-    // summary of their own SQL.
-    QString shown = sql.trimmed();
-    constexpr int kMaxShown = 600;
-    if (shown.size() > kMaxShown) {
-        shown = shown.left(kMaxShown) + QStringLiteral("\n…");
-    }
-    box.setDetailedText(shown);
-
-    QPushButton* go = box.addButton(decision.confirmLabel, QMessageBox::DestructiveRole);
-    box.addButton(tr("Cancel"), QMessageBox::RejectRole);
-    // Cancel is the default: the safe answer is the one you get by pressing
-    // Return without reading.
-    box.setDefaultButton(qobject_cast<QPushButton*>(box.button(QMessageBox::Cancel)));
-    box.exec();
-    return box.clickedButton() == go;
-}
-
 void QueryTab::explain(bool analyze) {
     if (m_connection == nullptr || !m_connection->isOpen() || m_executionId != 0) {
         return;
@@ -386,9 +361,7 @@ void QueryTab::explain(bool analyze) {
         QStringLiteral("EXPLAIN (FORMAT JSON, VERBOSE false%1)\n%2")
             .arg(analyze ? QStringLiteral(", ANALYZE, BUFFERS") : QString(), span->submittedText);
 
-    const app::SafetyDecision safety =
-        app::SafetyPolicy::evaluate(m_connection->config(), wrapped, m_confirmEveryWrite);
-    if (safety.requiresConfirmation && !confirmDangerousStatement(safety, wrapped)) {
+    if (!confirmStatements(this, m_connection->config(), {wrapped}, m_confirmEveryWrite)) {
         return;
     }
 
@@ -503,9 +476,8 @@ void QueryTab::runAll() {
 void QueryTab::runOne(const core::QuerySourceSpan& span) {
     // Asked before anything is sent, and only where a prompt is rare enough to
     // still mean something. See app/SafetyPolicy.
-    const app::SafetyDecision safety = app::SafetyPolicy::evaluate(
-        m_connection->config(), span.submittedText, m_confirmEveryWrite);
-    if (safety.requiresConfirmation && !confirmDangerousStatement(safety, span.submittedText)) {
+    if (!confirmStatements(
+            this, m_connection->config(), {span.submittedText}, m_confirmEveryWrite)) {
         return;
     }
 
@@ -526,32 +498,13 @@ void QueryTab::runOne(const core::QuerySourceSpan& span) {
 }
 
 void QueryTab::runSeveral(const QList<core::QuerySourceSpan>& statements) {
-    // One question for the whole run, asked before anything is sent: a prompt
-    // in the middle would leave the statements before it run and the rest in
-    // the air. It lists only the statements that need it, so a run of SELECTs
-    // on a development connection asks nothing, exactly as each would alone.
-    std::optional<app::SafetyDecision> question;
-    QStringList needing;
+    QStringList texts;
+    texts.reserve(statements.size());
     for (const core::QuerySourceSpan& statement : statements) {
-        const app::SafetyDecision decision = app::SafetyPolicy::evaluate(
-            m_connection->config(), statement.submittedText, m_confirmEveryWrite);
-        if (decision.requiresConfirmation) {
-            if (!question.has_value()) {
-                question = decision;
-            }
-            needing.append(statement.submittedText.trimmed());
-        }
+        texts.append(statement.submittedText);
     }
-    if (question.has_value()) {
-        app::SafetyDecision decision = *question;
-        decision.message +=
-            QStringLiteral("\n\n") +
-            tr("%1 of the %2 statements in this run need this; they are shown "
-               "below. Nothing is sent unless you go ahead.")
-                .arg(QLocale().toString(needing.size()), QLocale().toString(statements.size()));
-        if (!confirmDangerousStatement(decision, needing.join(QStringLiteral("\n\n")))) {
-            return;
-        }
+    if (!confirmStatements(this, m_connection->config(), texts, m_confirmEveryWrite)) {
+        return;
     }
 
     m_editor->clearErrorMarker();
