@@ -133,6 +133,14 @@ bazashi_add_test(NAME tst_safetyprompt LABEL gui
     SOURCES tst_safetyprompt.cpp ../support/FakePgServer.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core Qt6::Network)
 
+# Starts the application itself, so it needs a platform plugin.
+bazashi_add_test(NAME tst_processhardening LABEL gui
+    SOURCES tst_processhardening.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)
+target_compile_definitions(tst_processhardening PRIVATE
+    "BAZASHI_BINARY=\"$<TARGET_FILE:bazashi>\"")
+add_dependencies(tst_processhardening bazashi)
+
 bazashi_add_test(NAME tst_scriptexport LABEL gui
     SOURCES tst_scriptexport.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)

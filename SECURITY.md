@@ -60,7 +60,9 @@ Guaranteed, and covered by tests that fail if the protection is removed:
   They go to the Secret Service, or are held for the session, or are asked for
   each time — the user chooses which.
 * Every workspace artifact is created readable by its owner only, and a failure
-  to secure one is reported rather than ignored.
+  to secure one is reported rather than ignored. The process also runs with
+  umask 077, which covers files other programs create for it, such as the output
+  of `pg_dump`.
 * Result exports restrict their temporary file to its owner before writing any
   rows, then replace the destination atomically. Permission failures or incomplete
   results leave an existing destination intact.
@@ -87,8 +89,9 @@ none:
   not securely erase previous journal pages, backups or explicitly saved SQL files.
 * Passwords typed into SQL, kept in `.pgpass`, or captured by third-party
   diagnostics are outside this application's control.
-* Memory wiping is a best-effort reduction of residual copies. It does not
-  prevent a password appearing in a core dump.
+* Memory wiping is a best-effort reduction of residual copies. The process turns
+  core dumps off for itself, and other processes of the same user cannot attach
+  to it, but root can, and memory can be swapped out.
 * Read-only means what PostgreSQL means by it. A role with the privileges can
   still, from a read-only transaction, run a program with `COPY … TO PROGRAM`,
   write server-side files, or reach another connection through `dblink`. Only a

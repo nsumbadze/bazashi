@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QApplication>
 
+#include "app/ProcessHardening.h"
 #include "bazashi/branding.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
 #include "ui/WrapAround.h"
 
 int main(int argc, char** argv) {
+    // Before anything can open a file, start a thread or hold a password.
+    bazashi::app::hardenProcess();
+
     QApplication app(argc, argv);
 
     // These three drive QStandardPaths, which is where the workspace database
