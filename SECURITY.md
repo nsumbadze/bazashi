@@ -83,6 +83,9 @@ none:
 
 * History redaction is best-effort. It removes the password forms it knows
   about; no such filter is complete. History can be turned off and cleared.
+  Clearing removes it from the database, its write-ahead log and the backups
+  taken before a migration. A workspace moved aside as damaged is kept, and so
+  are copies made by anything else.
 * Remembered SQL editor contents are separate from history and are not redacted.
   Disable both controls in Preferences to prevent automatic SQL persistence.
   Disabling editor persistence removes saved tab entries; clearing entries does

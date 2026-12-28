@@ -76,7 +76,12 @@ HistoryDialog::HistoryDialog(app::WorkspaceStore& workspace,
                                   QMessageBox::No) != QMessageBox::Yes) {
             return;
         }
-        static_cast<void>(m_workspace.clearHistory());
+        if (!m_workspace.clearHistory()) {
+            QMessageBox::warning(
+                this,
+                tr("History not fully cleared"),
+                tr("Some of it may still be on disk: %1.").arg(m_workspace.clearHistoryError()));
+        }
         rebuild();
     });
     connect(m_list, &QTreeWidget::currentItemChanged, this, [use](QTreeWidgetItem* item) {
