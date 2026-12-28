@@ -363,7 +363,14 @@ void TestConnection::aDroppedLinkIsAnnouncedRatherThanDiscovered() {
     // a pointer to it. Before this, the connection kept reporting itself open
     // until the *next* statement failed -- so the sidebar said online, every
     // command stayed enabled, and the user found out by trying something.
-    auto connection = std::make_unique<app::Connection>(test::configFromDsn());
+    //
+    // Named, so that only this test's sessions are killed: the test programs
+    // run in parallel against one server.
+    const QString name =
+        QStringLiteral("bazashi_dropped_link_%1").arg(QCoreApplication::applicationPid());
+    db::ConnectionConfig config = test::configFromDsn();
+    config.extraParameters.insert(QStringLiteral("application_name"), name);
+    auto connection = std::make_unique<app::Connection>(config);
     QSignalSpy opened(connection.get(), &app::Connection::opened);
     connection->open(test::passwordFromDsn());
     QVERIFY(test::waitForCount(opened, 1, 15000));
@@ -379,9 +386,9 @@ void TestConnection::aDroppedLinkIsAnnouncedRatherThanDiscovered() {
     killer->open(test::passwordFromDsn());
     QVERIFY(test::waitForCount(killerOpened, 1, 15000));
 
-    const QString sql =
-        QStringLiteral("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                       "WHERE datname = current_database() AND pid <> pg_backend_pid()");
+    const QString sql = QStringLiteral("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                                       "WHERE application_name = '%1'")
+                            .arg(name);
     core::QuerySourceSpan span;
     span.submittedText = sql;
     span.editorLengthUtf16 = static_cast<int>(sql.size());

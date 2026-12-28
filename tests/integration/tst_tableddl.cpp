@@ -339,7 +339,7 @@ SELECT string_agg(concat_ws(' | ', a.attname,
     // NOT NULL is compared through attnotnull above: PostgreSQL 17 and later
     // also list it here, and which of the two says it is not the question.
     facts.append(readBack(QStringLiteral(R"SQL(
-SELECT string_agg(con.contype || ' ' || con.conname || ' ' ||
+SELECT string_agg(con.contype::text || ' ' || con.conname || ' ' ||
                   pg_catalog.pg_get_constraintdef(con.oid), E'\n'
                   ORDER BY con.contype, con.conname)
   FROM pg_catalog.pg_constraint con
@@ -393,7 +393,10 @@ void TestTableDdl::theScriptRebuildsTheSameTable() {
     QVERIFY(createFixture(*m_connection));
     const QString regclass = QStringLiteral("ddl_test.\"Order Items\"");
     const QStringList before = snapshot(regclass);
-    QVERIFY(!before.first().isEmpty());
+    // Every part, or a query that fails compares nothing with nothing.
+    for (const QString& part : before) {
+        QVERIFY(!part.isEmpty());
+    }
 
     const core::sql::DdlScript script = ddlFor(kTable);
     QVERIFY2(script.isUsable(), qPrintable(script.problem));
