@@ -16,6 +16,7 @@ add_library(bazashi_core STATIC
     sql/Completion.cpp
     sql/ExplainPlan.cpp
     sql/Formatter.cpp
+    sql/PsqlScan.cpp
     sql/Redact.cpp
     sql/ResultTitle.cpp
     sql/RowWindow.cpp

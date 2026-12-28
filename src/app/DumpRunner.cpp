@@ -7,6 +7,10 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QThread>
+
+#include "app/ScriptRun.h"
+#include "core/sql/PsqlScan.h"
 
 namespace bazashi::app {
 namespace {
@@ -36,6 +40,7 @@ DumpRunner::DumpRunner(QObject* parent)
     : QObject(parent) {}
 
 DumpRunner::~DumpRunner() {
+    stopScan();
     if (m_process != nullptr && m_process->state() != QProcess::NotRunning) {
         m_process->kill();
         m_process->waitForFinished(2000);
@@ -146,11 +151,28 @@ void DumpRunner::clearPasswordFile() {
     m_passwordFile = nullptr;
 }
 
+void DumpRunner::stopScan() {
+    if (m_scan == nullptr) {
+        return;
+    }
+    // It polls the flag between reads, so this waits for one read at most.
+    m_scanCancelled->store(true);
+    m_scan->wait();
+    m_scan.reset();
+}
+
 bool DumpRunner::isRunning() const {
+    if (m_scan != nullptr) {
+        return true;
+    }
     return m_process != nullptr && m_process->state() != QProcess::NotRunning;
 }
 
 void DumpRunner::cancel() {
+    if (m_scan != nullptr) {
+        m_scanCancelled->store(true);
+        return;
+    }
     if (isRunning()) {
         m_process->terminate();
     }
@@ -243,6 +265,16 @@ bool DumpRunner::restore(const DumpRequest& request, const QString& path) {
         emit failed(tr("%1 does not exist.").arg(path));
         return false;
     }
+    // A pipe or a device can say one thing to the check below and another to
+    // the tool that reads it next.
+    if (!QFileInfo(path).isFile()) {
+        emit failed(tr("%1 is not a regular file.").arg(path));
+        return false;
+    }
+    if (isRunning()) {
+        emit failed(tr("Another dump is already running on this connection."));
+        return false;
+    }
 
     // Chosen from the file, not from a radio button the user has to get right:
     // feeding an archive to psql produces pages of parse errors that read like
@@ -257,7 +289,45 @@ bool DumpRunner::restore(const DumpRequest& request, const QString& path) {
         return start(
             QStringLiteral("pg_restore"), archiveArgumentsFor(request, path), request, path);
     }
-    return start(QStringLiteral("psql"), scriptArgumentsFor(request, path), request, path);
+    restoreScript(request, path);
+    return true;
+}
+
+void DumpRunner::restoreScript(const DumpRequest& request, const QString& path) {
+    emit progress(tr("Checking the file for psql commands…"));
+
+    // Off this thread: a dump can be many gigabytes, and all of it is read.
+    const ScriptFileStamp stamp = ScriptFileStamp::of(path);
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    auto result = std::make_shared<core::sql::PsqlScan>();
+    m_scanCancelled = cancelled;
+    m_scan.reset(QThread::create([path, cancelled, result] {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            result->readError = file.errorString();
+            return;
+        }
+        *result = core::sql::scanForPsqlCommands(file, cancelled.get());
+    }));
+    connect(m_scan.get(), &QThread::finished, this, [this, request, path, stamp, result] {
+        m_scan->wait();
+        // Not deleted from inside its own signal.
+        m_scan.release()->deleteLater();
+
+        if (result->cancelled) {
+            emit failed(tr("Cancelled before anything was sent."));
+        } else if (!result->readError.isEmpty()) {
+            emit failed(tr("%1 could not be read: %2").arg(path, result->readError));
+        } else if (result->refusal) {
+            emit failed(core::sql::refusalError(*result->refusal).toDisplayString());
+        } else if (!(ScriptFileStamp::of(path) == stamp)) {
+            emit failed(tr("The file changed while it was being checked. Restore it again."));
+        } else {
+            static_cast<void>(
+                start(QStringLiteral("psql"), scriptArgumentsFor(request, path), request, path));
+        }
+    });
+    m_scan->start();
 }
 
 QStringList DumpRunner::archiveArgumentsFor(const DumpRequest& request, const QString& path) {

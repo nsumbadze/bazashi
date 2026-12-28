@@ -55,6 +55,10 @@ bazashi_add_test(NAME tst_scriptsplitter LABEL unit
     SOURCES tst_scriptsplitter.cpp
     LIBS bazashi_core)
 
+bazashi_add_test(NAME tst_psqlscan LABEL unit
+    SOURCES tst_psqlscan.cpp
+    LIBS bazashi_core)
+
 bazashi_add_test(NAME tst_scriptlog LABEL unit
     SOURCES tst_scriptlog.cpp
     LIBS bazashi_core)
