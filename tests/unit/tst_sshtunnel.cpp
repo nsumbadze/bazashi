@@ -40,6 +40,7 @@ class TestSshTunnel : public QObject {
 
 private slots:
     void theForwardBindsLoopbackOnlyAndTargetsTheDatabase();
+    void theDestinationCannotBeReadAsAnOption();
     void hostKeyCheckingIsNeverDisabled();
     void sshIsNeverAllowedToPrompt();
     void noSecretIsEverOnTheCommandLine();
@@ -63,6 +64,30 @@ void TestSshTunnel::theForwardBindsLoopbackOnlyAndTargetsTheDatabase() {
     // No remote command and no shell: the process exists to hold a forward.
     QVERIFY(arguments.contains(QStringLiteral("-N")));
     QVERIFY(arguments.contains(QStringLiteral("-T")));
+}
+
+void TestSshTunnel::theDestinationCannotBeReadAsAnOption() {
+    const QStringList arguments = app::SshTunnel::argumentsFor(tunnelled(), 1234);
+    QCOMPARE(arguments.last(), QStringLiteral("deploy@jump.example"));
+    QCOMPARE(arguments.at(arguments.size() - 2), QStringLiteral("--"));
+
+    db::ConnectionConfig host = tunnelled();
+    host.sshHost = QStringLiteral("-oProxyCommand=true");
+    host.sshUser.clear();
+    db::ConnectionConfig user = tunnelled();
+    user.sshUser = QStringLiteral("-oProxyCommand=true");
+    for (const db::ConnectionConfig& config : {host, user}) {
+        QVERIFY(!config.isValid());
+        // Refused before ssh is started, not by the session afterwards.
+        app::SshTunnel tunnel;
+        QVERIFY(!tunnel.open(config, 500));
+        QCOMPARE(tunnel.error(), config.validationError());
+
+        // Left alone when the tunnel is off: the fields are not used.
+        db::ConnectionConfig off = config;
+        off.sshEnabled = false;
+        QVERIFY(off.isValid());
+    }
 }
 
 void TestSshTunnel::hostKeyCheckingIsNeverDisabled() {

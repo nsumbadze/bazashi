@@ -139,6 +139,16 @@ QString ConnectionConfig::validationError() const {
     if (user.trimmed().isEmpty()) {
         return QStringLiteral("A user name is required.");
     }
+    if (sshEnabled) {
+        // ssh reads a word starting with a dash as an option, and it has
+        // options that run a program. No host or user name starts with one.
+        if (sshHost.startsWith(QLatin1Char('-'))) {
+            return QStringLiteral("The SSH host cannot start with \"-\".");
+        }
+        if (sshUser.startsWith(QLatin1Char('-'))) {
+            return QStringLiteral("The SSH user cannot start with \"-\".");
+        }
+    }
     if (connectTimeout <= std::chrono::milliseconds::zero()) {
         return QStringLiteral("The connect timeout must be positive.");
     }

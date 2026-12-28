@@ -72,6 +72,8 @@ QStringList SshTunnel::argumentsFor(const db::ConnectionConfig& config, quint16 
         arguments.append(QStringLiteral("IdentitiesOnly=yes"));
     }
 
+    // Everything after this is the destination, whatever it looks like.
+    arguments.append(QStringLiteral("--"));
     arguments.append(config.sshUser.isEmpty()
                          ? config.sshHost
                          : QStringLiteral("%1@%2").arg(config.sshUser, config.sshHost));
@@ -92,6 +94,11 @@ bool SshTunnel::open(const db::ConnectionConfig& config, int timeoutMs) {
 
     if (config.sshHost.isEmpty()) {
         m_error = QObject::tr("No SSH host was given.");
+        return false;
+    }
+    // The session checks this too, but only once there is a tunnel to use.
+    if (const QString invalid = config.validationError(); !invalid.isEmpty()) {
+        m_error = invalid;
         return false;
     }
 
