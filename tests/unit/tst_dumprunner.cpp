@@ -10,12 +10,15 @@
 
 #include <QFile>
 #include <QRegularExpression>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
 
 #include "app/DumpRunner.h"
 #include "support/TestSupport.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace bazashi;
@@ -36,6 +39,38 @@ app::DumpRequest requestWith(const QString& password) {
     return request;
 }
 
+/// A `psql` that only records that it was started, first on the PATH.
+class StandInPsql {
+public:
+    StandInPsql()
+        : m_path(qgetenv("PATH")) {
+        QFile script(m_dir.filePath(QStringLiteral("psql")));
+        if (script.open(QIODevice::WriteOnly)) {
+            script.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/started\"\n");
+            script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                  QFileDevice::ExeOwner);
+        }
+        qputenv("PATH", m_dir.path().toUtf8() + ':' + m_path);
+    }
+    ~StandInPsql() { qputenv("PATH", m_path); }
+    StandInPsql(const StandInPsql&) = delete;
+    StandInPsql& operator=(const StandInPsql&) = delete;
+
+    [[nodiscard]] bool wasStarted() const {
+        return QFile::exists(m_dir.filePath(QStringLiteral("started")));
+    }
+    [[nodiscard]] QString write(const QByteArray& sql) const {
+        const QString path = m_dir.filePath(QStringLiteral("dump.sql"));
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(sql) == sql.size() ? path : QString();
+    }
+    [[nodiscard]] QString path(const QString& name) const { return m_dir.filePath(name); }
+
+private:
+    QTemporaryDir m_dir;
+    QByteArray m_path;
+};
+
 } // namespace
 
 class TestDumpRunner : public QObject {
@@ -44,6 +79,11 @@ class TestDumpRunner : public QObject {
 private slots:
     void theCommandLineNeverCarriesThePassword();
     void theCommandLineCarriesWhereItConnects();
+    void everyToolConnectsOnTheSessionsTerms();
+    void aRestoreIgnoresThePsqlStartupFile();
+    void aScriptWithPsqlCommandsNeverReachesPsql();
+    void anOrdinaryScriptDoes();
+    void aPipeIsNotRestored();
     void formatAndContentsBecomeFlags();
     void namedTablesBecomeTableFlags();
     void thePasswordFileIsReadableByItsOwnerOnly();
@@ -66,11 +106,92 @@ void TestDumpRunner::theCommandLineNeverCarriesThePassword() {
 
 void TestDumpRunner::theCommandLineCarriesWhereItConnects() {
     const QStringList arguments = app::DumpRunner::argumentsFor(requestWith(QString()));
-    QVERIFY(arguments.contains(QStringLiteral("--host=db.internal")));
-    QVERIFY(arguments.contains(QStringLiteral("--port=5433")));
-    QVERIFY(arguments.contains(QStringLiteral("--username=reader")));
-    QVERIFY(arguments.contains(QStringLiteral("--dbname=orders")));
+    const QString conninfo = arguments.filter(QStringLiteral("--dbname=")).value(0);
+    QVERIFY2(conninfo.contains(QStringLiteral("host='db.internal'")), qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("port='5433'")), qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("user='reader'")), qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("dbname='orders'")), qPrintable(conninfo));
     QVERIFY(arguments.contains(QStringLiteral("--file=/tmp/orders.sql")));
+}
+
+void TestDumpRunner::everyToolConnectsOnTheSessionsTerms() {
+    app::DumpRequest request = requestWith(QStringLiteral("hunter2-not-in-argv"));
+    request.connection.sslMode = db::SslMode::VerifyFull;
+    request.connection.readOnly = true;
+    const QString path = QStringLiteral("/tmp/orders.sql");
+
+    for (const QStringList& arguments : {app::DumpRunner::argumentsFor(request),
+                                         app::DumpRunner::archiveArgumentsFor(request, path),
+                                         app::DumpRunner::scriptArgumentsFor(request, path)}) {
+        const QString joined = arguments.join(QLatin1Char('\n'));
+        const QStringList targets = arguments.filter(QStringLiteral("--dbname="));
+        QCOMPARE(targets.size(), 1);
+        // Left out, libpq would use `prefer`: TLS if the server feels like it.
+        QVERIFY2(targets.first().contains(QStringLiteral("sslmode='verify-full'")),
+                 qPrintable(joined));
+        QVERIFY2(targets.first().contains(QStringLiteral("default_transaction_read_only=on")),
+                 qPrintable(joined));
+        // A second source for any of these could disagree with the first.
+        QVERIFY2(arguments.filter(QStringLiteral("--host")).isEmpty(), qPrintable(joined));
+        QVERIFY2(!joined.contains(request.password), qPrintable(joined));
+    }
+}
+
+void TestDumpRunner::aRestoreIgnoresThePsqlStartupFile() {
+    const QStringList arguments = app::DumpRunner::scriptArgumentsFor(
+        requestWith(QString()), QStringLiteral("/tmp/orders.sql"));
+    QVERIFY(arguments.contains(QStringLiteral("--no-psqlrc")));
+    QVERIFY(arguments.contains(QStringLiteral("--set=ON_ERROR_STOP=1")));
+}
+
+void TestDumpRunner::aScriptWithPsqlCommandsNeverReachesPsql() {
+    const StandInPsql psql;
+    const QString path = psql.write("SELECT 1;\n\\! touch owned\n");
+    QVERIFY(!path.isEmpty());
+
+    app::DumpRunner runner;
+    QSignalSpy failed(&runner, &app::DumpRunner::failed);
+    QSignalSpy finished(&runner, &app::DumpRunner::finished);
+    QVERIFY(runner.restore(requestWith(QString()), path));
+    QVERIFY(runner.isRunning());
+    QVERIFY(test::waitForCount(failed, 1));
+
+    const QString message = failed.at(0).at(0).toString();
+    QVERIFY2(message.contains(QStringLiteral("\\!")), qPrintable(message));
+    QVERIFY2(message.contains(QStringLiteral("Line 2")), qPrintable(message));
+    QVERIFY(!runner.isRunning());
+    QCOMPARE(finished.count(), 0);
+    QVERIFY(!psql.wasStarted());
+}
+
+void TestDumpRunner::anOrdinaryScriptDoes() {
+    // The other half: a check that refused everything would pass the test
+    // above. This is the shape of what pg_dump writes today.
+    const StandInPsql psql;
+    const QString path = psql.write("\\restrict abc123\n\nCOPY t (a) FROM stdin;\n\\N\n\\.\n\n"
+                                    "\\unrestrict abc123\n");
+    QVERIFY(!path.isEmpty());
+
+    app::DumpRunner runner;
+    QSignalSpy failed(&runner, &app::DumpRunner::failed);
+    QSignalSpy finished(&runner, &app::DumpRunner::finished);
+    QVERIFY(runner.restore(requestWith(QString()), path));
+    QVERIFY(test::waitForCount(finished, 1));
+    QCOMPARE(failed.count(), 0);
+    QVERIFY(psql.wasStarted());
+}
+
+void TestDumpRunner::aPipeIsNotRestored() {
+    // A pipe gives the check one answer and psql another.
+    const StandInPsql psql;
+    const QString path = psql.path(QStringLiteral("pipe"));
+    QCOMPARE(::mkfifo(path.toUtf8().constData(), 0600), 0);
+
+    app::DumpRunner runner;
+    QSignalSpy failed(&runner, &app::DumpRunner::failed);
+    QVERIFY(!runner.restore(requestWith(QString()), path));
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(!psql.wasStarted());
 }
 
 void TestDumpRunner::formatAndContentsBecomeFlags() {

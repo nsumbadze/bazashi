@@ -49,6 +49,7 @@ private slots:
     void connectDeadlineFiresOnAPoolThread();
     void concurrentCatalogQueriesQueueRatherThanCollide();
     void boundParametersReachTheServerAsValues();
+    void aTextFilterWorksWithoutStandardConformingStrings();
     void aDroppedLinkIsAnnouncedRatherThanDiscovered();
     void resultColumnsAreDescribedFromTheCatalog();
 
@@ -329,12 +330,47 @@ void TestConnection::boundParametersReachTheServerAsValues() {
     QVERIFY(!finished.at(1).at(1).value<db::CommandSummary>().error.isError());
 }
 
+void TestConnection::aTextFilterWorksWithoutStandardConformingStrings() {
+    // With it off, a backslash before the closing quote of a literal is an
+    // escape, and `ESCAPE '\\'` never ends.
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    const quint64 off =
+        connection->executeBound(QStringLiteral("SET standard_conforming_strings = off"), {});
+    db::TableQuery query;
+    query.schema = QStringLiteral("app");
+    query.relation = QStringLiteral("customer");
+    db::ColumnFilter filter;
+    filter.column = QStringLiteral("id");
+    filter.op = db::FilterOperator::Contains;
+    filter.value = QStringLiteral("1_%!\\'");
+    query.filters.append(filter);
+    const quint64 page = connection->browsePage(query);
+    for (const quint64 id : {off, page}) {
+        const int at = test::waitForResult(finished, id);
+        QVERIFY(at >= 0);
+        const auto summary = finished.at(at).at(1).value<db::CommandSummary>();
+        QVERIFY2(!summary.error.isError(), qPrintable(summary.error.toDisplayString()));
+    }
+}
+
 void TestConnection::aDroppedLinkIsAnnouncedRatherThanDiscovered() {
     // A session that has been torn down still looks usable to anything holding
     // a pointer to it. Before this, the connection kept reporting itself open
     // until the *next* statement failed -- so the sidebar said online, every
     // command stayed enabled, and the user found out by trying something.
-    auto connection = std::make_unique<app::Connection>(test::configFromDsn());
+    //
+    // Named, so that only this test's sessions are killed: the test programs
+    // run in parallel against one server.
+    const QString name =
+        QStringLiteral("bazashi_dropped_link_%1").arg(QCoreApplication::applicationPid());
+    db::ConnectionConfig config = test::configFromDsn();
+    config.extraParameters.insert(QStringLiteral("application_name"), name);
+    auto connection = std::make_unique<app::Connection>(config);
     QSignalSpy opened(connection.get(), &app::Connection::opened);
     connection->open(test::passwordFromDsn());
     QVERIFY(test::waitForCount(opened, 1, 15000));
@@ -350,9 +386,9 @@ void TestConnection::aDroppedLinkIsAnnouncedRatherThanDiscovered() {
     killer->open(test::passwordFromDsn());
     QVERIFY(test::waitForCount(killerOpened, 1, 15000));
 
-    const QString sql =
-        QStringLiteral("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                       "WHERE datname = current_database() AND pid <> pg_backend_pid()");
+    const QString sql = QStringLiteral("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                                       "WHERE application_name = '%1'")
+                            .arg(name);
     core::QuerySourceSpan span;
     span.submittedText = sql;
     span.editorLengthUtf16 = static_cast<int>(sql.size());

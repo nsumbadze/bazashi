@@ -55,6 +55,9 @@ Connection::~Connection() {
 
 db::pg::PgSession* Connection::createSession(QThread* thread, bool isQuerySession) {
     auto* session = new db::pg::PgSession(nullptr, DbIoPool::shared().resultMemoryBudget());
+    if (!isQuerySession) {
+        session->restrictToCatalog();
+    }
     if (thread != nullptr) {
         session->moveToThread(thread);
     }
@@ -336,6 +339,10 @@ quint64 Connection::executeMetadata(const QString& sql) {
     m_metadataQueue.push_back(Pending{.request = std::move(request), .queuedAtNs = nowNs()});
     pumpMetadataQueue();
     return executionId;
+}
+
+quint64 Connection::executeMetadata(const db::BoundStatement& statement) {
+    return executeMetadataBound(statement.sql, statement.parameters);
 }
 
 quint64 Connection::executeMetadataBound(const QString& sql,

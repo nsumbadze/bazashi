@@ -127,6 +127,10 @@ private:
 /// rectangle the user picked.
 ///
 /// `qualifiedTable` empty means tab-separated text; supplied means INSERT statements.
+///
+/// Tab-separated cells go through db::guardFormula, and a tab or line break
+/// inside one is written `\t`, `\n` or `\r` so that it stays one cell. A single
+/// cell without its header is not a table and is copied exactly.
 [[nodiscard]] QString copySelection(const ResultTableModel& model,
                                     const QModelIndexList& selected,
                                     const QString& qualifiedTable,

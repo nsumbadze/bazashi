@@ -69,14 +69,19 @@ HistoryDialog::HistoryDialog(app::WorkspaceStore& workspace,
         }
     });
     connect(clear, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this,
-                                  tr("Clear history?"),
-                                  tr("Every recorded statement is deleted. There is no undo."),
-                                  QMessageBox::Yes | QMessageBox::No,
-                                  QMessageBox::No) != QMessageBox::Yes) {
+        if (askPlain(this,
+                     tr("Clear history?"),
+                     tr("Every recorded statement is deleted. There is no undo."),
+                     QMessageBox::Yes | QMessageBox::No,
+                     QMessageBox::No) != QMessageBox::Yes) {
             return;
         }
-        static_cast<void>(m_workspace.clearHistory());
+        if (!m_workspace.clearHistory()) {
+            warnPlain(
+                this,
+                tr("History not fully cleared"),
+                tr("Some of it may still be on disk: %1.").arg(m_workspace.clearHistoryError()));
+        }
         rebuild();
     });
     connect(m_list, &QTreeWidget::currentItemChanged, this, [use](QTreeWidgetItem* item) {

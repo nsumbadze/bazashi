@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <QFile>
 #include <QTest>
 
 #include <functional>
@@ -52,10 +53,16 @@ class TestConnectionConfig : public QObject {
     Q_OBJECT
 
 private slots:
+    void theDocumentedTlsDefaultIsTheOneInTheCode();
     void validationRejectsIncompleteConfigurations();
+    void aDatabaseNameCannotBeAConnectionString();
+    void theConninfoCarriesTheSessionsTermsAndNoPassword();
+    void aConninfoValueCannotIntroduceAKeyword();
     void displayTargetContainsNoCredential();
     void arraysAreNullTerminatedForLibpq();
     void coreParametersAreCarried();
+    void thePasswordIsNeverOfferedInCleartext();
+    void anUnreadableSslModeFailsClosed();
     void clientEncodingIsAlwaysUtf8();
     void readOnlyIsAppliedAtConnectTime();
     void readOnlyIsAbsentForWritableConnections();
@@ -98,6 +105,48 @@ void TestConnectionConfig::validationRejectsIncompleteConfigurations() {
     QVERIFY(!noTimeout.isValid());
 }
 
+void TestConnectionConfig::aDatabaseNameCannotBeAConnectionString() {
+    for (const QString& name : {QStringLiteral("host=elsewhere"),
+                                QStringLiteral("orders sslmode=disable"),
+                                QStringLiteral("postgresql://elsewhere/orders")}) {
+        ConnectionConfig config = validConfig();
+        config.database = name;
+        QVERIFY2(!config.isValid(), qPrintable(name));
+    }
+
+    ConnectionConfig odd = validConfig();
+    odd.database = QStringLiteral("o'brien: 2024/q1");
+    QVERIFY2(odd.isValid(), qPrintable(odd.validationError()));
+}
+
+void TestConnectionConfig::theConninfoCarriesTheSessionsTermsAndNoPassword() {
+    ConnectionConfig config = validConfig();
+    config.sslMode = SslMode::VerifyFull;
+    config.readOnly = true;
+
+    // Compared against the arrays rather than a fixed list: a keyword added
+    // for sessions has to reach the client tools too.
+    const QString conninfo = ConnectionParameters::conninfo(config);
+    const ConnectionParameters session = ConnectionParameters::build(config, QString());
+    for (const QString& keyword : session.keywordList()) {
+        const QString expected =
+            QStringLiteral("%1='%2'").arg(keyword, valueFor(session, keyword.toUtf8().constData()));
+        QVERIFY2(conninfo.contains(expected), qPrintable(conninfo));
+    }
+    QVERIFY2(!conninfo.contains(QStringLiteral("password=")), qPrintable(conninfo));
+}
+
+void TestConnectionConfig::aConninfoValueCannotIntroduceAKeyword() {
+    ConnectionConfig config = validConfig();
+    config.user = QStringLiteral("x' sslmode='disable");
+    config.database = QStringLiteral("back\\slash");
+
+    const QString conninfo = ConnectionParameters::conninfo(config);
+    QVERIFY2(conninfo.contains(QStringLiteral("user='x\\' sslmode=\\'disable'")),
+             qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("dbname='back\\\\slash'")), qPrintable(conninfo));
+}
+
 void TestConnectionConfig::displayTargetContainsNoCredential() {
     QCOMPARE(validConfig().displayTarget(), QStringLiteral("bazashi@127.0.0.1:5432/bazashi_test"));
 }
@@ -132,6 +181,33 @@ void TestConnectionConfig::coreParametersAreCarried() {
     QCOMPARE(valueFor(parameters, "dbname"), QStringLiteral("bazashi_test"));
     QCOMPARE(valueFor(parameters, "user"), QStringLiteral("bazashi"));
     QCOMPARE(valueFor(parameters, "sslmode"), QStringLiteral("verify-full"));
+}
+
+void TestConnectionConfig::thePasswordIsNeverOfferedInCleartext() {
+    const ConnectionParameters parameters = ConnectionParameters::build(validConfig(), QString());
+    if (Capabilities::forCompiledLibpq().requireAuth) {
+        QCOMPARE(valueFor(parameters, "require_auth"), QStringLiteral("!password"));
+    } else {
+        // An option libpq does not know fails the connection outright.
+        QVERIFY(!hasKeyword(parameters, "require_auth"));
+    }
+    QVERIFY(!isTuningParameter(QStringLiteral("require_auth")));
+}
+
+void TestConnectionConfig::anUnreadableSslModeFailsClosed() {
+    for (const SslMode mode : {SslMode::Disable,
+                               SslMode::Allow,
+                               SslMode::Prefer,
+                               SslMode::Require,
+                               SslMode::VerifyCa,
+                               SslMode::VerifyFull}) {
+        QCOMPARE(sslModeFromString(QString::fromLatin1(toLibpqValue(mode))), mode);
+    }
+    // A corrupt row, or a mode written by a later version.
+    for (const QString& unknown :
+         {QString(), QStringLiteral("verify"), QStringLiteral("verify-full ")}) {
+        QCOMPARE(sslModeFromString(unknown), SslMode::Require);
+    }
 }
 
 void TestConnectionConfig::clientEncodingIsAlwaysUtf8() {
@@ -387,6 +463,22 @@ void TestConnectionConfig::loopbackIsRecognisedInEveryFormItComesIn() {
                                   QStringLiteral("localhost.evil.example")}) {
         QVERIFY2(!isLocalHost(remote), qPrintable(remote));
     }
+}
+
+void TestConnectionConfig::theDocumentedTlsDefaultIsTheOneInTheCode() {
+    // ADR-0004 said `prefer` long after the code stopped, and somebody deciding
+    // whether to trust the default reads the document.
+    QFile adr(QStringLiteral(BAZASHI_SOURCE_DIR "/docs/adr/0004-secrets-secret-service.md"));
+    QVERIFY(adr.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(adr.readAll()).simplified();
+    const auto nameFor = [](const char* host) {
+        return QString::fromUtf8(toLibpqValue(defaultSslModeFor(QString::fromLatin1(host))));
+    };
+    const QString sentence =
+        QStringLiteral("starts at `%1` for a server elsewhere and at `%2` on this machine")
+            .arg(nameFor("db.example.com"), nameFor("127.0.0.1"));
+    QVERIFY2(text.contains(sentence), qPrintable(sentence));
+    QVERIFY(!text.contains(QStringLiteral("the default is libpq's")));
 }
 
 QTEST_GUILESS_MAIN(TestConnectionConfig)

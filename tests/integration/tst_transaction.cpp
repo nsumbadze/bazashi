@@ -52,6 +52,9 @@ private slots:
     void twoTabsShareOneTransactionBecauseTheyShareOneSession();
     void aReadOnlyConnectionCannotBeTalkedIntoAWritableTransaction();
     void aReadOnlyConnectionStillReAssertsItsGucOnceIdleAgain();
+    void oneStatementCannotLeaveTheReadOnlyTransaction_data();
+    void oneStatementCannotLeaveTheReadOnlyTransaction();
+    void aSettingOutlivesTheReadOnlyWrapper();
 
 private:
     std::unique_ptr<app::Connection> open(bool readOnly = false);
@@ -339,6 +342,73 @@ void TestTransaction::aReadOnlyConnectionStillReAssertsItsGucOnceIdleAgain() {
         run(*connection, QStringLiteral("INSERT INTO %1 VALUES (1)").arg(table()));
     QVERIFY2(write.error.isError(), "read-only was lost after a transaction ended");
     QVERIFY2(write.error.sqlState() == QStringLiteral("25006"), qPrintable(write.error.sqlState()));
+}
+
+void TestTransaction::oneStatementCannotLeaveTheReadOnlyTransaction_data() {
+    // Everything here is a single statement, so nothing between statements
+    // can catch it. The first ends the transaction it started in and makes the
+    // next one writable; the others try the one they are in.
+    QTest::addColumn<QString>("body");
+    QTest::newRow("commit first") << QStringLiteral(
+        "COMMIT; SET TRANSACTION READ WRITE; INSERT INTO %1 VALUES (1); COMMIT;");
+    QTest::newRow("rollback first") << QStringLiteral(
+        "ROLLBACK; SET TRANSACTION READ WRITE; INSERT INTO %1 VALUES (1); COMMIT;");
+    QTest::newRow("change the default first") << QStringLiteral(
+        "SET default_transaction_read_only = off; COMMIT; INSERT INTO %1 VALUES (1); COMMIT;");
+    QTest::newRow("no commit") << QStringLiteral(
+        "SET TRANSACTION READ WRITE; INSERT INTO %1 VALUES (1);");
+    QTest::newRow("set_config") << QStringLiteral(
+        "PERFORM set_config('transaction_read_only', 'off', false); INSERT INTO %1 VALUES (1);");
+}
+
+void TestTransaction::oneStatementCannotLeaveTheReadOnlyTransaction() {
+    QFETCH(const QString, body);
+    const QString block = QStringLiteral("BEGIN %1 END").arg(body.arg(table()));
+    const QString procedure = table() + QStringLiteral("_escape");
+    auto writer = open();
+    QVERIFY(writer);
+    QVERIFY(!run(*writer, QStringLiteral("CREATE TABLE %1 (n int)").arg(table())).error.isError());
+    QVERIFY(!run(*writer,
+                 QStringLiteral("CREATE PROCEDURE %1() LANGUAGE plpgsql AS $body$ %2 $body$")
+                     .arg(procedure, block))
+                 .error.isError());
+
+    auto connection = open(true);
+    QVERIFY(connection);
+    for (const QString& sql : {QStringLiteral("DO $body$ %1 $body$").arg(block),
+                               QStringLiteral("CALL %1()").arg(procedure)}) {
+        const db::CommandSummary escaped = run(*connection, sql);
+        QVERIFY2(escaped.error.isError(), qPrintable(sql));
+        QCOMPARE(connection->transactionState(), db::TransactionState::Idle);
+    }
+
+    QString count;
+    QObject::connect(
+        writer.get(),
+        &app::Connection::rowsChunk,
+        this,
+        [&count](quint64, const db::ResultChunkPtr& chunk) { count = chunk->value(0, 0).text; });
+    QVERIFY(!run(*writer, QStringLiteral("SELECT count(*) FROM %1").arg(table())).error.isError());
+    QCOMPARE(count, QStringLiteral("0"));
+    QVERIFY(!run(*writer, QStringLiteral("DROP PROCEDURE %1").arg(procedure)).error.isError());
+}
+
+void TestTransaction::aSettingOutlivesTheReadOnlyWrapper() {
+    // The wrapper commits. Rolling back would be just as safe and would undo
+    // every SET the user typed.
+    auto connection = open(true);
+    QVERIFY(connection);
+    QVERIFY(!run(*connection, QStringLiteral("SET application_name = 'kept'")).error.isError());
+
+    QString value;
+    QObject::connect(
+        connection.get(),
+        &app::Connection::rowsChunk,
+        this,
+        [&value](quint64, const db::ResultChunkPtr& chunk) { value = chunk->value(0, 0).text; });
+    const db::CommandSummary shown = run(*connection, QStringLiteral("SHOW application_name"));
+    QVERIFY(!shown.error.isError());
+    QCOMPARE(value, QStringLiteral("kept"));
 }
 
 BAZASHI_INTEGRATION_MAIN(TestTransaction)

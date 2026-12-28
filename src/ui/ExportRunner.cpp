@@ -28,6 +28,17 @@ bool writeModel(db::ResultExporter& exporter, const ResultTableModel& model) {
     return exporter.end();
 }
 
+/// A value as one cell of tab-separated text. The separators inside it are
+/// written as Pretty writes them: a tab would move the rest of the value into
+/// the next cell, and a line break would start a row with it.
+QString tsvCell(const QString& value) {
+    QString cell = db::guardFormula(value);
+    cell.replace(QLatin1Char('\t'), QLatin1String("\\t"));
+    cell.replace(QLatin1Char('\n'), QLatin1String("\\n"));
+    cell.replace(QLatin1Char('\r'), QLatin1String("\\r"));
+    return cell;
+}
+
 } // namespace
 
 QString copySelection(const ResultTableModel& model,
@@ -62,7 +73,14 @@ QString copySelection(const ResultTableModel& model,
 
     QStringList lines;
     if (qualifiedTable.isEmpty() && includeHeader) {
-        lines.append(names.join(QLatin1Char('\t')));
+        QStringList headers;
+        for (const QString& name : names) {
+            headers.append(tsvCell(name));
+        }
+        lines.append(headers.join(QLatin1Char('\t')));
+    }
+    if (!qualifiedTable.isEmpty()) {
+        lines.append(QLatin1String(db::kSqlExportPreamble));
     }
 
     int currentRow = -1;
@@ -111,7 +129,15 @@ QString copySelection(const ResultTableModel& model,
                 cells.append(QString());
                 ++nextColumn;
             }
-            cells.append(isNull ? QString() : text);
+            if (isNull) {
+                cells.append(QString());
+            } else if (ordered.size() > 1 || includeHeader) {
+                cells.append(tsvCell(text));
+            } else {
+                // One cell on its own is a value, not a table: "Copy value"
+                // hands over what is in it, line breaks and all.
+                cells.append(text);
+            }
             ++nextColumn;
             continue;
         }
@@ -121,7 +147,7 @@ QString copySelection(const ResultTableModel& model,
         }
         QString escaped = text;
         // Doubled, not backslash-escaped: with standard_conforming_strings on,
-        // a backslash is an ordinary character.
+        // as the first line sets it, a backslash is an ordinary character.
         escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
         cells.append(QLatin1Char('\'') + escaped + QLatin1Char('\''));
     }

@@ -63,10 +63,6 @@ bool isTerminal(ExecStatusType status) {
     }
 }
 
-bool isCopy(ExecStatusType status) {
-    return status == PGRES_COPY_IN || status == PGRES_COPY_OUT || status == PGRES_COPY_BOTH;
-}
-
 void markTransactionEnded(PgScriptState& run) {
     run.transactionEnded = true;
     run.stopSending = true;
@@ -538,7 +534,7 @@ void PgSession::scriptOnResult(PgResultPtr result) {
         return;
     }
 
-    if (isCopy(status)) {
+    if (isCopyStatus(status)) {
         // COPY ... FROM STDIN needs the data psql would have read from the
         // lines after it, and a pipeline cannot carry the COPY sub-protocol
         // anyway. Closing the connection is the clean way out of the middle

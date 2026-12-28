@@ -84,10 +84,12 @@ if(BAZASHI_WITH_LIBSECRET)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1)
     if(NOT LIBSECRET_FOUND)
-        message(WARNING
-            "libsecret-1 not found; building without Secret Service support. "
-            "Passwords will be prompted per session and never written to disk.")
-        set(BAZASHI_WITH_LIBSECRET OFF)
+        # Not a warning: a package built on a machine without the headers would
+        # look the same as any other and never remember a password.
+        message(FATAL_ERROR
+            "libsecret-1 not found, and BAZASHI_WITH_LIBSECRET is ON. Install its "
+            "development package, or configure with -DBAZASHI_WITH_LIBSECRET=OFF to "
+            "build without a keyring: passwords are then asked for in every session.")
     endif()
 endif()
 
@@ -101,6 +103,7 @@ if(BAZASHI_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+include(Hardening)
 
 if(BAZASHI_FORCE_LEGACY_CANCEL OR NOT LIBPQ_HAS_ASYNC_CANCEL)
     set(_bazashi_cancel_path "blocking PQcancel (pre-17 fallback)")

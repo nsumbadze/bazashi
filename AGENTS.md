@@ -86,6 +86,9 @@ If you need to reach across a boundary, the design is wrong — fix the design.
   `SET TRANSACTION READ ONLY` after every statement that leaves a transaction open —
   `BEGIN READ WRITE` and a later `SET TRANSACTION READ WRITE` both defeat the GUC alone.
   Never weaken either without a test that tries both routes and demands `25006`.
+  Outside a transaction each statement also runs inside `BEGIN READ ONLY … COMMIT`, since
+  one `DO` or `CALL` can commit and start a writable transaction by itself. Whether the
+  user's statement was a `BEGIN` comes from the command tag, not from the text.
 * **Transaction state comes from `PQtransactionStatus()`, never from the SQL.** Parsing
   for `COMMIT` would be wrong about `DO` blocks, about errors that abort a transaction,
   and about anything the splitter failed to parse.

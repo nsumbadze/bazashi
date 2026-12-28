@@ -33,6 +33,26 @@ constexpr const char* kReassertReadOnly = "SET default_transaction_read_only = o
 /// ADR-0008, and costs the same one extra round trip.
 constexpr const char* kEnforceTransactionReadOnly = "SET TRANSACTION READ ONLY";
 
+/// Around every statement a read-only connection runs outside a transaction.
+/// See docs/adr/0008.
+constexpr const char* kOpenReadOnly = "BEGIN READ ONLY";
+/// A cancel that arrives late can hit the statement that ends the wrapper, and
+/// then that has to be sent again.
+constexpr int kMaxCloseAttempts = 3;
+
+/// What a statement refused only because of the wrapper needs to be told. The
+/// server's own words describe a transaction block the user never opened.
+core::Error explainWrapper(core::Error error) {
+    const QString state = error.sqlState();
+    if (state != QLatin1String("25001") && state != QLatin1String("2D000")) {
+        return error;
+    }
+    return std::move(error).withNextAction(QStringLiteral(
+        "This connection is read-only, so every statement runs inside a read-only transaction. "
+        "Statements that need to run outside one, or that end it themselves, need a connection "
+        "with read-only turned off."));
+}
+
 /// libpq declares these as taking a non-const PGresult* even though neither
 /// modifies it. The casts are confined here rather than sprinkled at each call.
 const char* commandStatus(const PGresult* result) {
@@ -44,6 +64,9 @@ const char* commandTuples(const PGresult* result) {
 }
 
 constexpr const char* kShowMaxIdentifierLength = "SHOW max_identifier_length";
+/// pg_temp is named so that it comes last: left out, PostgreSQL searches it
+/// first, and anyone can create objects there.
+constexpr const char* kCatalogSearchPath = "SET search_path = pg_catalog, pg_temp";
 constexpr const char* kSetSessionReadOnly = "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY";
 
 } // namespace
@@ -322,6 +345,7 @@ void PgSession::beginInitialize() {
 
     m_capabilities.serverVersionNum = PQserverVersion(m_conn.get());
     m_capabilities.libpqVersionNum = PQlibVersion();
+    m_capabilities.encryption = PQsslInUse(m_conn.get()) != 0 ? Encryption::Tls : Encryption::None;
 
     m_job = Job::Setup;
     m_setupSteps.clear();
@@ -342,6 +366,11 @@ void PgSession::beginInitialize() {
                 }
             }
         }});
+
+    if (m_catalogOnly) {
+        m_setupSteps.push_back(
+            SetupStep{.sql = QByteArray(kCatalogSearchPath), .onResult = nullptr});
+    }
 
     if (m_config.readOnly) {
         // Belt and braces with the connect-time `options` parameter. Neither is
@@ -383,7 +412,7 @@ void PgSession::startStatement(const QByteArray& sql) {
     }
 
     if (PQsendQuery(m_conn.get(), sql.constData()) == 0) {
-        failOpen(errorFromConnection(m_conn.get(), QStringLiteral("while sending a statement")));
+        failPump(errorFromConnection(m_conn.get(), QStringLiteral("while sending a statement")));
         return;
     }
 
@@ -404,14 +433,14 @@ void PgSession::continueFlush() {
     // whatever the server has already sent before flushing again; skipping it
     // can deadlock with both ends waiting to write.
     if (PQconsumeInput(m_conn.get()) == 0) {
-        failOpen(
+        failPump(
             errorFromConnection(m_conn.get(), QStringLiteral("while reading from the server")));
         return;
     }
 
     const int flushResult = PQflush(m_conn.get());
     if (flushResult < 0) {
-        failOpen(errorFromConnection(m_conn.get(), QStringLiteral("while sending a statement")));
+        failPump(errorFromConnection(m_conn.get(), QStringLiteral("while sending a statement")));
         return;
     }
     if (flushResult == 1) {
@@ -426,6 +455,15 @@ void PgSession::continueFlush() {
         setState(State::ReadingResults);
     }
     readResults();
+}
+
+void PgSession::failPump(core::Error error) {
+    if (m_job == Job::Execute && m_execution) {
+        failExecution(std::move(error),
+                      m_execution->rowsDelivered > 0 ? ResultState::Partial : ResultState::Failed);
+        return;
+    }
+    failOpen(std::move(error));
 }
 
 void PgSession::readResults() {
@@ -455,16 +493,10 @@ void PgSession::readResults() {
     if (PQconsumeInput(m_conn.get()) == 0) {
         const core::Error error =
             errorFromConnection(m_conn.get(), QStringLiteral("while reading from the server"));
-        if (m_job == Job::Execute) {
-            // Rows already delivered are kept: losing a connection halfway
-            // through does not make the rows the user already waited for less
-            // real. See docs/adr/0006.
-            failExecution(error,
-                          m_execution && m_execution->rowsDelivered > 0 ? ResultState::Partial
-                                                                        : ResultState::Failed);
-        } else {
-            failOpen(error);
-        }
+        // Rows already delivered are kept: losing a connection halfway
+        // through does not make the rows the user already waited for less
+        // real. See docs/adr/0006.
+        failPump(error);
         return;
     }
 
@@ -483,6 +515,18 @@ void PgSession::readResults() {
         }
 
         const ExecStatusType status = PQresultStatus(result.get());
+        if (isCopyStatus(status)) {
+            // A COPY to or from STDIN typed into a console, or a server that
+            // says so unasked. There is no draining this one to null, and an
+            // undrained connection cannot be used, so it is closed.
+            failPump(core::Error(core::ErrorKind::Protocol,
+                                 QStringLiteral("COPY to or from the client cannot run as a "
+                                                "statement, so the connection was closed."))
+                         .withNextAction(QStringLiteral(
+                             "Reconnect, then use Import or Export, or COPY with a server-side "
+                             "file. An open transaction was rolled back.")));
+            return;
+        }
         if (m_job == Job::Execute && isExecutionResultStatus(status)) {
             handleTuplesResult(std::move(result));
             convertPendingRows();
@@ -523,6 +567,9 @@ void PgSession::onStatementResult(const PGresult* result) {
         // A statement that produced no rows: INSERT, UPDATE, DELETE, DDL. Here
         // the server's tag and row count are exact, so they are used verbatim.
         Execution& execution = *m_execution;
+        if (execution.phase != ExecPhase::UserStatement) {
+            return; // our own SET or BEGIN, which is not what the user ran
+        }
 
         const char* tag = commandStatus(result);
         if (tag != nullptr && *tag != '\0') {
@@ -575,54 +622,7 @@ void PgSession::onStatementComplete() {
             return;
         }
 
-        switch (m_execution->phase) {
-        case ExecPhase::ReassertReadOnly:
-            if (m_execution->error.isError()) {
-                failExecution(m_execution->error, ResultState::Failed);
-                return;
-            }
-            beginExecutePhase(ExecPhase::UserStatement);
-            return;
-
-        case ExecPhase::UserStatement: {
-            m_transactionState = readTransactionState();
-
-            // A read-only connection re-asserts the transaction's read-only
-            // mode after every statement that leaves one open, so the statement
-            // *after* a `SET TRANSACTION READ WRITE` finds a read-only
-            // transaction again. Skipped for a failed transaction, where the
-            // server rejects everything but ROLLBACK anyway.
-            if (m_config.readOnly && m_transactionState == TransactionState::Active) {
-                beginExecutePhase(ExecPhase::EnforceTransactionReadOnly);
-                return;
-            }
-            finishExecution();
-            return;
-        }
-
-        case ExecPhase::EnforceTransactionReadOnly:
-            m_transactionState = readTransactionState();
-            if (m_execution->error.isError()) {
-                // Nothing has been written -- a statement that would write
-                // comes after this one -- but the user has to be told, because
-                // the guarantee they asked for is the one thing this connection
-                // must never drop silently.
-                m_execution->error =
-                    core::Error(core::ErrorKind::Server,
-                                QStringLiteral("This connection is read-only, but its open "
-                                               "transaction could not be kept read-only: %1")
-                                    .arg(m_execution->error.message()))
-                        .withNextAction(QStringLiteral(
-                            "Roll the transaction back before running anything else."));
-            } else {
-                m_execution->error = std::move(m_execution->userStatementError);
-            }
-            finishExecution();
-            return;
-
-        case ExecPhase::None:
-            break;
-        }
+        onExecutePhaseComplete(*m_execution);
         return;
     }
 
@@ -641,6 +641,120 @@ void PgSession::onStatementComplete() {
     if (m_state == State::FlushingQuery || m_state == State::ReadingResults) {
         setState(State::Idle);
     }
+}
+
+void PgSession::onExecutePhaseComplete(Execution& execution) {
+    switch (execution.phase) {
+    case ExecPhase::ReassertReadOnly:
+    case ExecPhase::OpenReadOnly: {
+        if (execution.phase == ExecPhase::OpenReadOnly) {
+            execution.wrapped = isInTransaction(readTransactionState());
+        }
+        if (!execution.error.isError() && execution.cancelRequested) {
+            // The cancel landed on one of our statements. The user meant
+            // theirs, which has not been sent and now will not be.
+            execution.error =
+                core::Error(core::ErrorKind::Cancelled, QStringLiteral("The query was cancelled."));
+        }
+        if (execution.error.isError()) {
+            if (execution.wrapped) {
+                beginExecutePhase(ExecPhase::CloseReadOnly);
+                return;
+            }
+            failExecution(execution.error,
+                          execution.error.kind() == core::ErrorKind::Cancelled
+                              ? ResultState::Cancelled
+                              : ResultState::Failed);
+            return;
+        }
+        beginExecutePhase(execution.phase == ExecPhase::ReassertReadOnly
+                              ? ExecPhase::OpenReadOnly
+                              : ExecPhase::UserStatement);
+        return;
+    }
+
+    case ExecPhase::UserStatement:
+        onUserStatementComplete(execution);
+        return;
+
+    case ExecPhase::CloseReadOnly:
+        onCloseReadOnlyComplete(execution);
+        return;
+
+    case ExecPhase::EnforceTransactionReadOnly:
+        m_transactionState = readTransactionState();
+        if (execution.error.isError()) {
+            // Nothing has been written -- a statement that would write
+            // comes after this one -- but the user has to be told, because
+            // the guarantee they asked for is the one thing this connection
+            // must never drop silently.
+            execution.error =
+                core::Error(core::ErrorKind::Server,
+                            QStringLiteral("This connection is read-only, but its open "
+                                           "transaction could not be kept read-only: %1")
+                                .arg(execution.error.message()))
+                    .withNextAction(
+                        QStringLiteral("Roll the transaction back before running anything else."));
+        } else {
+            execution.error = std::move(execution.userStatementError);
+        }
+        finishExecution();
+        return;
+
+    case ExecPhase::None:
+        return;
+    }
+}
+
+void PgSession::onUserStatementComplete(Execution& execution) {
+    m_transactionState = readTransactionState();
+
+    if (execution.wrapped && isInTransaction(m_transactionState)) {
+        execution.error = explainWrapper(std::move(execution.error));
+        // The server's tag, not the text: only a BEGIN is answered with one of
+        // these. Then the open transaction is what the user asked for, with
+        // any mode they gave it, and it stays open.
+        const bool begun = execution.commandTag == QLatin1String("BEGIN") ||
+                           execution.commandTag == QLatin1String("START TRANSACTION");
+        if (execution.error.isError() || !begun) {
+            beginExecutePhase(ExecPhase::CloseReadOnly);
+            return;
+        }
+    }
+
+    // A read-only connection re-asserts the transaction's read-only
+    // mode after every statement that leaves one open, so the statement
+    // *after* a `SET TRANSACTION READ WRITE` finds a read-only
+    // transaction again. Skipped for a failed transaction, where the
+    // server rejects everything but ROLLBACK anyway.
+    if (m_config.readOnly && m_transactionState == TransactionState::Active) {
+        beginExecutePhase(ExecPhase::EnforceTransactionReadOnly);
+        return;
+    }
+    finishExecution();
+}
+
+void PgSession::onCloseReadOnlyComplete(Execution& execution) {
+    m_transactionState = readTransactionState();
+    if (!execution.userStatementError.isError()) {
+        execution.userStatementError = std::move(execution.error);
+    }
+    execution.error = {};
+
+    if (isInTransaction(m_transactionState)) {
+        if (execution.closeAttempts < kMaxCloseAttempts) {
+            beginExecutePhase(ExecPhase::CloseReadOnly);
+            return;
+        }
+        // Left open, it would pass for a transaction of the user's own.
+        failPump(core::Error(core::ErrorKind::Connection,
+                             QStringLiteral("The read-only transaction around the statement could "
+                                            "not be ended, so the connection was closed."))
+                     .withNextAction(QStringLiteral("Reconnect and run it again.")));
+        return;
+    }
+    execution.error = std::move(execution.userStatementError);
+    finishExecution();
 }
 
 // --- executing one statement -----------------------------------------------
@@ -685,14 +799,23 @@ void PgSession::execute(bazashi::db::ExecuteRequest request) {
     // otherwise persist into everything that followed. One extra round trip is
     // the documented price. See docs/adr/0008.
     //
+    // Then the statement runs inside BEGIN READ ONLY ... COMMIT. The GUC alone
+    // only decides how each *new* transaction starts, and a DO block or a
+    // procedure may commit and start several.
+    //
     // Skipped inside an open transaction: a plain SET there is undone by a
     // ROLLBACK, so it would be theatre, and the transaction's own read-only
     // mode -- fixed when it opened, and not upgradable afterwards -- is what
     // actually governs. The GUC is re-asserted again the moment the session
     // returns to idle.
     const bool inTransaction = isInTransaction(m_execution->transactionBefore);
-    beginExecutePhase(m_config.readOnly && !inTransaction ? ExecPhase::ReassertReadOnly
-                                                          : ExecPhase::UserStatement);
+    // The metadata session runs only this application's own queries, one
+    // SELECT each, so for it the GUC is enough and three round trips are not
+    // worth paying.
+    const bool ownQueries = m_catalogOnly;
+    beginExecutePhase(m_config.readOnly && !inTransaction && !ownQueries
+                          ? ExecPhase::ReassertReadOnly
+                          : ExecPhase::UserStatement);
 }
 
 TransactionState PgSession::readTransactionState() const {
@@ -725,6 +848,22 @@ void PgSession::beginExecutePhase(ExecPhase phase) {
     case ExecPhase::ReassertReadOnly:
         startStatement(QByteArray(kReassertReadOnly));
         return;
+    case ExecPhase::OpenReadOnly:
+        startStatement(QByteArray(kOpenReadOnly));
+        return;
+    case ExecPhase::CloseReadOnly: {
+        if (m_execution->closeAttempts++ == 0) {
+            m_execution->userStatementError = std::move(m_execution->error);
+            m_execution->error = {};
+        }
+        // COMMIT rather than ROLLBACK when all went well: nothing was written,
+        // but a SET is undone by a rollback.
+        const bool commit = m_execution->closeAttempts == 1 &&
+                            !m_execution->userStatementError.isError() &&
+                            readTransactionState() == TransactionState::Active;
+        startStatement(QByteArray(commit ? "COMMIT" : "ROLLBACK"));
+        return;
+    }
     case ExecPhase::EnforceTransactionReadOnly:
         m_execution->userStatementError = std::move(m_execution->error);
         m_execution->error = {};
@@ -955,7 +1094,10 @@ void PgSession::failExecution(core::Error error, ResultState state) {
 
     // A connection-level failure means the session is unusable; a server error
     // does not. Only the former tears anything down.
-    const bool connectionLost = m_execution->error.kind() == core::ErrorKind::Connection;
+    // Neither does one that has lost the protocol: what the next statement
+    // would read is the rest of this one.
+    const bool connectionLost = m_execution->error.kind() == core::ErrorKind::Connection ||
+                                m_execution->error.kind() == core::ErrorKind::Protocol;
 
     CommandSummary summary;
     summary.state = state;
@@ -1003,8 +1145,8 @@ void PgSession::cancel(quint64 executionId) {
     if (!m_execution.has_value() || m_execution->request.executionId != executionId) {
         return;
     }
-    if (m_execution->cancelRequested) {
-        return;
+    if (m_execution->cancelRequested || m_execution->phase == ExecPhase::CloseReadOnly) {
+        return; // the statement is over; only our own COMMIT is left
     }
     if (m_state != State::FlushingQuery && m_state != State::ReadingResults) {
         return;

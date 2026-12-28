@@ -24,8 +24,10 @@
 #include "ui/ExportDialog.h"
 #include "ui/ExportRunner.h"
 #include "ui/ImportDialog.h"
+#include "ui/PlainText.h"
 #include "ui/QueryTab.h"
 #include "ui/ResultTableModel.h"
+#include "ui/SafetyPrompt.h"
 #include "ui/ScriptTab.h"
 #include "ui/StructureDialog.h"
 #include "ui/TableTab.h"
@@ -205,12 +207,12 @@ void DataActions::exportResult() {
     }
     const bool copy = dialog.action() == ExportDialog::Action::Copy;
     if (guard.isNull()) {
-        QMessageBox::warning(&m_parent,
-                             copy ? tr("Copy failed") : tr("Export failed"),
-                             copy ? tr("The result is no longer there: a newer one replaced it "
-                                       "while the dialog was open. Nothing was copied.")
-                                  : tr("The result is no longer there: a newer one replaced it "
-                                       "while the dialog was open. Nothing was written."));
+        warnPlain(&m_parent,
+                  copy ? tr("Copy failed") : tr("Export failed"),
+                  copy ? tr("The result is no longer there: a newer one replaced it "
+                            "while the dialog was open. Nothing was copied.")
+                       : tr("The result is no longer there: a newer one replaced it "
+                            "while the dialog was open. Nothing was written."));
         return;
     }
 
@@ -219,7 +221,7 @@ void DataActions::exportResult() {
     if (copy) {
         const TextExport copied = exportResultToText(*model, dialog.options());
         if (!copied.ok) {
-            QMessageBox::warning(
+            warnPlain(
                 &m_parent, tr("Copy failed"), tr("Nothing was copied.\n\n%1").arg(copied.error));
             return;
         }
@@ -237,9 +239,9 @@ void DataActions::exportResult() {
 
     const ExportOutcome outcome = ui::exportResult(*model, path, dialog.options());
     if (!outcome.ok) {
-        QMessageBox::warning(&m_parent,
-                             tr("Export failed"),
-                             tr("%1 was not written.\n\n%2").arg(path, outcome.error));
+        warnPlain(&m_parent,
+                  tr("Export failed"),
+                  tr("%1 was not written.\n\n%2").arg(path, outcome.error));
         return;
     }
     m_statusBar.showMessage(
@@ -278,9 +280,9 @@ void DataActions::exportAllResults() {
         return;
     }
     if (!QFileInfo(folder).isDir()) {
-        QMessageBox::warning(&m_parent,
-                             tr("Export failed"),
-                             tr("%1 is not a folder. Nothing was written.").arg(folder));
+        warnPlain(&m_parent,
+                  tr("Export failed"),
+                  tr("%1 is not a folder. Nothing was written.").arg(folder));
         return;
     }
 
@@ -309,11 +311,11 @@ void DataActions::exportAllResults() {
                       .arg(QLocale().toString(names.size()), folder)
                 : tr("%1 of the %2 files already exist in %3 and would be replaced.")
                       .arg(QLocale().toString(existing), QLocale().toString(names.size()), folder);
-        if (QMessageBox::question(&m_parent,
-                                  tr("Replace files?"),
-                                  text,
-                                  QMessageBox::Yes | QMessageBox::No,
-                                  QMessageBox::No) != QMessageBox::Yes) {
+        if (askPlain(&m_parent,
+                     tr("Replace files?"),
+                     text,
+                     QMessageBox::Yes | QMessageBox::No,
+                     QMessageBox::No) != QMessageBox::Yes) {
             return;
         }
     }
@@ -323,10 +325,10 @@ void DataActions::exportAllResults() {
     if (guard.isNull() || models.isEmpty() ||
         std::ranges::any_of(
             models, [](const QPointer<ResultTableModel>& model) { return model.isNull(); })) {
-        QMessageBox::warning(&m_parent,
-                             tr("Export failed"),
-                             tr("The results changed while you were choosing. Nothing was "
-                                "written."));
+        warnPlain(&m_parent,
+                  tr("Export failed"),
+                  tr("The results changed while you were choosing. Nothing was "
+                     "written."));
         return;
     }
 
@@ -348,7 +350,7 @@ void DataActions::exportAllResults() {
                 done = tr("%1 files were written before it, to %2.")
                            .arg(QLocale().toString(written), folder);
             }
-            QMessageBox::warning(
+            warnPlain(
                 &m_parent,
                 tr("Export stopped"),
                 tr("The result from line %1 (statement %2) was not written to %3.\n\n%4\n\n%5")
@@ -379,10 +381,10 @@ void DataActions::copyAllResults(QWidget& front, const db::ExportOptions& option
     if (results.isEmpty() || std::ranges::any_of(results, [](const ScriptTab::KeptResult& result) {
             return result.model == nullptr;
         })) {
-        QMessageBox::warning(&m_parent,
-                             tr("Copy failed"),
-                             tr("The results changed while you were choosing. Nothing was "
-                                "copied."));
+        warnPlain(&m_parent,
+                  tr("Copy failed"),
+                  tr("The results changed while you were choosing. Nothing was "
+                     "copied."));
         return;
     }
     const QStringList names = scriptResultNames(sourcePathOf(&front), results);
@@ -400,13 +402,13 @@ void DataActions::copyAllResults(QWidget& front, const db::ExportOptions& option
         if (!copied.ok) {
             // All or nothing: half the results on the clipboard looks like all
             // of them once it is pasted.
-            QMessageBox::warning(&m_parent,
-                                 tr("Copy failed"),
-                                 tr("The result from line %1 (statement %2) could not be "
-                                    "copied.\n\n%3\n\nNothing was copied.")
-                                     .arg(QLocale().toString(result.line),
-                                          QLocale().toString(result.ordinal),
-                                          copied.error));
+            warnPlain(&m_parent,
+                      tr("Copy failed"),
+                      tr("The result from line %1 (statement %2) could not be "
+                         "copied.\n\n%3\n\nNothing was copied.")
+                          .arg(QLocale().toString(result.line),
+                               QLocale().toString(result.ordinal),
+                               copied.error));
             return;
         }
         rows += copied.rows;
@@ -460,7 +462,7 @@ void DataActions::exportWholeTable(TableTab& tab,
     });
     connect(streaming, &StreamingExport::failed, this, [this, path](const QString& message) {
         m_statusBar.clearMessage();
-        QMessageBox::warning(
+        warnPlain(
             &m_parent, tr("Export failed"), tr("%1 was not written.\n\n%2").arg(path, message));
     });
 
@@ -477,9 +479,17 @@ void DataActions::importInto(app::Connection& connection, const db::TableQuery& 
         return;
     }
 
+    // Built for the prompt only: Connection writes the real one, with the
+    // columns that were mapped.
+    const QString copy = QStringLiteral("COPY %1 FROM STDIN")
+                             .arg(app::Connection::quotedTableName(target.schema, target.relation));
+    if (!confirmStatements(&m_parent, connection.config(), {copy})) {
+        return;
+    }
+
     std::shared_ptr<db::ImportSource> source = dialog.buildSource();
     if (source == nullptr) {
-        QMessageBox::warning(
+        warnPlain(
             &m_parent, tr("Import failed"), tr("%1 could not be opened.").arg(dialog.filePath()));
         return;
     }
@@ -520,11 +530,11 @@ void DataActions::importInto(app::Connection& connection, const db::TableQuery& 
         [this, finish](const core::Error& error) {
             finish();
             m_statusBar.clearMessage();
-            QMessageBox::warning(&m_parent,
-                                 tr("Nothing was imported"),
-                                 error.nextAction().isEmpty()
-                                     ? error.message()
-                                     : tr("%1\n\n%2").arg(error.message(), error.nextAction()));
+            warnPlain(&m_parent,
+                      tr("Nothing was imported"),
+                      error.nextAction().isEmpty()
+                          ? error.message()
+                          : tr("%1\n\n%2").arg(error.message(), error.nextAction()));
         },
         Qt::SingleShotConnection);
 
@@ -594,28 +604,51 @@ void DataActions::copyDdl(app::Connection& connection, const db::TableQuery& tar
     m_statusBar.showMessage(tr("Reading the definition of %1.%2\u2026").arg(schema, relation));
 }
 
+std::optional<db::ConnectionConfig> DataActions::toolTarget(const app::Connection& connection) {
+    if (std::optional<db::ConnectionConfig> target = connection.sessionTarget()) {
+        return target;
+    }
+    if (connection.config().sshEnabled) {
+        return std::nullopt;
+    }
+    return connection.config();
+}
+
 void DataActions::dump(app::Connection& connection) {
-    DumpDialog dialog(
-        connection.config(), passwordFor(connection), DumpDialog::Mode::Dump, &m_parent);
+    const std::optional<db::ConnectionConfig> target = toolTarget(connection);
+    if (!target) {
+        m_statusBar.showMessage(
+            tr("Open the connection first: a dump goes through its SSH tunnel."), 8000);
+        return;
+    }
+    DumpDialog dialog(*target, passwordFor(connection), DumpDialog::Mode::Dump, &m_parent);
     static_cast<void>(runDialog(dialog));
 }
 
 void DataActions::restore(app::Connection& connection) {
+    if (!toolTarget(connection)) {
+        m_statusBar.showMessage(
+            tr("Open the connection first: a restore goes through its SSH tunnel."), 8000);
+        return;
+    }
     // Restoring writes over every table in the database, so it asks once and
     // names it: the database is the thing people get wrong when two
     // connections differ only by that.
-    if (QMessageBox::question(
-            &m_parent,
-            tr("Restore into %1?").arg(connection.config().database),
-            tr("A restore writes over the objects in %1 on %2.\n\nThere is no undo.")
-                .arg(connection.config().database, connection.config().displayTarget()),
-            QMessageBox::Yes | QMessageBox::No,
-            QMessageBox::No) != QMessageBox::Yes) {
+    if (askPlain(&m_parent,
+                 tr("Restore into %1?").arg(connection.config().database),
+                 tr("A restore writes over the objects in %1 on %2.\n\nThere is no undo.")
+                     .arg(connection.config().database, connection.config().displayTarget()),
+                 QMessageBox::Yes | QMessageBox::No,
+                 QMessageBox::No) != QMessageBox::Yes) {
         return;
     }
 
-    DumpDialog dialog(
-        connection.config(), passwordFor(connection), DumpDialog::Mode::Restore, &m_parent);
+    // Asked again after the question: the connection can close while it is up.
+    const std::optional<db::ConnectionConfig> target = toolTarget(connection);
+    if (!target) {
+        return;
+    }
+    DumpDialog dialog(*target, passwordFor(connection), DumpDialog::Mode::Restore, &m_parent);
     static_cast<void>(runDialog(dialog));
 }
 

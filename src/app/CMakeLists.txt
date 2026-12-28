@@ -11,6 +11,7 @@ add_library(bazashi_app STATIC
     DbIoPool.cpp
     DumpRunner.cpp
     LibsecretStore.cpp
+    ProcessHardening.cpp
     SafetyPolicy.cpp
     SchemaCatalog.cpp
     BlockerProbe.cpp

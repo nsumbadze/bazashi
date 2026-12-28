@@ -8,7 +8,8 @@ sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-wayland postgresql-l
 ```
 
 Everything else is vendored or part of the toolchain. Qt 6 Widgets, `libpq`, `sqlite3` and
-`libsecret` are the only external runtime dependencies, and `libsecret` is optional.
+`libsecret` are the only external runtime dependencies, and `libsecret` is optional:
+without it, configure with `-DBAZASHI_WITH_LIBSECRET=OFF`.
 `qt6-wayland` supplies the native Wayland platform plugin used on Hyprland.
 
 `libsecret` needs a running Secret Service to be useful. On Omarchy, `gnome-keyring-daemon`

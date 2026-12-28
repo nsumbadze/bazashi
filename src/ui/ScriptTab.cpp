@@ -99,11 +99,11 @@ ScriptTab::ScriptTab(app::Connection* connection,
       m_path(std::move(path)),
       m_passwords(std::move(passwords)) {
     m_confirm = [this](const QString& text) {
-        return QMessageBox::question(this,
-                                     tr("Commit to production?"),
-                                     text,
-                                     QMessageBox::Yes | QMessageBox::No,
-                                     QMessageBox::No) == QMessageBox::Yes;
+        return askPlain(this,
+                        tr("Commit to production?"),
+                        text,
+                        QMessageBox::Yes | QMessageBox::No,
+                        QMessageBox::No) == QMessageBox::Yes;
     };
 
     m_file = new QLabel(QFileInfo(m_path).fileName(), this);
@@ -804,7 +804,7 @@ void ScriptTab::saveLog() {
     }
     QString error;
     if (!saveLogTo(chosen, &error)) {
-        QMessageBox::warning(this, tr("Save run log"), tr("The log was not saved: %1").arg(error));
+        warnPlain(this, tr("Save run log"), tr("The log was not saved: %1").arg(error));
     }
 }
 

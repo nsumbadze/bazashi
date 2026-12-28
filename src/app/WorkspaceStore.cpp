@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 #include <sqlite3.h>
@@ -276,7 +277,10 @@ bool WorkspaceStore::configure(QString* error) {
     return sqlite::exec(m_database.get(), QStringLiteral("PRAGMA journal_mode = WAL;"), error) &&
            sqlite::exec(m_database.get(), QStringLiteral("PRAGMA foreign_keys = ON;"), error) &&
            sqlite::exec(m_database.get(), QStringLiteral("PRAGMA busy_timeout = 5000;"), error) &&
-           sqlite::exec(m_database.get(), QStringLiteral("PRAGMA synchronous = NORMAL;"), error);
+           sqlite::exec(m_database.get(), QStringLiteral("PRAGMA synchronous = NORMAL;"), error) &&
+           // A deleted row is otherwise only marked free, and its text stays in
+           // the file until something happens to reuse the page.
+           sqlite::exec(m_database.get(), QStringLiteral("PRAGMA secure_delete = ON;"), error);
 }
 
 int WorkspaceStore::schemaVersion() const {
@@ -636,8 +640,39 @@ bool WorkspaceStore::clearHistory() {
     // Named plainly because it is a promise: the product says history can be
     // cleared, and redaction is admitted to be incomplete, so this has to
     // actually remove it rather than mark it hidden.
-    QString error;
-    return sqlite::exec(m_database.get(), QStringLiteral("DELETE FROM history;"), &error);
+    //
+    // From everywhere it is, in this order: the rows, the free pages an older
+    // build left behind, the write-ahead log that still holds both, and the
+    // copies taken before a migration.
+    if (!sqlite::exec(m_database.get(), QStringLiteral("DELETE FROM history;"), &m_clearError) ||
+        !sqlite::exec(m_database.get(), QStringLiteral("VACUUM;"), &m_clearError)) {
+        return false;
+    }
+    sqlite::Statement checkpoint(m_database.get(),
+                                 QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE);"));
+    // Its first column says whether another connection kept it from finishing.
+    if (!checkpoint.isValid() || !checkpoint.step() || checkpoint.columnInt(0) != 0) {
+        m_clearError = QStringLiteral("another bazashi window is using the workspace");
+        return false;
+    }
+    return removeMigrationBackups();
+}
+
+bool WorkspaceStore::removeMigrationBackups() {
+    const QFileInfo workspace(m_path);
+    static const QRegularExpression kBackup(QStringLiteral("\\.bak-v[0-9]+\\z"));
+    bool removed = true;
+    for (const QFileInfo& file :
+         workspace.absoluteDir().entryInfoList(QDir::Files | QDir::Hidden)) {
+        const QString name = file.fileName();
+        if (name.startsWith(workspace.fileName()) &&
+            kBackup.match(name).capturedStart() == workspace.fileName().size() &&
+            !QFile::remove(file.absoluteFilePath())) {
+            m_clearError = QStringLiteral("%1 could not be deleted").arg(name);
+            removed = false;
+        }
+    }
+    return removed;
 }
 
 QList<db::ConnectionConfig> WorkspaceStore::connections() const {

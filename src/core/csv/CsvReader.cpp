@@ -10,9 +10,10 @@ constexpr int kBlockSize = 64 * 1024;
 
 } // namespace
 
-CsvReader::CsvReader(QIODevice& device, char delimiter)
+CsvReader::CsvReader(QIODevice& device, char delimiter, CsvLimits limits)
     : m_device(device),
       m_delimiter(delimiter),
+      m_limits(limits),
       m_decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless) {
     if (delimiter == '"' || delimiter == '\n' || delimiter == '\r' || delimiter == '\0' ||
         static_cast<unsigned char>(delimiter) > 0x7F) {
@@ -61,6 +62,24 @@ int CsvReader::nextByte() {
 
 void CsvReader::pushBack(int byte) {
     m_pushedBack = byte;
+}
+
+bool CsvReader::append(QByteArray& bytes, char byte) {
+    if (bytes.size() >= m_limits.fieldBytes) {
+        m_error = QStringLiteral("A value in the record on line %1 is larger than %2 bytes. A "
+                                 "quote that is never closed does this.")
+                      .arg(m_recordLine)
+                      .arg(m_limits.fieldBytes);
+        return false;
+    }
+    if (++m_recordBytes > m_limits.recordBytes) {
+        m_error = QStringLiteral("The record on line %1 is larger than %2 bytes.")
+                      .arg(m_recordLine)
+                      .arg(m_limits.recordBytes);
+        return false;
+    }
+    bytes.append(byte);
+    return true;
 }
 
 bool CsvReader::decode(const QByteArray& bytes, QString& out) {
@@ -125,7 +144,9 @@ bool CsvReader::readField(std::optional<QString>& field, Terminator& terminator)
             if (byte == '"') {
                 const int following = nextByte();
                 if (following == '"') {
-                    bytes.append('"');
+                    if (!append(bytes, '"')) {
+                        return false;
+                    }
                     continue;
                 }
                 pushBack(following);
@@ -136,7 +157,9 @@ bool CsvReader::readField(std::optional<QString>& field, Terminator& terminator)
                 // counter still moves, so a later error names the right line.
                 ++m_line;
             }
-            bytes.append(static_cast<char>(byte));
+            if (!append(bytes, static_cast<char>(byte))) {
+                return false;
+            }
         }
 
         QString text;
@@ -173,7 +196,9 @@ bool CsvReader::readField(std::optional<QString>& field, Terminator& terminator)
             }
             pushBack(following);
         }
-        bytes.append(static_cast<char>(byte));
+        if (!append(bytes, static_cast<char>(byte))) {
+            return false;
+        }
     }
 
     if (bytes.isEmpty()) {
@@ -195,6 +220,8 @@ bool CsvReader::next(CsvRow& row) {
 
     row.fields.clear();
     row.line = m_line;
+    m_recordLine = m_line;
+    m_recordBytes = 0;
 
     // A record with nothing in it at all is the end of the file, not a row of
     // one NULL: files end with a newline, and importing a phantom last row is
@@ -213,6 +240,12 @@ bool CsvReader::next(CsvRow& row) {
             return false;
         }
         row.fields.append(field);
+        m_recordBytes += static_cast<qint64>(sizeof(field));
+        if (m_recordBytes > m_limits.recordBytes) {
+            m_error = QStringLiteral("The record on line %1 has too many fields.").arg(row.line);
+            row.fields.clear();
+            return false;
+        }
         if (terminator != Terminator::Delimiter) {
             break;
         }

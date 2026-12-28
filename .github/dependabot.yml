@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+version: 2
+updates:
+  # Moves the commit an action is pinned to, and the version in its comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+  - package-ecosystem: docker
+    directory: /packaging/deb
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build"

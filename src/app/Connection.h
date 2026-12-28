@@ -113,6 +113,7 @@ public:
     /// Runs a catalog query on the metadata session, which never queues behind
     /// user statements.
     quint64 executeMetadata(const QString& sql);
+    quint64 executeMetadata(const db::BoundStatement& statement);
 
     /// A catalog-or-count query with bound parameters, on the metadata
     /// session. The browse view's row count runs here so it does not queue

@@ -124,7 +124,12 @@ public:
 
     bool recordHistory(const HistoryEntry& entry);
     [[nodiscard]] QList<HistoryEntry> history(int limit = 500) const;
-    bool clearHistory();
+    /// Every recorded statement, and every copy of one this application made:
+    /// free pages, the write-ahead log and the backups taken before a
+    /// migration. False when any of that is left, with the reason in
+    /// clearHistoryError().
+    [[nodiscard]] bool clearHistory();
+    [[nodiscard]] const QString& clearHistoryError() const noexcept { return m_clearError; }
     [[nodiscard]] bool removeConnection(const QString& id);
 
     // --- tabs --------------------------------------------------------------
@@ -161,12 +166,14 @@ public:
 private:
     [[nodiscard]] WorkspaceOpenResult openInternal(const QString& path);
     [[nodiscard]] bool applyMigrations(QString* error);
+    [[nodiscard]] bool removeMigrationBackups();
     [[nodiscard]] bool takeBackup(QString* backupPath, QString* error);
     [[nodiscard]] bool configure(QString* error);
 
     sqlite::DatabasePtr m_database;
     /// Artifacts created after the open-time pass that could not be secured.
     QStringList m_unsecuredArtifacts;
+    QString m_clearError;
     QString m_path;
 };
 

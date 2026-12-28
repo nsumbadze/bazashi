@@ -7,6 +7,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Nothing here writes to the repository. An action is somebody else's code, so
+# each one is pinned to a commit: a tag can be moved to another. Dependabot
+# proposes the updates. tst_workflow checks all of it.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -19,7 +25,9 @@ jobs:
     name: clang-format
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install clang-format 18
         run: sudo apt-get update && sudo apt-get install -y clang-format-18
       - name: Check formatting
@@ -64,14 +72,16 @@ jobs:
             cxx: clang++-17
             packages: clang-17
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake ccache qt6-base-dev \
             libpq-dev libsqlite3-dev libsecret-1-dev pkg-config ${{ matrix.packages }}
       - name: Cache the compiler's output
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
@@ -89,6 +99,44 @@ jobs:
         run: ctest --preset ci -L gui
         env:
           QT_QPA_PLATFORM: offscreen
+
+  # Memory errors and undefined behaviour, over the suites that need no server.
+  # A use after free can pass every other job and only crash for a user.
+  asan:
+    name: address and UB sanitizers
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_SLUG: asan
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_MAXSIZE: 500M
+      # The compiler is reinstalled from apt on every run; see the build job.
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake ccache qt6-base-dev \
+            libpq-dev libsqlite3-dev libsecret-1-dev pkg-config
+      - name: Cache the compiler's output
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
+          restore-keys: ccache-${{ env.CCACHE_SLUG }}-
+      - name: Configure
+        run: cmake --preset asan
+      - name: Build
+        run: cmake --build --preset asan
+      - name: Unit and GUI tests
+        run: ctest --preset asan -L "unit|gui"
+        env:
+          QT_QPA_PLATFORM: offscreen
+          # Without this UBSan prints what it found and carries on.
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
 
   # Two libpq clients against two PostgreSQL servers.
   #
@@ -135,7 +183,9 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install base dependencies
         run: |
@@ -144,7 +194,7 @@ jobs:
             libsqlite3-dev libsecret-1-dev pkg-config postgresql-client gdb
 
       - name: Cache the compiler's output
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
@@ -204,7 +254,7 @@ jobs:
 
       - name: Upload integration failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: integration-libpq${{ matrix.libpq }}-pg${{ matrix.server }}-diagnostics
           path: |
@@ -255,7 +305,9 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -263,7 +315,7 @@ jobs:
             libpq-dev libsqlite3-dev libsecret-1-dev pkg-config postgresql-client gdb
 
       - name: Cache the compiler's output
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ env.CCACHE_SLUG }}-${{ github.sha }}
@@ -294,7 +346,7 @@ jobs:
 
       - name: Upload integration failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: legacy-cancel-diagnostics
           path: |
@@ -335,7 +387,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Build the package (release preset, cpack -G DEB)
         id: build
@@ -470,7 +524,7 @@ jobs:
       # passed.
       - name: Upload the package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bazashi-deb-ubuntu${{ matrix.release }}
           path: |
@@ -489,7 +543,9 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install dependencies
         run: |
           sudo apt-get update

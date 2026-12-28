@@ -13,13 +13,18 @@
 #include "app/SecretStore.h"
 #include "app/WorkspaceStore.h"
 #include "ui/DialogRunner.h"
+#include "ui/PlainText.h"
 
 namespace bazashi::ui {
 
 ConnectionManager::ConnectionManager(app::WorkspaceStore& workspace, QWidget& parent)
     : QObject(&parent),
       m_workspace(workspace),
-      m_parent(parent) {}
+      m_parent(parent) {
+    app::SecretStore& secrets = app::SecretStore::shared();
+    connect(&secrets, &app::SecretStore::stored, this, &ConnectionManager::onSecretStored);
+    connect(&secrets, &app::SecretStore::cleared, this, &ConnectionManager::onSecretCleared);
+}
 
 ConnectionManager::~ConnectionManager() {
     // Connections own sessions on I/O threads; tear them down before the
@@ -49,38 +54,12 @@ app::Connection* ConnectionManager::addSaved(const db::ConnectionConfig& config)
 }
 
 void ConnectionManager::reopen(app::Connection* connection) {
-    const db::ConnectionConfig& config = connection->config();
-
-    if (config.passwordPolicy != db::PasswordPolicy::Forever) {
-        // Nothing to fetch: it is either in memory for this run, or the user
-        // asked to be prompted. Either way the keyring is not involved.
-        const QString remembered = app::SessionPasswords::shared().recall(config.id);
-        connection->open(remembered.isEmpty() ? askForPassword(config) : remembered);
-        return;
-    }
-
-    // The password is fetched asynchronously; the connection opens when it
-    // arrives. A synchronous keyring read here would block the whole interface
-    // on a locked keyring at startup, which is the worst possible moment.
-    app::SecretStore& secrets = app::SecretStore::shared();
-    const QString connectionId = config.id;
-
-    connect(
-        &secrets,
-        &app::SecretStore::looked,
-        connection,
-        [connection, connectionId](const QString& id, const app::SecretResult& result) {
-            if (id != connectionId) {
-                return;
-            }
-            // NotFound and Unavailable both mean "no saved password"; the
-            // server may still accept a .pgpass entry or peer authentication,
-            // so the attempt is made either way.
-            connection->open(result.isOk() ? result.value : QString());
-        },
-        Qt::SingleShotConnection);
-
-    secrets.lookup(connectionId);
+    // For a saved password the connection opens when the keyring answers. A
+    // synchronous read here would block the whole interface on a locked
+    // keyring at startup, which is the worst possible moment.
+    withPassword(connection->config(), connection, [connection](const QString& password) {
+        connection->open(password);
+    });
 }
 
 void ConnectionManager::forget(app::Connection* connection) {
@@ -96,11 +75,11 @@ void ConnectionManager::forget(app::Connection* connection) {
     std::erase(m_connections, connection);
 
     if (m_workspaceUsable && !m_workspace.removeConnection(config.id)) {
-        QMessageBox::warning(&m_parent,
-                             tr("Connection not removed"),
-                             tr("It is gone from this session, but could not be removed from "
-                                "the workspace: %1\n\nIt may come back on the next launch.")
-                                 .arg(m_workspace.lastError()));
+        warnPlain(&m_parent,
+                  tr("Connection not removed"),
+                  tr("It is gone from this session, but could not be removed from "
+                     "the workspace: %1\n\nIt may come back on the next launch.")
+                      .arg(m_workspace.lastError()));
     }
 
     // The keyring entry goes too. Leaving a password behind for a connection
@@ -117,6 +96,16 @@ QString ConnectionManager::rememberedPassword(const db::ConnectionConfig& config
 }
 
 void ConnectionManager::remember(const db::ConnectionConfig& config, const QString& password) {
+    // First, and whether or not there is a password to go with it: choosing a
+    // policy that does not keep one is a decision about the entry already in
+    // the keyring, and the field is usually left empty when making it.
+    if (config.passwordPolicy != db::PasswordPolicy::Forever) {
+        app::SecretStore::shared().clear(config.id);
+    }
+    if (config.passwordPolicy == db::PasswordPolicy::Never) {
+        app::SessionPasswords::shared().forget(config.id);
+    }
+
     // An empty password is not stored at all: there would be nothing to
     // remember, and an empty keyring entry would mask a .pgpass entry that
     // does work.
@@ -133,16 +122,61 @@ void ConnectionManager::remember(const db::ConnectionConfig& config, const QStri
             password);
         return;
     case db::PasswordPolicy::UntilRestart:
-        // Memory only. Anything already in the keyring for this connection is
-        // removed, because the user has just said not to keep it there.
         app::SessionPasswords::shared().remember(config.id, password);
-        app::SecretStore::shared().clear(config.id);
         return;
     case db::PasswordPolicy::Never:
-        app::SessionPasswords::shared().forget(config.id);
-        app::SecretStore::shared().clear(config.id);
         return;
     }
+}
+
+QString ConnectionManager::nameOf(const QString& connectionId) const {
+    const auto it = std::ranges::find_if(m_connections, [&](const app::Connection* connection) {
+        return connection->config().id == connectionId;
+    });
+    return it == m_connections.end() ? tr("a removed connection") : (*it)->config().name;
+}
+
+void ConnectionManager::onSecretStored(const QString& connectionId,
+                                       const app::SecretResult& result) {
+    if (result.isOk()) {
+        return;
+    }
+    report(tr("Password not saved"),
+           tr("The password for %1 was not saved in the system keyring, so it will be needed "
+              "again next time.")
+               .arg(nameOf(connectionId)),
+           result.message);
+}
+
+void ConnectionManager::onSecretCleared(const QString& connectionId,
+                                        const app::SecretResult& result) {
+    if (result.isOk() || result.status == app::SecretStatus::NotFound) {
+        return;
+    }
+    const QString text = tr("The saved password for %1 may still be in the system keyring: "
+                            "removing it failed.")
+                             .arg(nameOf(connectionId));
+    if (result.status == app::SecretStatus::Unavailable) {
+        // A desktop with no keyring running answers this way for every
+        // connection that keeps no password. Worth a line, not a dialog.
+        emit message(text);
+        return;
+    }
+    report(tr("Password not removed"),
+           text + QLatin1Char(' ') + tr("You can delete it with your keyring application."),
+           result.message);
+}
+
+void ConnectionManager::report(const QString& title, const QString& text, const QString& detail) {
+    // Not exec(): this answers something the user asked for a moment ago, and
+    // may arrive while they are doing something else.
+    auto* box = new QMessageBox(QMessageBox::Warning, title, text, QMessageBox::Ok, &m_parent);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    if (!detail.isEmpty()) {
+        box->setText(text + QStringLiteral("\n\n") + detail);
+    }
+    makePlain(*box);
+    box->open();
 }
 
 void ConnectionManager::withPassword(const db::ConnectionConfig& config,

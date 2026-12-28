@@ -157,7 +157,7 @@ void TestTableQuery::wildcardsBelongToTheValueNotTheUser() {
     QVERIFY(statement.sql.contains(QStringLiteral("ILIKE")));
     QVERIFY2(statement.sql.contains(QStringLiteral("ESCAPE")), qPrintable(statement.sql));
     // The user's % is escaped; only the two this added are wildcards.
-    QCOMPARE(parameterAt(statement, 0), QStringLiteral("%50\\%%"));
+    QCOMPARE(parameterAt(statement, 0), QStringLiteral("%50!%%"));
 
     // Underscore is a single-character wildcard and gets the same treatment;
     // it turns up in column values far more often than a percent sign does.
@@ -165,7 +165,10 @@ void TestTableQuery::wildcardsBelongToTheValueNotTheUser() {
     underscore.filters.append(ColumnFilter{.column = QStringLiteral("email"),
                                            .op = FilterOperator::Contains,
                                            .value = QStringLiteral("a_b")});
-    QCOMPARE(parameterAt(selectPage(underscore), 0), QStringLiteral("%a\\_b%"));
+    QCOMPARE(parameterAt(selectPage(underscore), 0), QStringLiteral("%a!_b%"));
+    // And no backslash in the text: to a server with
+    // standard_conforming_strings off it would swallow the closing quote.
+    QVERIFY(!selectPage(underscore).sql.contains(QLatin1Char('\\')));
 
     TableQuery prefix = customers();
     prefix.filters.append(ColumnFilter{.column = QStringLiteral("email"),

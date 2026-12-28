@@ -10,7 +10,9 @@ Three layers, with each one's role stated exactly.
 `options=-c default_transaction_read_only=on` at connect, runs
 `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY` during initialization, and
 **re-asserts `default_transaction_read_only = on` before every user execution** while the
-session is idle, and `SET TRANSACTION READ ONLY` after every statement that leaves a
+session is idle. The statement then runs **inside `BEGIN READ ONLY … COMMIT`**. In a
+transaction the user opened themselves it is not wrapped again; the client sends
+`SET TRANSACTION READ ONLY` after every statement that leaves a
 transaction open (see ADR-0010 — `BEGIN READ WRITE` and a later `SET TRANSACTION READ
 WRITE` both defeat the session GUC on its own). Writes fail with SQLSTATE `25006`, from the
 server, on the normal execution path.
@@ -48,7 +50,32 @@ contradiction and the false confidence together.
 runs `SET default_transaction_read_only = off` in the editor would otherwise silently keep
 write access for every subsequent statement. Re-asserting before each execution closes
 that, at the cost of one extra round trip on read-only connections. That cost is accepted
-and documented.
+and documented. The wrapper below makes it the second line rather than the only one.
+
+## Why every statement gets a transaction
+
+The GUC decides how a transaction *starts*. Outside a transaction block, one `DO` or `CALL`
+may commit and start several, and call `SET TRANSACTION READ WRITE` at the top of the next
+one. That is a write in a single statement, and nothing the client does between statements
+can see it. Inside an explicit block PostgreSQL refuses the inner `COMMIT` with `2D000`, and
+refuses to make the transaction writable once the block is running.
+
+Whether the user's own statement was a `BEGIN` is read from the server's command tag, never
+from the text. If it was, the transaction is left open and is theirs. Otherwise the client
+ends it: `COMMIT` on success, so that a `SET` survives, and `ROLLBACK` after an error.
+
+What this costs: statements that cannot run in a transaction block — `VACUUM`,
+`ALTER SYSTEM`, `DISCARD ALL`, `COMMIT PREPARED` — fail with `25001` on a read-only
+connection, and so does a procedure that commits. PostgreSQL would have let some of them run
+in read-only mode. The error says why, and to turn read-only off.
+
+**Still not covered, because PostgreSQL does not count it as writing:** what a read-only
+transaction may do anyway. That includes `COPY … TO PROGRAM` and server-side files,
+functions in untrusted languages, `dblink` and anything else that opens a connection of its
+own, and `pg_terminate_backend`. Those are limited by the role's privileges, which is the
+next layer.
+
+The metadata session is not wrapped. It runs only this application's own single `SELECT`s.
 
 ## Production safety as a domain concept
 
@@ -58,5 +85,6 @@ and the read-only default. It is not a UI checkbox with a colour attached.
 
 ## Cost
 
-One extra round trip per execution on read-only connections. Honest documentation that
+Three extra round trips per execution on read-only connections: the GUC, `BEGIN` and
+`COMMIT`. Honest documentation that
 says "defence in depth" where a competitor's marketing would say "guaranteed".

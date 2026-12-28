@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "db/api/Capabilities.h"
+
 namespace bazashi::db {
 namespace {
 
@@ -67,7 +69,7 @@ const char* toLibpqValue(SslMode mode) noexcept {
     case SslMode::VerifyFull:
         return "verify-full";
     }
-    return "prefer";
+    return "require";
 }
 
 SslMode sslModeFromString(QStringView text) noexcept {
@@ -76,6 +78,9 @@ SslMode sslModeFromString(QStringView text) noexcept {
     }
     if (text.compare(QLatin1String("allow"), Qt::CaseInsensitive) == 0) {
         return SslMode::Allow;
+    }
+    if (text.compare(QLatin1String("prefer"), Qt::CaseInsensitive) == 0) {
+        return SslMode::Prefer;
     }
     if (text.compare(QLatin1String("require"), Qt::CaseInsensitive) == 0) {
         return SslMode::Require;
@@ -86,7 +91,7 @@ SslMode sslModeFromString(QStringView text) noexcept {
     if (text.compare(QLatin1String("verify-full"), Qt::CaseInsensitive) == 0) {
         return SslMode::VerifyFull;
     }
-    return SslMode::Prefer;
+    return SslMode::Require;
 }
 
 bool ConnectionConfig::isValid() const {
@@ -124,8 +129,25 @@ QString ConnectionConfig::validationError() const {
     if (database.trimmed().isEmpty()) {
         return QStringLiteral("A database name is required.");
     }
+    // The client tools, and libpq when asked to, read a database name holding
+    // either of these as a whole connection string: `host=elsewhere` would be
+    // a destination, not a name.
+    if (database.contains(QLatin1Char('=')) || database.contains(QLatin1String("://"))) {
+        return QStringLiteral("A database name cannot contain \"=\" or \"://\": PostgreSQL tools "
+                              "read such a name as a connection string.");
+    }
     if (user.trimmed().isEmpty()) {
         return QStringLiteral("A user name is required.");
+    }
+    if (sshEnabled) {
+        // ssh reads a word starting with a dash as an option, and it has
+        // options that run a program. No host or user name starts with one.
+        if (sshHost.startsWith(QLatin1Char('-'))) {
+            return QStringLiteral("The SSH host cannot start with \"-\".");
+        }
+        if (sshUser.startsWith(QLatin1Char('-'))) {
+            return QStringLiteral("The SSH user cannot start with \"-\".");
+        }
     }
     if (connectTimeout <= std::chrono::milliseconds::zero()) {
         return QStringLiteral("The connect timeout must be positive.");
@@ -266,6 +288,14 @@ ConnectionParameters ConnectionParameters::build(const ConnectionConfig& config,
     append("user", config.user);
     append("sslmode", QString::fromUtf8(toLibpqValue(config.sslMode)));
 
+    // Never hand over the password itself. A server that asks for it in the
+    // clear gets a refusal instead: nothing short of verify-full proves who is
+    // asking, and an impostor only has to ask. MD5 and SCRAM send a proof of
+    // the password, and trust, peer and certificates send nothing.
+    if (Capabilities::forCompiledLibpq().requireAuth) {
+        append("require_auth", QStringLiteral("!password"));
+    }
+
     // Everything downstream assumes UTF-8: cell bytes are handed to
     // QString::fromUtf8 only after the connection has confirmed this took
     // effect, and PostgreSQL's error positions are counted in characters.
@@ -304,6 +334,23 @@ ConnectionParameters ConnectionParameters::build(const ConnectionConfig& config,
 
     parameters.rebuildPointers();
     return parameters;
+}
+
+QString ConnectionParameters::conninfo(const ConnectionConfig& config) {
+    // Built from the parameters a session would use rather than listed again
+    // here, so a keyword added to build() cannot be forgotten by the tools.
+    const ConnectionParameters parameters = build(config, QString());
+
+    QStringList parts;
+    parts.reserve(static_cast<qsizetype>(parameters.m_keywords.size()));
+    for (std::size_t i = 0; i < parameters.m_keywords.size(); ++i) {
+        QString value = QString::fromUtf8(parameters.m_values[i]);
+        value.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+        value.replace(QLatin1Char('\''), QStringLiteral("\\'"));
+        parts.append(
+            QStringLiteral("%1='%2'").arg(QString::fromUtf8(parameters.m_keywords[i]), value));
+    }
+    return parts.join(QLatin1Char(' '));
 }
 
 QStringList ConnectionParameters::keywordList() const {

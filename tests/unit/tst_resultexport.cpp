@@ -92,6 +92,9 @@ private slots:
     void jsonIsParseableAndKeepsNullApart();
     void jsonEscapesControlCharacters();
     void jsonOfNoRowsIsStillAnArray();
+    void aFormulaIsNotHandedToASpreadsheet_data();
+    void aFormulaIsNotHandedToASpreadsheet();
+    void theGuardCanBeTurnedOffAndIsOnlyForCsv();
     void sqlNamesItsColumnsAndQuotesItsValues();
     void sqlWritesNullAsNullNotAsTheWord();
     void severalChunksProduceOneDocument();
@@ -166,7 +169,8 @@ void TestResultExport::jsonIsParseableAndKeepsNullApart() {
                       .delimiter = QLatin1Char(','),
                       .includeHeader = true,
                       .qualifiedTable = {},
-                      .columns = {}});
+                      .columns = {},
+                      .guardFormulas = true});
 
     // Parsed rather than string-matched: what matters is that a JSON reader
     // accepts it, not that it looks the way we happened to format it.
@@ -193,7 +197,8 @@ void TestResultExport::jsonEscapesControlCharacters() {
                                                .delimiter = QLatin1Char(','),
                                                .includeHeader = true,
                                                .qualifiedTable = {},
-                                               .columns = {}});
+                                               .columns = {},
+                                               .guardFormulas = true});
 
     QJsonParseError error{};
     const QJsonDocument document = QJsonDocument::fromJson(out.toUtf8(), &error);
@@ -209,12 +214,63 @@ void TestResultExport::jsonOfNoRowsIsStillAnArray() {
                                                .delimiter = QLatin1Char(','),
                                                .includeHeader = true,
                                                .qualifiedTable = {},
-                                               .columns = {}});
+                                               .columns = {},
+                                               .guardFormulas = true});
     QJsonParseError error{};
     const QJsonDocument document = QJsonDocument::fromJson(out.toUtf8(), &error);
     QCOMPARE(error.error, QJsonParseError::NoError);
     QVERIFY(document.isArray());
     QCOMPARE(document.array().size(), 0);
+}
+
+void TestResultExport::aFormulaIsNotHandedToASpreadsheet_data() {
+    QTest::addColumn<QString>("value");
+    QTest::addColumn<QString>("written");
+    const auto row = [](const char* value, const char* written) {
+        QTest::newRow(value) << QString::fromLatin1(value) << QString::fromLatin1(written);
+    };
+    row("=1+1", "'=1+1");
+    row("+1+1", "'+1+1");
+    row("@SUM(A1)", "'@SUM(A1)");
+    row("-1+cmd|' /C calc'!A0", "'-1+cmd|' /C calc'!A0");
+    row("-", "'-");
+    row("-5x", "'-5x");
+    row("-5\n=1", "\"'-5\n=1\"");
+    row("\t=1", "'\t=1");
+    row("\r=1", "\"'\r=1\"");
+    row("=HYPERLINK(\"x\",A1)", "\"'=HYPERLINK(\"\"x\"\",A1)\"");
+    // Numbers stay numbers, and a formula character further in is nothing.
+    row("-5", "-5");
+    row("+5.25", "+5.25");
+    row("-.5", "-.5");
+    row("-1.5e-10", "-1.5e-10");
+    row("a=1", "a=1");
+    row("it's", "it's");
+}
+
+void TestResultExport::aFormulaIsNotHandedToASpreadsheet() {
+    QFETCH(const QString, value);
+    QFETCH(const QString, written);
+    // In the header too: a column is named by whoever wrote the view.
+    const QString out = exported(columnsNamed({value}), chunkOf({{value}}, 1), ExportOptions{});
+    QCOMPARE(out, written + QLatin1Char('\n') + written + QLatin1Char('\n'));
+}
+
+void TestResultExport::theGuardCanBeTurnedOffAndIsOnlyForCsv() {
+    ExportOptions options;
+    options.guardFormulas = false;
+    const auto columns = columnsNamed({QStringLiteral("v")});
+    const auto chunk = chunkOf({{QStringLiteral("=1")}}, 1);
+    QCOMPARE(exported(columns, chunk, options), QStringLiteral("v\n=1\n"));
+    options = {};
+    for (const ExportFormat format :
+         {ExportFormat::Json, ExportFormat::SqlInsert, ExportFormat::Pretty}) {
+        options.format = format;
+        const QString out = exported(columns, chunk, options);
+        QVERIFY2(out.contains(QStringLiteral("=1")) && !out.contains(QStringLiteral("'=1\n")) &&
+                     !out.contains(QStringLiteral("''=1")),
+                 qPrintable(out));
+    }
 }
 
 void TestResultExport::sqlNamesItsColumnsAndQuotesItsValues() {
@@ -229,6 +285,10 @@ void TestResultExport::sqlNamesItsColumnsAndQuotesItsValues() {
     // Named columns, because an INSERT without them depends on the table's
     // column order -- which changes when somebody adds a column.
     QVERIFY2(out.contains(QStringLiteral("INSERT INTO \"app\".\"customer\" (\"id\", \"note\")")),
+             qPrintable(out));
+    // Whoever runs the file may have it off, and then a value ending in a
+    // backslash lets the rest of the row out of its literal.
+    QVERIFY2(out.startsWith(QStringLiteral("SET standard_conforming_strings = on;\n")),
              qPrintable(out));
     // The apostrophe is doubled, not backslash-escaped: with
     // standard_conforming_strings on, a backslash is an ordinary character.
@@ -259,7 +319,8 @@ void TestResultExport::severalChunksProduceOneDocument() {
                                           .delimiter = QLatin1Char(','),
                                           .includeHeader = true,
                                           .qualifiedTable = {},
-                                          .columns = {}});
+                                          .columns = {},
+                                          .guardFormulas = true});
 
     QVERIFY(exporter.begin());
     QVERIFY(exporter.writeChunk(chunkOf({{QStringLiteral("1")}}, 1)));

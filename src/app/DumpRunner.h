@@ -6,12 +6,14 @@
 #include <QString>
 #include <QStringList>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
 #include "db/api/ConnectionConfig.h"
 
 class QTemporaryFile;
+class QThread;
 
 namespace bazashi::app {
 
@@ -30,6 +32,8 @@ enum class DumpContents : std::uint8_t {
 };
 
 struct DumpRequest {
+    /// Where the tool connects: `Connection::sessionTarget()`, not the saved
+    /// config, so a tunnelled connection is dumped through its tunnel.
     db::ConnectionConfig connection;
     QString password;
     QString outputPath;
@@ -66,6 +70,12 @@ public:
     [[nodiscard]] static QString findTool(const QString& name);
     /// What a request would run, for the user to read before agreeing to it.
     [[nodiscard]] static QStringList argumentsFor(const DumpRequest& request);
+    /// What restoring `path` would run: pg_restore for an archive, psql for a
+    /// plain SQL script.
+    [[nodiscard]] static QStringList archiveArgumentsFor(const DumpRequest& request,
+                                                         const QString& path);
+    [[nodiscard]] static QStringList scriptArgumentsFor(const DumpRequest& request,
+                                                        const QString& path);
 
     /// The single .pgpass line this run needs, with `:` and `\` escaped.
     /// Public so a test can check the escaping without starting a process.
@@ -86,6 +96,10 @@ public:
     /// through psql, a custom-format archive through pg_restore -- chosen from
     /// the file, because getting it wrong produces an error that reads like a
     /// corrupt dump.
+    ///
+    /// A script is read through first, off this thread, and refused through
+    /// failed() if psql would find a command of its own in it: those can run
+    /// any program as this user. See core::sql::scanForPsqlCommands.
     bool restore(const DumpRequest& request, const QString& path);
 
     void cancel();
@@ -107,6 +121,13 @@ private:
     /// to pass, which is the ordinary case for peer or trust authentication.
     [[nodiscard]] bool writePasswordFile(const DumpRequest& request, QString* error);
     void clearPasswordFile();
+    void restoreScript(const DumpRequest& request, const QString& path);
+    void stopScan();
+
+    /// Checking a script before psql gets it. Not a child, so that it is
+    /// always waited for before it is deleted.
+    std::unique_ptr<QThread> m_scan;
+    std::shared_ptr<std::atomic<bool>> m_scanCancelled;
 
     QProcess* m_process = nullptr;
     std::unique_ptr<QTemporaryFile> m_passwordFile;

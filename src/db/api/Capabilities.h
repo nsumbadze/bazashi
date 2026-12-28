@@ -7,6 +7,16 @@
 
 namespace bazashi::db {
 
+/// Whether the link to the server is encrypted, as libpq reports it after
+/// connecting -- which is not what the SSL mode asked for: `prefer` carries on
+/// without TLS when the server declines.
+enum class Encryption : std::uint8_t {
+    /// Not connected yet.
+    Unknown,
+    None,
+    Tls,
+};
+
 /// Scalar facts about a live connection.
 ///
 /// Capabilities answer "what is true here" -- a version number, whether an API
@@ -30,6 +40,12 @@ struct Capabilities {
     /// mode is used instead, which costs one PGresult per row.
     bool chunkedRows = false;
 
+    /// The loaded libpq accepts `require_auth` (>= 16), so a server can be
+    /// refused the password in cleartext.
+    bool requireAuth = false;
+
+    Encryption encryption = Encryption::Unknown;
+
     /// The server groups relations into schemas. Always true for PostgreSQL;
     /// present because the sidebar has to render a flat list for engines that
     /// do not, and asking is cheaper than a downcast.
@@ -46,8 +62,8 @@ struct Capabilities {
 
     [[nodiscard]] QString serverVersionString() const;
 
-    /// Compile-time view of the libpq the binary was built against, for the
-    /// fields that cannot be discovered from a connection.
+    /// What libpq can do, for the fields that cannot be discovered from a
+    /// connection.
     [[nodiscard]] static Capabilities forCompiledLibpq();
 };
 

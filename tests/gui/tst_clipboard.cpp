@@ -6,6 +6,8 @@
 #include <QTest>
 #include <QTimer>
 
+#include <memory>
+
 #include "support/TestSupport.h"
 #include "ui/ClipboardCommands.h"
 #include "ui/CommandPalette.h"
@@ -46,6 +48,25 @@ void selectRows(ui::ResultGrid* grid) {
 class TestClipboard : public QObject {
     Q_OBJECT
 private slots:
+    void aRegistryThatIsGoneIsNotCalled() {
+        // What closing the window does, in the order it does it: the registry
+        // first, then the focus moves. Only a sanitizer build notices.
+        QWidget window;
+        auto registry = std::make_unique<app::CommandRegistry>();
+        ui::ClipboardCommands clipboard(*registry, &window);
+        ui::SqlEditor editor(&window);
+        clipboard.bind(&editor);
+        window.show();
+        window.activateWindow();
+        editor.setFocus();
+        QTRY_VERIFY(editor.hasFocus());
+        registry.reset();
+        editor.clearFocus();
+        QVERIFY(!editor.hasFocus());
+        editor.setFocus();
+        QTest::keyClick(&editor, Qt::Key_C, Qt::ControlModifier);
+    }
+
     void init() {
         QTest::failOnWarning(QRegularExpression(
             QStringLiteral("QObject::|Timers cannot be started|Ambiguous shortcut")));
@@ -198,7 +219,8 @@ private slots:
         QVERIFY(menu.actions().front()->text().startsWith(QStringLiteral("Copy 2 selected cells")));
         QVERIFY(registry.invoke(QStringLiteral("edit.copyAsInsert")));
         QCOMPARE(QApplication::clipboard()->text(),
-                 QStringLiteral("INSERT INTO \"public\".\"items\" (\"name\") VALUES ('one');\n"
+                 QStringLiteral("SET standard_conforming_strings = on;\n"
+                                "INSERT INTO \"public\".\"items\" (\"name\") VALUES ('one');\n"
                                 "INSERT INTO \"public\".\"items\" (\"name\") VALUES (NULL);"));
         grid.selectionModel()->select(model.index(0, 0), QItemSelectionModel::Select);
         QVERIFY(!registry.invoke(QStringLiteral("edit.copyAsInsert")));

@@ -28,6 +28,7 @@
 #include "ui/PlainText.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
+#include "ui/SafetyPrompt.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -848,6 +849,16 @@ void TableTab::applyPendingEdits() {
     }
     const db::ChangeSet changes = m_model->pendingChanges(m_query.schema, m_query.relation);
     if (changes.isEmpty()) {
+        return;
+    }
+    // A cell edited on a production connection is an UPDATE on production. A
+    // plan that cannot be used has no statements, and applyChanges says why.
+    QStringList statements;
+    for (const db::BoundStatement& statement :
+         app::Connection::previewChanges(changes).statements) {
+        statements.append(statement.sql);
+    }
+    if (!confirmStatements(this, m_connection->config(), statements)) {
         return;
     }
     m_status->setText(tr("Saving\u2026"));

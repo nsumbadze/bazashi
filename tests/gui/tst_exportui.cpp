@@ -28,6 +28,8 @@
 
 #include "app/Connection.h"
 #include "support/TestSupport.h"
+#include "ui/DataActions.h"
+#include "ui/DumpDialog.h"
 #include "ui/ExportDialog.h"
 #include "ui/ExportRunner.h"
 #include "ui/ResultTableModel.h"
@@ -175,6 +177,8 @@ class TestExportUi : public QObject {
     Q_OBJECT
 
 private slots:
+    void aDumpGoesWhereTheSessionsGo();
+    void theDumpPreviewCanBePasted();
     void init();
 
     void quoteTableIdentifierHandlesWhatBreaksSql();
@@ -200,6 +204,8 @@ private slots:
     void copyingASelectionKeepsRowsAndNulls();
     void copyingAsInsertQuotesValuesAndNames();
     void sparseSelectionsKeepColumnAlignment();
+    void aCopiedValueStaysInItsCell();
+    void theDialogGuardsFormulasUnlessToldNotTo();
 
     void aPrettyExportThroughTheDialogIsAPrivateTextTable_data();
     void aPrettyExportThroughTheDialogIsAPrivateTextTable();
@@ -228,6 +234,40 @@ private:
     /// would pass every single-chunk test.
     static void fill(ui::ResultTableModel& model, bool finished = true);
 };
+
+void TestExportUi::aDumpGoesWhereTheSessionsGo() {
+    db::ConnectionConfig config;
+    config.host = QStringLiteral("db.internal");
+    config.database = QStringLiteral("orders");
+    config.user = QStringLiteral("reader");
+    const app::Connection direct(config);
+    const std::optional<db::ConnectionConfig> target = ui::DataActions::toolTarget(direct);
+    QVERIFY(target.has_value());
+    QCOMPARE(target->host, config.host);
+
+    // Closed, a tunnelled connection has nowhere to dump from. Its saved
+    // address means something only on the far side of the jump host, and here
+    // it could name a different server altogether.
+    config.sshEnabled = true;
+    config.sshHost = QStringLiteral("jump.example");
+    const app::Connection tunnelled(config);
+    QVERIFY(!ui::DataActions::toolTarget(tunnelled).has_value());
+}
+
+void TestExportUi::theDumpPreviewCanBePasted() {
+    db::ConnectionConfig config;
+    config.host = QStringLiteral("db.internal");
+    config.database = QStringLiteral("orders");
+    config.user = QStringLiteral("reader");
+    config.sslMode = db::SslMode::VerifyFull;
+    const ui::DumpDialog dialog(config, QString(), ui::DumpDialog::Mode::Dump);
+
+    // The conninfo is one argument holding spaces and quotes.
+    const QString preview = dialog.commandPreview();
+    QVERIFY2(preview.contains(QStringLiteral("'--dbname=host='\\''db.internal'\\''")),
+             qPrintable(preview));
+    QVERIFY2(preview.contains(QStringLiteral("verify-full")), qPrintable(preview));
+}
 
 void TestExportUi::init() {
     QTest::failOnWarning(QRegularExpression(QStringLiteral("QObject::|Timers cannot be started")));
@@ -636,6 +676,34 @@ void TestExportUi::sparseSelectionsKeepColumnAlignment() {
              QStringLiteral("id\tname\n1\t\n\ttwo"));
 }
 
+void TestExportUi::aCopiedValueStaysInItsCell() {
+    ui::ResultTableModel model;
+    model.beginResult(columns());
+    const QString value = QStringLiteral("=1\tx\r\n=2");
+    model.appendChunk(chunkOf({{QStringLiteral("-1"), value}}));
+    model.endResult(db::CommandSummary{});
+
+    QCOMPARE(ui::copySelection(model, {model.index(0, 0), model.index(0, 1)}, {}, false),
+             QStringLiteral("-1\t'=1\\tx\\r\\n=2"));
+    // Alone it is the value, exactly.
+    QCOMPARE(ui::copySelection(model, {model.index(0, 1)}, {}, false), value);
+}
+
+void TestExportUi::theDialogGuardsFormulasUnlessToldNotTo() {
+    ui::ExportDialog dialog(ui::ExportSubject{.rowsLoaded = 1,
+                                              .complete = true,
+                                              .pendingEdits = 0,
+                                              .qualifiedTable = {},
+                                              .baseName = QStringLiteral("t"),
+                                              .columnNames = {},
+                                              .totalRows = -1});
+    auto* guard = dialog.findChild<QCheckBox*>(QStringLiteral("guardFormulas"));
+    QVERIFY(guard != nullptr);
+    QVERIFY(dialog.options().guardFormulas);
+    guard->setChecked(false);
+    QVERIFY(!dialog.options().guardFormulas);
+}
+
 void TestExportUi::copyingAsInsertQuotesValuesAndNames() {
     ui::ResultTableModel model;
     model.beginResult(columns());
@@ -647,6 +715,8 @@ void TestExportUi::copyingAsInsertQuotesValuesAndNames() {
                                              QStringLiteral("\"app\".\"customer\""),
                                              false);
 
+    QVERIFY2(copied.startsWith(QStringLiteral("SET standard_conforming_strings = on;\n")),
+             qPrintable(copied));
     QVERIFY2(copied.contains(QStringLiteral("INSERT INTO \"app\".\"customer\" (\"id\", \"name\")")),
              qPrintable(copied));
     // Doubled, not backslash-escaped: with standard_conforming_strings on a

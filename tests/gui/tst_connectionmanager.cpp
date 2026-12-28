@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QApplication>
+#include <QMessageBox>
 #include <QSignalSpy>
 #include <QTest>
 #include <QUuid>
@@ -13,8 +14,11 @@
 #include "ui/ConnectionManager.h"
 
 using bazashi::app::Connection;
+using bazashi::app::SecretResult;
+using bazashi::app::SecretStatus;
 using bazashi::app::SessionPasswords;
 using bazashi::app::WorkspaceStore;
+using bazashi::db::PasswordPolicy;
 using bazashi::ui::ConnectionManager;
 
 namespace {
@@ -36,6 +40,30 @@ bazashi::db::ConnectionConfig unreachableConfig() {
     return config;
 }
 
+/// A keyring that answers when told to, and never touches the real one.
+class ScriptedSecrets final : public bazashi::app::SecretStore {
+public:
+    static ScriptedSecrets* install() {
+        auto store = std::make_unique<ScriptedSecrets>();
+        ScriptedSecrets* pointer = store.get();
+        SecretStore::setSharedForTesting(std::move(store));
+        return pointer;
+    }
+    [[nodiscard]] bool isAvailable() const override { return true; }
+    [[nodiscard]] QString backendName() const override { return QStringLiteral("scripted"); }
+    void store(const QString& id, const QString&, const QString&) override { storedIds << id; }
+    void lookup(const QString& id) override { lookedUp << id; }
+    void clear(const QString& id) override { clearedIds << id; }
+
+    QStringList storedIds;
+    QStringList lookedUp;
+    QStringList clearedIds;
+};
+
+SecretResult failure(SecretStatus status) {
+    return {.status = status, .value = {}, .message = QStringLiteral("<b>locked</b>")};
+}
+
 } // namespace
 
 class TestConnectionManager : public QObject {
@@ -46,6 +74,10 @@ private slots:
     void aRestoredConnectionIsNotAnnouncedAsUserInitiated();
     void announcesRemovalWhileTheConnectionIsStillUsable();
     void forgettingAlsoDropsTheInMemoryPassword();
+    void aPolicyThatKeepsNothingEmptiesTheKeyringEvenWithoutAPassword_data();
+    void aPolicyThatKeepsNothingEmptiesTheKeyringEvenWithoutAPassword();
+    void aKeyringFailureIsShown();
+    void connectionsRestoredTogetherEachGetTheirOwnAnswer();
 };
 
 void TestConnectionManager::announcesAConnectionBeforeItOpens() {
@@ -138,6 +170,87 @@ void TestConnectionManager::forgettingAlsoDropsTheInMemoryPassword() {
     // which is the same mistake in a shorter-lived place.
     QVERIFY2(ConnectionManager::rememberedPassword(config).isEmpty(),
              "the in-memory password outlived the connection it belonged to");
+}
+
+void TestConnectionManager::aPolicyThatKeepsNothingEmptiesTheKeyringEvenWithoutAPassword_data() {
+    QTest::addColumn<PasswordPolicy>("policy");
+    QTest::addColumn<bool>("cleared");
+    QTest::newRow("until restart") << PasswordPolicy::UntilRestart << true;
+    QTest::newRow("never") << PasswordPolicy::Never << true;
+    QTest::newRow("forever") << PasswordPolicy::Forever << false;
+}
+
+void TestConnectionManager::aPolicyThatKeepsNothingEmptiesTheKeyringEvenWithoutAPassword() {
+    // Editing a connection from "forever" to "never" leaves the field blank:
+    // there is nothing to type. That is exactly when the old entry must go.
+    QFETCH(const PasswordPolicy, policy);
+    QFETCH(const bool, cleared);
+    const ScriptedSecrets* secrets = ScriptedSecrets::install();
+    bazashi::db::ConnectionConfig config = unreachableConfig();
+    config.passwordPolicy = policy;
+
+    ConnectionManager::remember(config, QString());
+    QCOMPARE(secrets->clearedIds, cleared ? QStringList{config.id} : QStringList());
+    QCOMPARE(secrets->storedIds, QStringList());
+}
+
+void TestConnectionManager::aKeyringFailureIsShown() {
+    ScriptedSecrets* secrets = ScriptedSecrets::install();
+    QWidget parent;
+    WorkspaceStore workspace;
+    ConnectionManager manager(workspace, parent);
+    const Connection* connection = manager.add(unreachableConfig(), QStringLiteral("secret"));
+    const QString id = connection->config().id;
+    const auto boxes = [&parent] { return parent.findChildren<QMessageBox*>(); };
+
+    emit secrets->stored(id, {.status = SecretStatus::Ok, .value = {}, .message = {}});
+    emit secrets->cleared(id, {.status = SecretStatus::Ok, .value = {}, .message = {}});
+    emit secrets->cleared(id, {.status = SecretStatus::NotFound, .value = {}, .message = {}});
+    QVERIFY(boxes().isEmpty());
+
+    for (const bool storing : {true, false}) {
+        if (storing) {
+            emit secrets->stored(id, failure(SecretStatus::Cancelled));
+        } else {
+            emit secrets->cleared(id, failure(SecretStatus::Error));
+        }
+        QCOMPARE(boxes().size(), 1);
+        QMessageBox* box = boxes().constFirst();
+        QVERIFY2(box->text().contains(QStringLiteral("nowhere")), qPrintable(box->text()));
+        QVERIFY(box->text().contains(QStringLiteral("<b>locked</b>")));
+        QCOMPARE(box->textFormat(), Qt::PlainText);
+        delete box;
+    }
+
+    // No keyring at all says so quietly: it answers this for every connection.
+    QSignalSpy message(&manager, &ConnectionManager::message);
+    emit secrets->cleared(id, failure(SecretStatus::Unavailable));
+    QVERIFY(boxes().isEmpty());
+    QCOMPARE(message.count(), 1);
+}
+
+void TestConnectionManager::connectionsRestoredTogetherEachGetTheirOwnAnswer() {
+    // Startup looks up every saved connection at once and the keyring answers
+    // in its own order. A listener spent on the first answer it saw, whoever
+    // that was for, left its own connection waiting forever.
+    ScriptedSecrets* secrets = ScriptedSecrets::install();
+    QWidget parent;
+    WorkspaceStore workspace;
+    ConnectionManager manager(workspace, parent);
+    bazashi::db::ConnectionConfig config = unreachableConfig();
+    config.passwordPolicy = PasswordPolicy::Forever;
+    Connection* first = manager.addSaved(config);
+    config.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    Connection* second = manager.addSaved(config);
+    QCOMPARE(secrets->lookedUp, QStringList({first->config().id, second->config().id}));
+
+    QSignalSpy firstTried(first, &Connection::openFailed);
+    QSignalSpy secondTried(second, &Connection::openFailed);
+    emit secrets->looked(second->config().id, failure(SecretStatus::NotFound));
+    emit secrets->looked(first->config().id, failure(SecretStatus::NotFound));
+    QVERIFY(bazashi::test::waitForCount(secondTried, 1));
+    QVERIFY2(bazashi::test::waitForCount(firstTried, 1, 3000),
+             "the other connection's answer used up this one's");
 }
 
 int main(int argc, char** argv) {

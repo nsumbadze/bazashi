@@ -113,7 +113,9 @@ set_property(TEST tst_completionui APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=
 
 bazashi_add_test(NAME tst_servertext LABEL gui
     SOURCES tst_servertext.cpp
-    LIBS bazashi_ui bazashi_db bazashi_core)
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_compile_definitions(tst_servertext PRIVATE
+    "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
 bazashi_add_test(NAME tst_clipboard LABEL gui
     SOURCES tst_clipboard.cpp
@@ -127,6 +129,20 @@ bazashi_add_test(NAME tst_scripttab LABEL gui
 
 # Also without a server: a run's results reach the panel through its public
 # onProgress, which is all an export of them needs.
+# A production connection to a stand-in server, to see what is asked and what
+# is sent.
+bazashi_add_test(NAME tst_safetyprompt LABEL gui
+    SOURCES tst_safetyprompt.cpp ../support/FakePgServer.cpp
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core Qt6::Network)
+
+# Starts the application itself, so it needs a platform plugin.
+bazashi_add_test(NAME tst_processhardening LABEL gui
+    SOURCES tst_processhardening.cpp
+    LIBS bazashi_app bazashi_db bazashi_core)
+target_compile_definitions(tst_processhardening PRIVATE
+    "BAZASHI_BINARY=\"$<TARGET_FILE:bazashi>\"")
+add_dependencies(tst_processhardening bazashi)
+
 bazashi_add_test(NAME tst_scriptexport LABEL gui
     SOURCES tst_scriptexport.cpp
     LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)

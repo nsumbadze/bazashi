@@ -14,6 +14,7 @@ class QWidget;
 namespace bazashi::app {
 class Connection;
 class WorkspaceStore;
+struct SecretResult;
 } // namespace bazashi::app
 
 namespace bazashi::ui {
@@ -77,7 +78,9 @@ public:
                       QObject* context,
                       std::function<void(const QString&)> then);
 
-    /// Stores a password wherever the configuration's policy says it belongs.
+    /// Stores a password wherever the configuration's policy says it belongs,
+    /// and removes it from wherever the policy says it does not -- also when
+    /// `password` is empty.
     static void remember(const db::ConnectionConfig& config, const QString& password);
 
 signals:
@@ -98,6 +101,12 @@ signals:
 
 private:
     [[nodiscard]] QString askForPassword(const db::ConnectionConfig& config);
+    /// A keyring that did not do what it was asked has to be mentioned: the
+    /// user believes a password is saved, or believes that it is gone.
+    void onSecretStored(const QString& connectionId, const app::SecretResult& result);
+    void onSecretCleared(const QString& connectionId, const app::SecretResult& result);
+    void report(const QString& title, const QString& text, const QString& detail);
+    [[nodiscard]] QString nameOf(const QString& connectionId) const;
 
     app::WorkspaceStore& m_workspace;
     QWidget& m_parent;

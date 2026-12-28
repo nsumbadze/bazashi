@@ -36,6 +36,7 @@ The boundary is enforced by what each CMake target links, not by discipline.
    Connection::execute() ──────► queued call
                                  (queue if session busy)
                                  [read-only? re-assert GUC]───► SET default_…=on
+                                 [read-only? open wrapper]────► BEGIN READ ONLY
                                  PQsendQueryParams ───────────► Parse/Bind/Execute/Sync
                                  PQflush until 0
                                  (write notifier while flushing)
@@ -48,7 +49,8 @@ The boundary is enforced by what each CMake target links, not by discipline.
    ResultFinished(summary) ◄────── terminal status, tag, timings
                                  PQgetResult until nullptr  (drain)
                                  PQtransactionStatus() ─────────► reported as state
-                                 [read-only + in txn? SET TRANSACTION READ ONLY]
+                                 [wrapper still open? COMMIT, or ROLLBACK after an error]
+                                 [user's own txn? SET TRANSACTION READ ONLY]
  QTableView paints visible cells only
 ```
 
@@ -181,6 +183,8 @@ read-only, which is measured against PostgreSQL 13 and 18 rather than assumed. A
 connection therefore re-asserts `SET TRANSACTION READ ONLY` after every statement that
 leaves a transaction open. The session GUC is skipped *inside* a transaction, where a plain
 `SET` would be undone by the `ROLLBACK` anyway, and resumes the moment the session is idle.
+Outside a transaction, each statement is wrapped in `BEGIN READ ONLY … COMMIT`, because one
+`DO` or `CALL` can otherwise commit and start a writable transaction by itself (ADR-0008).
 
 ## Error positions
 

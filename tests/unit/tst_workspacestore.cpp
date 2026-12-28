@@ -51,6 +51,8 @@ private slots:
     void theVisibleSchemaChoiceRoundTrips();
     void theTunnelSettingsRoundTripAndCarryNoSecret();
     void historyIsRedactedOnTheWayInAndCanBeCleared();
+    void clearedHistoryIsGoneFromEveryFile();
+    void aClearThatCouldNotFinishSaysSo();
     void aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections();
     void aVersionSixWorkspaceKeepsItsTabsAsConsoles();
 
@@ -840,6 +842,89 @@ void TestWorkspaceStore::historyIsRedactedOnTheWayInAndCanBeCleared() {
     // to be incomplete. It has to actually delete.
     QVERIFY(store.clearHistory());
     QVERIFY(store.history().isEmpty());
+}
+
+namespace {
+
+app::HistoryEntry historyOf(const QString& statement) {
+    app::HistoryEntry entry;
+    entry.connectionName = QStringLiteral("local");
+    entry.statement = statement;
+    return entry;
+}
+
+} // namespace
+
+void TestWorkspaceStore::clearedHistoryIsGoneFromEveryFile() {
+    // SQLite deletes a row by forgetting where it is. What the user was told
+    // is that it is gone, so the question is asked of the bytes on disk --
+    // while the workspace is open, since that is when they clear it.
+    const QString file = path();
+    const QString secret = test::uniqueTestPassword();
+    {
+        // Written the way an older build did: without secure_delete, and with
+        // rows already deleted that way.
+        WorkspaceStore store;
+        QVERIFY(store.open(file).isUsable());
+    }
+    {
+        sqlite3* handle = nullptr;
+        QCOMPARE(sqlite3_open(file.toUtf8().constData(), &handle), SQLITE_OK);
+        const QByteArray sql = "PRAGMA secure_delete = OFF;"
+                               "INSERT INTO history (connection_id, connection, statement, ran_at, "
+                               "duration_ms, succeeded) VALUES ('', '', 'old " +
+                               secret.toUtf8() + "', '', 0, 1); DELETE FROM history;";
+        QCOMPARE(sqlite3_exec(handle, sql.constData(), nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(handle);
+    }
+    const auto filesHolding = [&](const QString& text) {
+        QStringList found;
+        const QFileInfo info(file);
+        for (const QFileInfo& each : info.absoluteDir().entryInfoList(QDir::Files)) {
+            QFile raw(each.absoluteFilePath());
+            if (raw.open(QIODevice::ReadOnly) && raw.readAll().contains(text.toUtf8())) {
+                found.append(each.fileName());
+            }
+        }
+        return found;
+    };
+
+    WorkspaceStore store;
+    QVERIFY(store.open(file).isUsable());
+    QVERIFY(store.recordHistory(historyOf(QStringLiteral("SELECT '%1'").arg(secret))));
+    QFile backup(file + QStringLiteral(".bak-v3"));
+    QVERIFY(backup.open(QIODevice::WriteOnly));
+    backup.write(secret.toUtf8());
+    backup.close();
+    // Not a backup of ours, whatever it looks like.
+    QFile other(file + QStringLiteral(".bak-v3.mine"));
+    QVERIFY(other.open(QIODevice::WriteOnly));
+    other.close();
+    QVERIFY2(filesHolding(secret).size() >= 2, "the scan has to be able to find it");
+
+    QVERIFY2(store.clearHistory(), qPrintable(store.clearHistoryError()));
+    QCOMPARE(filesHolding(secret), QStringList());
+    QVERIFY(!QFile::exists(backup.fileName()));
+    QVERIFY(QFile::exists(other.fileName()));
+}
+
+void TestWorkspaceStore::aClearThatCouldNotFinishSaysSo() {
+    // Another window reading the workspace pins the write-ahead log, with the
+    // deleted statements still in it.
+    const QString file = path();
+    WorkspaceStore store;
+    QVERIFY(store.open(file).isUsable());
+    QVERIFY(store.recordHistory(historyOf(QStringLiteral("SELECT 1"))));
+
+    sqlite3* reader = nullptr;
+    QCOMPARE(sqlite3_open(file.toUtf8().constData(), &reader), SQLITE_OK);
+    QCOMPARE(
+        sqlite3_exec(reader, "BEGIN; SELECT count(*) FROM history;", nullptr, nullptr, nullptr),
+        SQLITE_OK);
+    QVERIFY(!store.clearHistory());
+    QVERIFY(!store.clearHistoryError().isEmpty());
+    sqlite3_close(reader);
+    QVERIFY2(store.clearHistory(), qPrintable(store.clearHistoryError()));
 }
 
 void TestWorkspaceStore::aVersionOneWorkspaceIsMigratedWithoutLosingItsConnections() {

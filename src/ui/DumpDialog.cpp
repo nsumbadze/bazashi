@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
@@ -35,6 +36,18 @@ QString suggestedPath(const db::ConnectionConfig& config, app::DumpFormat format
             .arg(config.database,
                  QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmm")),
                  extension));
+}
+
+/// An argument as a POSIX shell would need it written. The conninfo holds
+/// spaces, and a preview that cannot be pasted is not the command that ran.
+QString shellQuoted(const QString& argument) {
+    static const QRegularExpression plain(QStringLiteral("\\A[A-Za-z0-9_@%+=:,./-]+\\z"));
+    if (plain.match(argument).hasMatch()) {
+        return argument;
+    }
+    QString quoted = argument;
+    quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QLatin1Char('\'') + quoted + QLatin1Char('\'');
 }
 
 } // namespace
@@ -181,8 +194,11 @@ void DumpDialog::refreshPreview() {
                              "postgresql-client (Debian, Ubuntu) or postgresql (Arch, Fedora)."));
     }
 
-    m_command->setText(QStringLiteral("%1 %2").arg(
-        tool, app::DumpRunner::argumentsFor(request()).join(QLatin1Char(' '))));
+    QStringList words;
+    for (const QString& argument : app::DumpRunner::argumentsFor(request())) {
+        words.append(shellQuoted(argument));
+    }
+    m_command->setText(QStringLiteral("%1 %2").arg(tool, words.join(QLatin1Char(' '))));
 }
 
 QString DumpDialog::commandPreview() const {

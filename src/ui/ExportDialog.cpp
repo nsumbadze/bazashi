@@ -58,6 +58,13 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_header = new QCheckBox(tr("Write the column names as the first line"), this);
     m_header->setChecked(true);
 
+    m_guardFormulas = new QCheckBox(tr("Stop spreadsheets running values as formulas"), this);
+    m_guardFormulas->setObjectName(QStringLiteral("guardFormulas"));
+    m_guardFormulas->setChecked(true);
+    m_guardFormulas->setToolTip(tr("Puts a single quote in front of a value that starts with "
+                                   "=, +, -, @, a tab or a carriage return, unless it is a "
+                                   "number. Turn it off for a file you will import back."));
+
     m_table = new QLineEdit(this);
     m_table->setText(m_subject.qualifiedTable);
     m_table->setPlaceholderText(tr("schema.table"));
@@ -124,6 +131,7 @@ ExportDialog::ExportDialog(ExportSubject subject, QWidget* parent)
     m_form->addRow(tr("Separator"), m_delimiter);
     m_form->addRow(tr("Table"), m_table);
     m_form->addRow(QString(), m_header);
+    m_form->addRow(QString(), m_guardFormulas);
     m_form->addRow(m_subject.batch ? tr("Folder") : tr("File"), pathRow);
     // Rows and columns are one result's; a batch writes each result whole.
     m_form->setRowVisible(m_rows, !m_subject.batch);
@@ -186,6 +194,7 @@ void ExportDialog::formatChanged() {
     const db::ExportFormat format = currentFormat();
     m_form->setRowVisible(m_delimiter, format == db::ExportFormat::Csv);
     m_form->setRowVisible(m_header, format == db::ExportFormat::Csv);
+    m_form->setRowVisible(m_guardFormulas, format == db::ExportFormat::Csv);
     m_form->setRowVisible(m_table, format == db::ExportFormat::SqlInsert);
 
     if (!m_subject.batch) {
@@ -344,6 +353,7 @@ db::ExportOptions ExportDialog::options() const {
     const QString delimiter = m_delimiter->currentData().toString();
     options.delimiter = delimiter.isEmpty() ? QLatin1Char(',') : delimiter.at(0);
     options.includeHeader = m_header->isChecked();
+    options.guardFormulas = m_guardFormulas->isChecked();
     options.qualifiedTable = quoteTableIdentifier(m_table->text());
     return options;
 }

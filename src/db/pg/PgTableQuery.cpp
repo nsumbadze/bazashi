@@ -8,6 +8,10 @@
 namespace bazashi::db::pg {
 namespace {
 
+/// Not a backslash: `ESCAPE '\'` is an unterminated literal to a server with
+/// standard_conforming_strings off.
+constexpr QLatin1Char kLikeEscape('!');
+
 /// Wraps a search term in wildcards, escaping the ones already in it.
 ///
 /// Binding a value stops it changing the *statement*; it does not stop ILIKE
@@ -19,8 +23,8 @@ QString likePattern(const QString& term, bool leadingWildcard) {
     QString escaped;
     escaped.reserve(term.size() + 2);
     for (const QChar c : term) {
-        if (c == QLatin1Char('\\') || c == QLatin1Char('%') || c == QLatin1Char('_')) {
-            escaped.append(QLatin1Char('\\'));
+        if (c == kLikeEscape || c == QLatin1Char('%') || c == QLatin1Char('_')) {
+            escaped.append(kLikeEscape);
         }
         escaped.append(c);
     }
@@ -75,10 +79,10 @@ QString filterClause(const ColumnFilter& filter, QList<std::optional<QByteArray>
         return QStringLiteral("%1 >= %2").arg(column, bind(filter.value));
     case FilterOperator::Contains:
         parameters.append(likePattern(filter.value, true).toUtf8());
-        return QStringLiteral("%1::text ILIKE $%2 ESCAPE '\\'").arg(column).arg(parameters.size());
+        return QStringLiteral("%1::text ILIKE $%2 ESCAPE '!'").arg(column).arg(parameters.size());
     case FilterOperator::StartsWith:
         parameters.append(likePattern(filter.value, false).toUtf8());
-        return QStringLiteral("%1::text ILIKE $%2 ESCAPE '\\'").arg(column).arg(parameters.size());
+        return QStringLiteral("%1::text ILIKE $%2 ESCAPE '!'").arg(column).arg(parameters.size());
     case FilterOperator::OneOf:
     case FilterOperator::NotOneOf: {
         const QStringList elements = splitValueList(filter.value);

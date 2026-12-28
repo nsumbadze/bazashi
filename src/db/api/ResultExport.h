@@ -39,7 +39,26 @@ struct ExportOptions {
     /// them, which is what almost every export wants; a subset is for the case
     /// where the grid is showing forty columns and the user needs three.
     QList<int> columns;
+
+    /// CSV only: write a cell a spreadsheet would run as a formula with a
+    /// quote in front of it. See guardFormula. Off, the file holds exactly the
+    /// values, which is what importing it back wants.
+    bool guardFormulas = true;
 };
+
+/// `text`, with a single quote in front when a spreadsheet would take it for a
+/// formula: when it starts with `=`, `+`, `-`, `@`, a tab or a carriage
+/// return. The values in a table are often written by people who are not
+/// the one opening the file, and `=HYPERLINK(...)` sends them the row next to it.
+///
+/// A plain number is left alone. `-5` is not a formula anywhere, and quoting
+/// it would turn every negative number of an export into text.
+[[nodiscard]] QString guardFormula(const QString& text);
+
+/// First in every SQL export. A literal here has its backslashes as they are,
+/// and a server or a role with this off would read `\'` as a quote and the
+/// rest of the value as SQL.
+inline constexpr char kSqlExportPreamble[] = "SET standard_conforming_strings = on;";
 
 /// Writes a result to a file, a chunk at a time.
 ///

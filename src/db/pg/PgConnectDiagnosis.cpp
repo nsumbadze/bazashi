@@ -87,6 +87,8 @@ const char* toString(ConnectFailure failure) noexcept {
         return "tls-verification-failed";
     case ConnectFailure::AuthMethodUnsupported:
         return "auth-method-unsupported";
+    case ConnectFailure::CleartextPasswordRefused:
+        return "cleartext-password-refused";
     case ConnectFailure::ConnectionClosedEarly:
         return "connection-closed-early";
     }
@@ -155,6 +157,9 @@ ConnectFailure classifyConnectFailure(const QString& libpqMessage) {
     if (has(libpqMessage, "certificate") || has(libpqMessage, "SSL error") ||
         has(libpqMessage, "does not match host name")) {
         return ConnectFailure::TlsVerificationFailed;
+    }
+    if (has(libpqMessage, "server requested a cleartext password")) {
+        return ConnectFailure::CleartextPasswordRefused;
     }
     if (has(libpqMessage, "authentication method") || has(libpqMessage, "channel binding") ||
         has(libpqMessage, "SASL") || has(libpqMessage, "GSSAPI") || has(libpqMessage, "SSPI") ||
@@ -347,6 +352,16 @@ ConnectDiagnosis diagnoseConnectFailure(const QString& libpqMessage, const Conne
             QStringLiteral("Check which method pg_hba.conf selects for this address. "
                            "SCRAM needs PostgreSQL 10 or newer at both ends; GSSAPI and "
                            "SSPI need a Kerberos ticket this process can see."));
+
+    case ConnectFailure::CleartextPasswordRefused:
+        return diagnosed(
+            failure,
+            QStringLiteral("%1 asked for the password in cleartext, and it was not sent.")
+                .arg(where),
+            QStringLiteral("Change the method for this address in pg_hba.conf from "
+                           "\"password\" to \"scram-sha-256\". LDAP, PAM and RADIUS ask "
+                           "the same way and are refused too. If the server never asked "
+                           "for this before, find out who is answering."));
 
     case ConnectFailure::ConnectionClosedEarly:
         return diagnosed(
