@@ -33,7 +33,7 @@ Segments ownSegments() {
         [](dl_phdr_info* info, size_t, void* data) {
             auto* segments = static_cast<Segments*>(data);
             for (int i = 0; i < info->dlpi_phnum; ++i) {
-                const ElfW(Phdr) & header = info->dlpi_phdr[i];
+                const auto& header = info->dlpi_phdr[i];
                 if (header.p_type == PT_GNU_RELRO) {
                     segments->relro = true;
                 } else if (header.p_type == PT_GNU_STACK) {

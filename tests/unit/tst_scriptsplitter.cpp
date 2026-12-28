@@ -10,6 +10,8 @@
 #include <QRandomGenerator>
 #include <QTest>
 
+#include <vector>
+
 #include "core/sql/ScriptSplitter.h"
 #include "core/sql/Splitter.h"
 
@@ -20,7 +22,9 @@ namespace {
 
 struct Outcome {
     QList<QByteArray> texts;
-    QList<qint64> lines;
+    // Not a QList: comparing two empty ones hands memcmp null pointers in
+    // Qt 6.4, which the sanitizers reject.
+    std::vector<qint64> lines;
     std::optional<ScriptRefusal> refusal;
 
     bool operator==(const Outcome& other) const {
@@ -35,7 +39,7 @@ struct Outcome {
 void drain(ScriptSplitter& splitter, Outcome& outcome) {
     while (std::optional<ScriptStatement> statement = splitter.next()) {
         outcome.texts.append(statement->text);
-        outcome.lines.append(statement->firstLine);
+        outcome.lines.push_back(statement->firstLine);
     }
 }
 
@@ -110,7 +114,7 @@ Outcome oracle(const QByteArray& input) {
     Outcome outcome;
     for (const Statement& statement : split(text)) {
         outcome.texts.append(statement.view(text).toUtf8());
-        outcome.lines.append(statement.firstLineOneBased);
+        outcome.lines.push_back(statement.firstLineOneBased);
     }
     return outcome;
 }
@@ -309,7 +313,7 @@ void TestScriptSplitter::multibyteCharactersSurviveEveryCutByteForByte() {
     const QByteArray input = "\n" + statement + ";\n";
     const Outcome outcome = runEverywhere(input);
     QCOMPARE(outcome.texts, QList<QByteArray>{statement});
-    QCOMPARE(outcome.lines, QList<qint64>{2});
+    QCOMPARE(outcome.lines, std::vector<qint64>{2});
 }
 
 void TestScriptSplitter::everyNonAsciiByteIsAnIdentifierCharacterAsInPostgres() {
