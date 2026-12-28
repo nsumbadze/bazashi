@@ -8,6 +8,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include "PgSessionHarness.h"
 #include "PgTestFixture.h"
 #include "core/Error.h"
 #include "db/pg/PgConnectDiagnosis.h"
@@ -22,6 +23,7 @@ class TestPgConnect : public QObject {
 
 private slots:
     void opensAndDiscoversCapabilities();
+    void encryptionIsWhatTheServerSaysItIs();
     void openingAReadOnlySessionSucceeds();
     void refusedConnectionReportsNoSqlStateButANextAction();
     void unknownHostIsReportedClearly();
@@ -62,6 +64,17 @@ void TestPgConnect::opensAndDiscoversCapabilities() {
     session.close();
     QCOMPARE(closed.count(), 1);
     QCOMPARE(session.state(), PgSession::State::Disconnected);
+}
+
+void TestPgConnect::encryptionIsWhatTheServerSaysItIs() {
+    test::SessionHarness harness;
+    QVERIFY2(harness.open(), qPrintable(harness.openError().toDisplayString()));
+    const auto outcome = harness.run(QStringLiteral(
+        "SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid = pg_catalog.pg_backend_pid()"));
+    QCOMPARE(outcome.totalRows(), 1);
+    QCOMPARE(harness.session().capabilities().encryption,
+             outcome.cell(0, 0) == QStringLiteral("t") ? db::Encryption::Tls
+                                                       : db::Encryption::None);
 }
 
 void TestPgConnect::openingAReadOnlySessionSucceeds() {

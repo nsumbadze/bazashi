@@ -1881,8 +1881,11 @@ void MainWindow::testConnection(const db::ConnectionConfig& config, const QStrin
         if (m_dialog != nullptr) {
             m_dialog->showTestResult(
                 true,
-                tr("Connected. PostgreSQL %1.")
-                    .arg(m_testConnection->capabilities().serverVersionString()));
+                tr("Connected. PostgreSQL %1, %2.")
+                    .arg(m_testConnection->capabilities().serverVersionString(),
+                         m_testConnection->capabilities().encryption == db::Encryption::Tls
+                             ? tr("encrypted with TLS")
+                             : tr("not encrypted")));
         }
         m_testConnection->close();
     });

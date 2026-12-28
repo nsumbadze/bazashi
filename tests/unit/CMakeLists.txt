@@ -12,6 +12,12 @@ bazashi_add_test(NAME tst_connectionconfig LABEL unit
     SOURCES tst_connectionconfig.cpp
     LIBS bazashi_db bazashi_core)
 
+# "unit" although it opens sockets: the server is in the test process, so it
+# needs no database and cannot be missing.
+bazashi_add_test(NAME tst_pgsession LABEL unit
+    SOURCES tst_pgsession.cpp ../support/FakePgServer.cpp
+    LIBS bazashi_db bazashi_core)
+
 bazashi_add_test(NAME tst_layering LABEL unit
     SOURCES tst_layering.cpp
     LIBS bazashi_core)

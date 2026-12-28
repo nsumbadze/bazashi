@@ -119,6 +119,11 @@ void TestConnectFailure::classifies_data() {
     QTest::newRow("unsupported auth method")
         << QStringLiteral("authentication method 10 not supported")
         << ConnectFailure::AuthMethodUnsupported;
+    QTest::newRow("cleartext password refused")
+        << QStringLiteral("connection to server at \"10.1.2.3\", port 5432 failed: "
+                          "authentication method requirement \"!password\" failed: server "
+                          "requested a cleartext password")
+        << ConnectFailure::CleartextPasswordRefused;
 
     // --- the socket ------------------------------------------------------
     QTest::newRow("dns") << QStringLiteral(

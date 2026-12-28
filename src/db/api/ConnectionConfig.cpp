@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "db/api/Capabilities.h"
+
 namespace bazashi::db {
 namespace {
 
@@ -67,7 +69,7 @@ const char* toLibpqValue(SslMode mode) noexcept {
     case SslMode::VerifyFull:
         return "verify-full";
     }
-    return "prefer";
+    return "require";
 }
 
 SslMode sslModeFromString(QStringView text) noexcept {
@@ -76,6 +78,9 @@ SslMode sslModeFromString(QStringView text) noexcept {
     }
     if (text.compare(QLatin1String("allow"), Qt::CaseInsensitive) == 0) {
         return SslMode::Allow;
+    }
+    if (text.compare(QLatin1String("prefer"), Qt::CaseInsensitive) == 0) {
+        return SslMode::Prefer;
     }
     if (text.compare(QLatin1String("require"), Qt::CaseInsensitive) == 0) {
         return SslMode::Require;
@@ -86,7 +91,7 @@ SslMode sslModeFromString(QStringView text) noexcept {
     if (text.compare(QLatin1String("verify-full"), Qt::CaseInsensitive) == 0) {
         return SslMode::VerifyFull;
     }
-    return SslMode::Prefer;
+    return SslMode::Require;
 }
 
 bool ConnectionConfig::isValid() const {
@@ -272,6 +277,14 @@ ConnectionParameters ConnectionParameters::build(const ConnectionConfig& config,
     append("dbname", config.database);
     append("user", config.user);
     append("sslmode", QString::fromUtf8(toLibpqValue(config.sslMode)));
+
+    // Never hand over the password itself. A server that asks for it in the
+    // clear gets a refusal instead: nothing short of verify-full proves who is
+    // asking, and an impostor only has to ask. MD5 and SCRAM send a proof of
+    // the password, and trust, peer and certificates send nothing.
+    if (Capabilities::forCompiledLibpq().requireAuth) {
+        append("require_auth", QStringLiteral("!password"));
+    }
 
     // Everything downstream assumes UTF-8: cell bytes are handed to
     // QString::fromUtf8 only after the connection has confirmed this took

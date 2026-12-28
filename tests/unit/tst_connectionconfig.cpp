@@ -59,6 +59,8 @@ private slots:
     void displayTargetContainsNoCredential();
     void arraysAreNullTerminatedForLibpq();
     void coreParametersAreCarried();
+    void thePasswordIsNeverOfferedInCleartext();
+    void anUnreadableSslModeFailsClosed();
     void clientEncodingIsAlwaysUtf8();
     void readOnlyIsAppliedAtConnectTime();
     void readOnlyIsAbsentForWritableConnections();
@@ -129,7 +131,7 @@ void TestConnectionConfig::theConninfoCarriesTheSessionsTermsAndNoPassword() {
             QStringLiteral("%1='%2'").arg(keyword, valueFor(session, keyword.toUtf8().constData()));
         QVERIFY2(conninfo.contains(expected), qPrintable(conninfo));
     }
-    QVERIFY2(!conninfo.contains(QStringLiteral("password")), qPrintable(conninfo));
+    QVERIFY2(!conninfo.contains(QStringLiteral("password=")), qPrintable(conninfo));
 }
 
 void TestConnectionConfig::aConninfoValueCannotIntroduceAKeyword() {
@@ -177,6 +179,33 @@ void TestConnectionConfig::coreParametersAreCarried() {
     QCOMPARE(valueFor(parameters, "dbname"), QStringLiteral("bazashi_test"));
     QCOMPARE(valueFor(parameters, "user"), QStringLiteral("bazashi"));
     QCOMPARE(valueFor(parameters, "sslmode"), QStringLiteral("verify-full"));
+}
+
+void TestConnectionConfig::thePasswordIsNeverOfferedInCleartext() {
+    const ConnectionParameters parameters = ConnectionParameters::build(validConfig(), QString());
+    if (Capabilities::forCompiledLibpq().requireAuth) {
+        QCOMPARE(valueFor(parameters, "require_auth"), QStringLiteral("!password"));
+    } else {
+        // An option libpq does not know fails the connection outright.
+        QVERIFY(!hasKeyword(parameters, "require_auth"));
+    }
+    QVERIFY(!isTuningParameter(QStringLiteral("require_auth")));
+}
+
+void TestConnectionConfig::anUnreadableSslModeFailsClosed() {
+    for (const SslMode mode : {SslMode::Disable,
+                               SslMode::Allow,
+                               SslMode::Prefer,
+                               SslMode::Require,
+                               SslMode::VerifyCa,
+                               SslMode::VerifyFull}) {
+        QCOMPARE(sslModeFromString(QString::fromLatin1(toLibpqValue(mode))), mode);
+    }
+    // A corrupt row, or a mode written by a later version.
+    for (const QString& unknown :
+         {QString(), QStringLiteral("verify"), QStringLiteral("verify-full ")}) {
+        QCOMPARE(sslModeFromString(unknown), SslMode::Require);
+    }
 }
 
 void TestConnectionConfig::clientEncodingIsAlwaysUtf8() {

@@ -57,6 +57,8 @@ enum class SslMode : std::uint8_t {
 };
 
 [[nodiscard]] const char* toLibpqValue(SslMode mode) noexcept;
+/// Anything unrecognised is `require`. A stored mode this version cannot read
+/// must not become one that connects in the clear.
 [[nodiscard]] SslMode sslModeFromString(QStringView text) noexcept;
 
 /// Whether a host is this machine.

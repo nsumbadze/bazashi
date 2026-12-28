@@ -60,6 +60,8 @@ enum class ConnectFailure : std::uint8_t {
     TlsVerificationFailed,
     /// The server asked for an authentication method this client cannot do.
     AuthMethodUnsupported,
+    /// The server asked for the password itself, and was refused it.
+    CleartextPasswordRefused,
     /// The socket closed mid-handshake, with no explanation from the server.
     ConnectionClosedEarly,
 };

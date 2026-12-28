@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "db/api/Capabilities.h"
 
+#include <libpq-fe.h>
+
+#include <cstring>
+#include <memory>
+
 namespace bazashi::db {
+namespace {
+
+/// Asked of the library rather than of a version macro. libpq-fe.h has no
+/// feature macro for require_auth, and an option the *loaded* library does not
+/// know fails every connection outright, so it is that one's answer that counts.
+bool libpqKnowsRequireAuth() {
+    const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)> options(PQconndefaults(),
+                                                                               &PQconninfoFree);
+    if (!options) {
+        return false;
+    }
+    for (const PQconninfoOption* option = options.get(); option->keyword != nullptr; ++option) {
+        if (std::strcmp(option->keyword, "require_auth") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 QString Capabilities::serverVersionString() const {
     if (serverVersionNum <= 0) {
@@ -23,6 +48,8 @@ Capabilities Capabilities::forCompiledLibpq() {
     Capabilities capabilities;
     capabilities.asyncCancel = BAZASHI_LIBPQ_ASYNC_CANCEL != 0;
     capabilities.chunkedRows = BAZASHI_LIBPQ_CHUNK_MODE != 0;
+    static const bool requireAuth = libpqKnowsRequireAuth();
+    capabilities.requireAuth = requireAuth;
     return capabilities;
 }
 

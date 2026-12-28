@@ -553,6 +553,14 @@ QVariant SchemaTreeModel::data(const QModelIndex& index, int role) const {
         // fetch it. See ui::escapeForTooltip.
         switch (node->kind) {
         case NodeKind::Connection:
+            // What happened, not what was asked for: `prefer` connects in the
+            // clear when the server declines TLS, and says nothing.
+            if (node->connection != nullptr && node->connection->isOpen()) {
+                return escapeForTooltip(
+                    node->connection->capabilities().encryption == db::Encryption::Tls
+                        ? QObject::tr("%1 — encrypted with TLS").arg(node->detail)
+                        : QObject::tr("%1 — not encrypted").arg(node->detail));
+            }
             return escapeForTooltip(node->detail);
         case NodeKind::Relation:
             return escapeForTooltip(QStringLiteral("%1 — %2").arg(node->name, node->detail));

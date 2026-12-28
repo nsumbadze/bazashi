@@ -325,6 +325,7 @@ void PgSession::beginInitialize() {
 
     m_capabilities.serverVersionNum = PQserverVersion(m_conn.get());
     m_capabilities.libpqVersionNum = PQlibVersion();
+    m_capabilities.encryption = PQsslInUse(m_conn.get()) != 0 ? Encryption::Tls : Encryption::None;
 
     m_job = Job::Setup;
     m_setupSteps.clear();
