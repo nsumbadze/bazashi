@@ -55,6 +55,9 @@ Connection::~Connection() {
 
 db::pg::PgSession* Connection::createSession(QThread* thread, bool isQuerySession) {
     auto* session = new db::pg::PgSession(nullptr, DbIoPool::shared().resultMemoryBudget());
+    if (!isQuerySession) {
+        session->restrictToCatalog();
+    }
     if (thread != nullptr) {
         session->moveToThread(thread);
     }

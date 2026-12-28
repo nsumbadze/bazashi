@@ -18,7 +18,7 @@ QString schemasQuery(bool includeSystemSchemas) {
     return QStringLiteral(R"SQL(
 SELECT n.nspname AS name,
        pg_catalog.pg_get_userbyid(n.nspowner) AS owner,
-       obj_description(n.oid, 'pg_namespace') AS comment,
+       pg_catalog.obj_description(n.oid, 'pg_namespace'::pg_catalog.name) AS comment,
        (n.nspname IN ('pg_catalog', 'information_schema')) AS is_system
   FROM pg_catalog.pg_namespace n
  WHERE %1
@@ -36,8 +36,8 @@ QString relationsQuery(QStringView schema, bool includeToast) {
     // makes the schema unreadable.
     return QStringLiteral(R"SQL(
 SELECT c.relname AS name,
-       c.relkind::text AS kind,
-       obj_description(c.oid, 'pg_class') AS comment,
+       c.relkind::pg_catalog.text AS kind,
+       pg_catalog.obj_description(c.oid, 'pg_class'::pg_catalog.name) AS comment,
        pg_catalog.pg_get_userbyid(c.relowner) AS owner,
        -- The planner's own estimate, not COUNT(*). Listing a schema must not
        -- cost a full scan of every table in it, and -1 means never analyzed,
@@ -86,7 +86,7 @@ SELECT con.conname AS name,
             WHEN 'u' THEN 'unique'
             WHEN 'c' THEN 'check'
             WHEN 'x' THEN 'exclude'
-            ELSE con.contype::text
+            ELSE con.contype::pg_catalog.text
        END AS kind,
        pg_catalog.pg_get_constraintdef(con.oid) AS definition
   FROM pg_catalog.pg_constraint con
@@ -144,7 +144,7 @@ SELECT a.attname AS name,
        a.attnotnull AS not_null,
        COALESCE(pk.is_primary_key, false) AS is_primary_key,
        pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expression,
-       col_description(a.attrelid, a.attnum) AS comment
+       pg_catalog.col_description(a.attrelid, a.attnum::pg_catalog.int4) AS comment
   FROM pg_catalog.pg_attribute a
   JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -173,8 +173,8 @@ QString databasesQuery(bool includeTemplates) {
 SELECT d.datname AS name,
        pg_catalog.pg_get_userbyid(d.datdba) AS owner,
        pg_catalog.pg_encoding_to_char(d.encoding) AS encoding,
-       CASE WHEN pg_catalog.has_database_privilege(d.datname, 'CONNECT')
-            THEN pg_catalog.pg_size_pretty(pg_catalog.pg_database_size(d.datname))
+       CASE WHEN pg_catalog.has_database_privilege(d.oid, 'CONNECT'::pg_catalog.text)
+            THEN pg_catalog.pg_size_pretty(pg_catalog.pg_database_size(d.oid))
             ELSE NULL END AS size,
        d.datistemplate AS is_template
   FROM pg_catalog.pg_database d
@@ -191,10 +191,12 @@ SELECT b.pid,
        b.usename,
        b.state,
        CASE WHEN b.state_change IS NULL THEN -1
-            ELSE floor(extract(epoch FROM now() - b.state_change))::bigint END,
-       left(b.query, 300)
+            ELSE pg_catalog.floor(
+                extract(epoch FROM pg_catalog.now() - b.state_change)::pg_catalog.float8
+            )::pg_catalog.int8 END,
+       pg_catalog."left"(b.query, 300)
   FROM pg_catalog.pg_stat_activity b
- WHERE b.pid = ANY (pg_catalog.pg_blocking_pids($1::int))
+ WHERE b.pid = ANY (pg_catalog.pg_blocking_pids($1::pg_catalog.int4))
  ORDER BY b.pid
 )SQL");
 }
@@ -204,6 +206,9 @@ QString foreignKeysQuery(QStringView schema, QStringView relation) {
     // column is paired with the referenced column at the *same* position. A
     // pair of unrelated unnests would produce the cross product, which for a
     // two-column key is four rows and two of them wrong.
+    //
+    // ROWS FROM rather than `unnest(a, b)`: the two-array form is grammar the
+    // server only recognises on the *unqualified* name.
     return QStringLiteral(R"SQL(
 SELECT con.conname AS constraint_name,
        src.attname AS column_name,
@@ -216,7 +221,8 @@ SELECT con.conname AS constraint_name,
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
   JOIN pg_catalog.pg_class tc ON tc.oid = con.confrelid
   JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
-  CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(src_attnum, tgt_attnum, ord)
+  CROSS JOIN LATERAL ROWS FROM (pg_catalog.unnest(con.conkey), pg_catalog.unnest(con.confkey))
+       WITH ORDINALITY AS k(src_attnum, tgt_attnum, ord)
   JOIN pg_catalog.pg_attribute src
     ON src.attrelid = con.conrelid AND src.attnum = k.src_attnum
   JOIN pg_catalog.pg_attribute tgt
@@ -249,14 +255,14 @@ QString tableDefinitionQuery(QStringView schema, QStringView relation) {
     //   exist in PostgreSQL 13. Version 18's virtual generated columns
     //   report 'v' and are spelled as such on the other side.
     return QStringLiteral(R"SQL(
-SELECT json_build_object(
-  'kind', c.relkind::text,
-  'persistence', c.relpersistence::text,
-  'name', quote_ident(n.nspname) || '.' || quote_ident(c.relname),
+SELECT pg_catalog.json_build_object(
+  'kind', c.relkind::pg_catalog.text,
+  'persistence', c.relpersistence::pg_catalog.text,
+  'name', pg_catalog.quote_ident(n.nspname::pg_catalog.text) || '.' || pg_catalog.quote_ident(c.relname::pg_catalog.text),
   'partition_key',
       CASE WHEN c.relkind = 'p' THEN pg_catalog.pg_get_partkeydef(c.oid) END,
   'partition_of', (
-      SELECT quote_ident(pn.nspname) || '.' || quote_ident(pc.relname)
+      SELECT pg_catalog.quote_ident(pn.nspname::pg_catalog.text) || '.' || pg_catalog.quote_ident(pc.relname::pg_catalog.text)
         FROM pg_catalog.pg_inherits i
         JOIN pg_catalog.pg_class pc ON pc.oid = i.inhparent
         JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
@@ -264,47 +270,47 @@ SELECT json_build_object(
   'partition_bound',
       CASE WHEN c.relispartition THEN pg_catalog.pg_get_expr(c.relpartbound, c.oid) END,
   'inherits', COALESCE((
-      SELECT json_agg(quote_ident(pn.nspname) || '.' || quote_ident(pc.relname)
+      SELECT pg_catalog.json_agg(pg_catalog.quote_ident(pn.nspname::pg_catalog.text) || '.' || pg_catalog.quote_ident(pc.relname::pg_catalog.text)
                       ORDER BY i.inhseqno)
         FROM pg_catalog.pg_inherits i
         JOIN pg_catalog.pg_class pc ON pc.oid = i.inhparent
         JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
-       WHERE i.inhrelid = c.oid AND NOT c.relispartition), '[]'::json),
+       WHERE i.inhrelid = c.oid AND NOT c.relispartition), '[]'::pg_catalog.json),
   'view_definition',
       CASE WHEN c.relkind IN ('v', 'm') THEN pg_catalog.pg_get_viewdef(c.oid, true) END,
-  'comment', quote_literal(pg_catalog.obj_description(c.oid, 'pg_class')),
+  'comment', pg_catalog.quote_literal(pg_catalog.obj_description(c.oid, 'pg_class'::pg_catalog.name)),
   'columns', COALESCE((
-      SELECT json_agg(json_build_object(
-                 'name', quote_ident(a.attname),
+      SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+                 'name', pg_catalog.quote_ident(a.attname::pg_catalog.text),
                  'type', pg_catalog.format_type(a.atttypid, a.atttypmod),
                  'collation',
                      CASE WHEN a.attcollation <> 0 AND a.attcollation <> t.typcollation
-                          THEN quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END,
+                          THEN pg_catalog.quote_ident(cn.nspname::pg_catalog.text) || '.' || pg_catalog.quote_ident(co.collname::pg_catalog.text) END,
                  'default', pg_catalog.pg_get_expr(d.adbin, d.adrelid),
                  'not_null', a.attnotnull,
-                 'identity', a.attidentity::text,
-                 'generated', a.attgenerated::text,
+                 'identity', a.attidentity::pg_catalog.text,
+                 'generated', a.attgenerated::pg_catalog.text,
                  'local', a.attislocal,
-                 'comment', quote_literal(pg_catalog.col_description(a.attrelid, a.attnum)))
+                 'comment', pg_catalog.quote_literal(pg_catalog.col_description(a.attrelid, a.attnum::pg_catalog.int4)))
              ORDER BY a.attnum)
         FROM pg_catalog.pg_attribute a
         JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
         LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
         LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
         LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-       WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '[]'::json),
+       WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '[]'::pg_catalog.json),
   'constraints', COALESCE((
-      SELECT json_agg(json_build_object(
-                 'name', quote_ident(con.conname),
-                 'type', con.contype::text,
+      SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+                 'name', pg_catalog.quote_ident(con.conname::pg_catalog.text),
+                 'type', con.contype::pg_catalog.text,
                  'definition', pg_catalog.pg_get_constraintdef(con.oid))
-             ORDER BY strpos('puxcf', con.contype::text), con.conname)
+             ORDER BY pg_catalog.strpos('puxcf'::pg_catalog.text, con.contype::pg_catalog.text), con.conname)
         FROM pg_catalog.pg_constraint con
        WHERE con.conrelid = c.oid
          AND con.contype IN ('p', 'u', 'x', 'c', 'f')
-         AND con.conislocal), '[]'::json),
+         AND con.conislocal), '[]'::pg_catalog.json),
   'indexes', COALESCE((
-      SELECT json_agg(pg_catalog.pg_get_indexdef(i.indexrelid) ORDER BY ic.relname)
+      SELECT pg_catalog.json_agg(pg_catalog.pg_get_indexdef(i.indexrelid) ORDER BY ic.relname)
         FROM pg_catalog.pg_index i
         JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
        WHERE i.indrelid = c.oid
@@ -312,7 +318,7 @@ SELECT json_build_object(
              SELECT 1 FROM pg_catalog.pg_constraint con
               WHERE con.conindid = i.indexrelid
                 AND con.conrelid = c.oid
-                AND con.contype IN ('p', 'u', 'x'))), '[]'::json)
+                AND con.contype IN ('p', 'u', 'x'))), '[]'::pg_catalog.json)
 ) AS definition
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace

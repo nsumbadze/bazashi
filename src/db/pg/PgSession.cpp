@@ -44,6 +44,9 @@ const char* commandTuples(const PGresult* result) {
 }
 
 constexpr const char* kShowMaxIdentifierLength = "SHOW max_identifier_length";
+/// pg_temp is named so that it comes last: left out, PostgreSQL searches it
+/// first, and anyone can create objects there.
+constexpr const char* kCatalogSearchPath = "SET search_path = pg_catalog, pg_temp";
 constexpr const char* kSetSessionReadOnly = "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY";
 
 } // namespace
@@ -342,6 +345,11 @@ void PgSession::beginInitialize() {
                 }
             }
         }});
+
+    if (m_catalogOnly) {
+        m_setupSteps.push_back(
+            SetupStep{.sql = QByteArray(kCatalogSearchPath), .onResult = nullptr});
+    }
 
     if (m_config.readOnly) {
         // Belt and braces with the connect-time `options` parameter. Neither is

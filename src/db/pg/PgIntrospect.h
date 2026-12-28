@@ -16,6 +16,13 @@ namespace bazashi::db::pg::introspect {
 /// These return SQL rather than results because the connection layer owns
 /// execution. Keeping the catalog knowledge here and the plumbing there is what
 /// lets the second adapter supply its own without touching the tree model.
+///
+/// **Every function is written pg_catalog.*, and its arguments are cast to the
+/// types it declares.** Unqualified, `quote_ident(relname)` resolves to
+/// anybody's `quote_ident(name)` on the search_path, because an exact match
+/// beats the catalog's `quote_ident(text)`: opening the sidebar would then run
+/// their code as this user. The session these run on also has its search_path
+/// pinned (PgSession::restrictToCatalog), which covers the operators.
 
 /// Schemas, ordered with the ones people actually use first.
 /// Every database on the server this connection is attached to.

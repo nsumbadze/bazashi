@@ -95,6 +95,15 @@ public:
 
     [[nodiscard]] static const char* toString(State state) noexcept;
 
+    /// Pins the session's search_path to pg_catalog, before anything else runs
+    /// on it. For the session that reads the catalogs: a function in somebody
+    /// else's schema that happens to be called `quote_ident` must not be able
+    /// to answer in the server's place, with this user's privileges.
+    ///
+    /// Call before open(). Never for a session running the user's own SQL,
+    /// which has every right to the search_path its role was given.
+    void restrictToCatalog() noexcept { m_catalogOnly = true; }
+
 public slots:
     /// Begins connecting. The password is used only to build the libpq
     /// parameter arrays and is not retained; the caller's own copy is the
@@ -398,6 +407,7 @@ private:
     /// PQconnectStartParams, before the state has moved to Connecting, and the
     /// error was silently swallowed.
     bool m_openInFlight = false;
+    bool m_catalogOnly = false;
     /// The session's transaction state as of the last completed statement.
     TransactionState m_transactionState = TransactionState::Unknown;
 

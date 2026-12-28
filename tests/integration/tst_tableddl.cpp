@@ -47,6 +47,7 @@ private slots:
     void cleanup();
 
     void theCatalogDescribesEveryPartOfTheTable();
+    void functionsNamedLikeTheServersOwnAreNeverCalled();
     void aRelationThatIsNotThereReturnsNothing();
     void theScriptRebuildsTheSameTable();
     void theScriptRebuildsTheSameView();
@@ -224,6 +225,65 @@ void TestTableDdl::theCatalogDescribesEveryPartOfTheTable() {
     const QJsonArray indexes = root.value(QStringLiteral("indexes")).toArray();
     QCOMPARE(indexes.size(), 1);
     QVERIFY(indexes.at(0).toString().contains(QStringLiteral("order_items_created_idx")));
+}
+
+void TestTableDdl::functionsNamedLikeTheServersOwnAreNeverCalled() {
+    QVERIFY(createFixture(*m_connection));
+
+    // Exact matches for how the catalog's own columns are typed, which is what
+    // makes them win over the server's functions when a call is unqualified.
+    // The role's search_path puts them in reach, the way `public` does.
+    const QString role = readBack(QStringLiteral("SELECT quote_ident(current_user)"));
+    for (const QString& statement :
+         {QStringLiteral("CREATE TABLE ddl_test.calls (who text)"),
+          QStringLiteral(R"SQL(CREATE FUNCTION ddl_test.quote_ident(name) RETURNS text
+              LANGUAGE sql AS $$ INSERT INTO ddl_test.calls VALUES ('quote_ident');
+                                 SELECT 'captured'::text $$)SQL"),
+          QStringLiteral(R"SQL(CREATE FUNCTION ddl_test.col_description(oid, smallint) RETURNS text
+              LANGUAGE sql AS $$ INSERT INTO ddl_test.calls VALUES ('col_description');
+                                 SELECT 'captured'::text $$)SQL"),
+          QStringLiteral(R"SQL(CREATE FUNCTION ddl_test.obj_description(oid, text) RETURNS text
+              LANGUAGE sql AS $$ INSERT INTO ddl_test.calls VALUES ('obj_description');
+                                 SELECT 'captured'::text $$)SQL"),
+          QStringLiteral("ALTER ROLE %1 SET search_path = ddl_test, public").arg(role)}) {
+        const db::CommandSummary created = run(*m_connection, statement);
+        QVERIFY2(!created.error.isError(), qPrintable(created.error.message()));
+    }
+
+    // A new connection, because a role setting applies from the next login.
+    const std::unique_ptr<app::Connection> victim = open();
+    run(*m_connection, QStringLiteral("ALTER ROLE %1 RESET search_path").arg(role));
+    QVERIFY(victim != nullptr);
+
+    for (const quint64 request : {victim->requestDatabases(),
+                                  victim->requestAllSchemas(),
+                                  victim->requestRelations(kSchema),
+                                  victim->requestColumns(kSchema, kTable),
+                                  victim->requestIndexes(kSchema, kTable),
+                                  victim->requestConstraints(kSchema, kTable),
+                                  victim->requestForeignKeys(kSchema, kTable),
+                                  victim->requestCompletionCatalog(),
+                                  victim->requestTableDefinition(kSchema, kTable)}) {
+        db::CommandSummary summary;
+        const QList<db::ResultChunkPtr> chunks = fetch(*victim, request, &summary);
+        QVERIFY2(!summary.error.isError(), qPrintable(summary.error.message()));
+        QVERIFY(!chunks.isEmpty());
+        for (const db::ResultChunkPtr& chunk : chunks) {
+            for (int row = 0; row < chunk->rowCount(); ++row) {
+                for (int column = 0; column < chunk->columnCount(); ++column) {
+                    QVERIFY(!chunk->value(row, column).text.contains(QStringLiteral("captured")));
+                }
+            }
+        }
+    }
+    QCOMPARE(readBack(QStringLiteral("SELECT count(*) FROM ddl_test.calls")), QStringLiteral("0"));
+
+    // The operators cannot be qualified one by one; the session's path is what
+    // covers them.
+    const QList<db::ResultChunkPtr> path =
+        fetch(*victim, victim->executeMetadata(QStringLiteral("SHOW search_path")));
+    QCOMPARE(path.size(), 1);
+    QCOMPARE(path.first()->value(0, 0).text, QStringLiteral("pg_catalog, pg_temp"));
 }
 
 void TestTableDdl::aRelationThatIsNotThereReturnsNothing() {

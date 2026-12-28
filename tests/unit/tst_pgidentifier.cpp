@@ -4,6 +4,8 @@
 // rather than stylistic. A table name is attacker-controlled the moment anyone
 // connects to a database they did not create.
 
+#include <QRegularExpression>
+#include <QSet>
 #include <QTest>
 
 #include "core/sql/Splitter.h"
@@ -24,6 +26,7 @@ private slots:
     void doubleQuotesInIdentifiersAreDoubled();
     void qualifiedNamesQuoteBothParts();
     void catalogQueriesEmbedNamesSafely();
+    void catalogQueriesCallOnlyTheServersOwnFunctions();
     void everyListedRelationKindHasALabel();
 };
 
@@ -76,6 +79,67 @@ void TestPgIdentifier::catalogQueriesEmbedNamesSafely() {
     // Grepping for the injected text would not prove anything -- it appears in
     // the *correctly* quoted output too.
     QCOMPARE(bazashi::core::sql::split(query).size(), 1U);
+}
+
+void TestPgIdentifier::catalogQueriesCallOnlyTheServersOwnFunctions() {
+    // An unqualified call is resolved through the search_path, where anyone
+    // who can create a function can put a better match than the server's own.
+    const QString schema = QStringLiteral("app");
+    const QString relation = QStringLiteral("orders");
+    const QStringList queries = {introspect::databasesQuery(true),
+                                 introspect::schemasQuery(false),
+                                 introspect::schemasQuery(true),
+                                 introspect::relationsQuery(schema, true),
+                                 introspect::columnsQuery(schema, relation),
+                                 introspect::completionQuery({schema}, false),
+                                 introspect::completionQuery({}, false),
+                                 introspect::indexesQuery(schema, relation),
+                                 introspect::constraintsQuery(schema, relation),
+                                 introspect::tableDefinitionQuery(schema, relation),
+                                 introspect::foreignKeysQuery(schema, relation),
+                                 introspect::blockersQuery()};
+
+    // Words the grammar itself follows with a parenthesis. None is looked up.
+    const QSet<QString> syntax = {QStringLiteral("and"),
+                                  QStringLiteral("any"),
+                                  QStringLiteral("coalesce"),
+                                  QStringLiteral("exists"),
+                                  QStringLiteral("extract"),
+                                  QStringLiteral("from"),
+                                  QStringLiteral("in"),
+                                  QStringLiteral("k"), // a column alias list
+                                  QStringLiteral("lateral"),
+                                  QStringLiteral("not")};
+    static const QRegularExpression comment(QStringLiteral("--[^\\n]*"));
+    static const QRegularExpression literal(QStringLiteral("'[^']*'"));
+    static const QRegularExpression call(QStringLiteral("([\\w.\"]+)\\s*\\("));
+    static const QRegularExpression cast(QStringLiteral("::\\s*([\\w.]+)"));
+
+    int calls = 0;
+    for (const QString& query : queries) {
+        QString code = query;
+        code.remove(comment);
+        code.replace(literal, QStringLiteral("''"));
+        for (auto it = call.globalMatch(code); it.hasNext();) {
+            const QString name = it.next().captured(1);
+            if (syntax.contains(name.toLower())) {
+                continue;
+            }
+            ++calls;
+            QVERIFY2(name.startsWith(QStringLiteral("pg_catalog.")), qPrintable(name));
+        }
+        for (auto it = cast.globalMatch(code); it.hasNext();) {
+            const QString type = it.next().captured(1);
+            QVERIFY2(type.startsWith(QStringLiteral("pg_catalog.")), qPrintable(type));
+        }
+    }
+    // The scan has to have seen something for its silence to mean anything.
+    QVERIFY(calls > 30);
+
+    // Qualifying this one would break it: the server knows the two-array form
+    // of unnest only by its bare name.
+    static const QRegularExpression pairedUnnest(QStringLiteral("unnest\\([^)]*,"));
+    QVERIFY(!introspect::foreignKeysQuery(schema, relation).contains(pairedUnnest));
 }
 
 void TestPgIdentifier::everyListedRelationKindHasALabel() {
