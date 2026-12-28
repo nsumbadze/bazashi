@@ -22,7 +22,7 @@ Workspace restoration is subject to the user's editor-persistence preferences.
    errors with SQLSTATE and a correctly mapped caret position.
 9. Quit and relaunch restores geometry, splitter sizes, connections, tabs, tab text and
    cursor positions.
-10. A read-only connection is enforced at the session level and re-asserted per execution.
+10. A read-only connection is enforced at the session level and re-asserted per execution, inside a read-only transaction.
 11. `Ctrl+Shift+P` opens a command palette over the live command registry.
 12. The Omarchy theme is applied automatically with live reload. On other systems the
     stock Omarchy themes ship with the application and Tokyo Night, Omarchy's default,

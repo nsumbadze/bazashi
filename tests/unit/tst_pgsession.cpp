@@ -18,6 +18,36 @@ using namespace bazashi;
 using db::pg::PgSession;
 using test::FakePgServer;
 
+namespace {
+
+/// Opens a session on `server` and forgets what opening it sent.
+bool openSession(PgSession& session, FakePgServer& server, bool readOnly) {
+    db::ConnectionConfig config = server.config();
+    config.readOnly = readOnly;
+    QSignalSpy opened(&session, &PgSession::opened);
+    session.open(config, QString());
+    const bool ok = test::waitForCount(opened, 1);
+    server.statements.clear();
+    return ok;
+}
+
+db::CommandSummary run(PgSession& session, const QByteArray& sql) {
+    static quint64 id = 0;
+    db::ExecuteRequest request;
+    request.executionId = ++id;
+    request.sql = sql;
+    QSignalSpy finished(&session, &PgSession::resultFinished);
+    session.execute(request);
+    if (!test::waitForCount(finished, 1, 3000)) {
+        db::CommandSummary summary;
+        summary.error = core::Error(core::ErrorKind::Internal, QStringLiteral("never finished"));
+        return summary;
+    }
+    return finished.at(0).at(1).value<db::CommandSummary>();
+}
+
+} // namespace
+
 class TestPgSession : public QObject {
     Q_OBJECT
 
@@ -25,6 +55,12 @@ private slots:
     void init();
     void aServerAskingForThePasswordInTheClearDoesNotGetIt();
     void anUnencryptedConnectionIsReportedAsOne();
+    void aReadOnlyStatementRunsInsideAReadOnlyTransaction();
+    void aFailedReadOnlyStatementIsRolledBackAndKeepsItsError();
+    void aTransactionTheUserOpensStaysOpen_data();
+    void aTransactionTheUserOpensStaysOpen();
+    void aWrapperThatWillNotEndClosesTheConnection();
+    void aWritableConnectionIsNotWrapped();
 };
 
 void TestPgSession::init() {
@@ -67,6 +103,108 @@ void TestPgSession::anUnencryptedConnectionIsReportedAsOne() {
     QVERIFY(test::waitForCount(opened, 1));
     const auto capabilities = opened.at(0).at(0).value<db::Capabilities>();
     QCOMPARE(capabilities.encryption, db::Encryption::None);
+}
+
+void TestPgSession::aReadOnlyStatementRunsInsideAReadOnlyTransaction() {
+    // A DO block outside a transaction may COMMIT and start another one, which
+    // it can make writable. Inside one, that COMMIT is an error -- so what has
+    // to be true is that there is one, and that it is ours to end.
+    FakePgServer server;
+    PgSession session;
+    QVERIFY(openSession(session, server, true));
+
+    const QByteArray block("DO $$ BEGIN COMMIT; END $$");
+    const db::CommandSummary done = run(session, block);
+    QVERIFY2(!done.error.isError(), qPrintable(done.error.message()));
+    QCOMPARE(server.statements,
+             QStringList({QStringLiteral("SET default_transaction_read_only = on"),
+                          QStringLiteral("BEGIN READ ONLY"),
+                          QString::fromUtf8(block),
+                          QStringLiteral("COMMIT")}));
+    // The user ran one statement, and is told about that one.
+    QCOMPARE(done.commandTag, QStringLiteral("DO"));
+    QVERIFY(!done.multipleResults);
+    QCOMPARE(done.transactionState, db::TransactionState::Idle);
+    QCOMPARE(session.state(), PgSession::State::Idle);
+}
+
+void TestPgSession::aFailedReadOnlyStatementIsRolledBackAndKeepsItsError() {
+    FakePgServer server;
+    server.onStatement = [&server](const QByteArray& sql) -> std::optional<QByteArray> {
+        if (!sql.startsWith("DO")) {
+            return std::nullopt;
+        }
+        server.transactionStatus = 'E';
+        return FakePgServer::errorResponse("2D000", "invalid transaction termination");
+    };
+    PgSession session;
+    QVERIFY(openSession(session, server, true));
+
+    const db::CommandSummary failed = run(session, "DO $$ BEGIN COMMIT; END $$");
+    QCOMPARE(failed.error.sqlState(), QStringLiteral("2D000"));
+    QVERIFY2(failed.error.nextAction().contains(QStringLiteral("read-only")),
+             qPrintable(failed.error.toDisplayString()));
+    QCOMPARE(server.statements.last(), QStringLiteral("ROLLBACK"));
+    QCOMPARE(failed.transactionState, db::TransactionState::Idle);
+}
+
+void TestPgSession::aTransactionTheUserOpensStaysOpen_data() {
+    QTest::addColumn<QByteArray>("sql");
+    QTest::addColumn<QByteArray>("tag");
+    QTest::newRow("begin") << QByteArray("/* mine */ BEGIN READ WRITE") << QByteArray("BEGIN");
+    QTest::newRow("start") << QByteArray("START TRANSACTION") << QByteArray("START TRANSACTION");
+}
+
+void TestPgSession::aTransactionTheUserOpensStaysOpen() {
+    QFETCH(const QByteArray, sql);
+    QFETCH(const QByteArray, tag);
+    FakePgServer server;
+    server.onStatement = [&](const QByteArray& statement) -> std::optional<QByteArray> {
+        return statement == sql ? std::optional(FakePgServer::commandComplete(tag)) : std::nullopt;
+    };
+    PgSession session;
+    QVERIFY(openSession(session, server, true));
+
+    const db::CommandSummary begun = run(session, sql);
+    QVERIFY2(!begun.error.isError(), qPrintable(begun.error.message()));
+    QCOMPARE(begun.transactionState, db::TransactionState::Active);
+    // Whatever mode they asked for, it is read-only before anything else runs.
+    QCOMPARE(server.statements.last(), QStringLiteral("SET TRANSACTION READ ONLY"));
+
+    // And while it is open nothing is wrapped: it is their transaction.
+    server.statements.clear();
+    static_cast<void>(run(session, "SELECT 1"));
+    QCOMPARE(
+        server.statements,
+        QStringList({QStringLiteral("SELECT 1"), QStringLiteral("SET TRANSACTION READ ONLY")}));
+    server.statements.clear();
+    const db::CommandSummary ended = run(session, "COMMIT");
+    QCOMPARE(server.statements, QStringList({QStringLiteral("COMMIT")}));
+    QCOMPARE(ended.transactionState, db::TransactionState::Idle);
+}
+
+void TestPgSession::aWrapperThatWillNotEndClosesTheConnection() {
+    FakePgServer server;
+    server.onStatement = [](const QByteArray& sql) -> std::optional<QByteArray> {
+        return sql == "COMMIT" || sql == "ROLLBACK"
+                   ? std::optional(FakePgServer::errorResponse("XX000", "no"))
+                   : std::nullopt;
+    };
+    PgSession session;
+    QVERIFY(openSession(session, server, true));
+    QSignalSpy lost(&session, &PgSession::lost);
+    const db::CommandSummary failed = run(session, "SELECT 1");
+    QCOMPARE(failed.error.kind(), core::ErrorKind::Connection);
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(session.state(), PgSession::State::Failed);
+}
+
+void TestPgSession::aWritableConnectionIsNotWrapped() {
+    FakePgServer server;
+    PgSession session;
+    QVERIFY(openSession(session, server, false));
+    static_cast<void>(run(session, "SELECT 1"));
+    QCOMPARE(server.statements, QStringList({QStringLiteral("SELECT 1")}));
 }
 
 QTEST_GUILESS_MAIN(TestPgSession)

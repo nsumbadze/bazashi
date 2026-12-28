@@ -72,6 +72,9 @@ Guaranteed, and covered by tests that fail if the protection is removed:
   by a primary key and must affect exactly one row or the whole set is rolled
   back.
 * Text from the server is displayed, never interpreted as markup.
+* On a read-only connection every statement runs inside a read-only transaction
+  that it cannot leave or make writable, whether it is a query, a `DO` block or a
+  procedure call. The server does the refusing.
 
 **Not** guaranteed, and stated plainly because a half-promise is worse than
 none:
@@ -86,5 +89,9 @@ none:
   diagnostics are outside this application's control.
 * Memory wiping is a best-effort reduction of residual copies. It does not
   prevent a password appearing in a core dump.
+* Read-only means what PostgreSQL means by it. A role with the privileges can
+  still, from a read-only transaction, run a program with `COPY … TO PROGRAM`,
+  write server-side files, or reach another connection through `dblink`. Only a
+  role without those privileges is a real limit.
 * `sslmode=require` encrypts but does not authenticate the server. Use
   `verify-full` where you have a CA to verify against.

@@ -204,14 +204,22 @@ private:
     /// from the public State would tangle the two.
     enum class Job : std::uint8_t { None, Setup, Execute, Script, Copy };
 
-    /// The steps one execute() goes through. A read-only session re-asserts its
-    /// GUC first, and any session that finds itself in a transaction afterwards
-    /// rolls it back -- both are statements, so they are phases rather than
-    /// special cases inside the pump.
+    /// The steps one execute() goes through. A read-only session outside a
+    /// transaction re-asserts its GUC and runs the statement inside a read-only
+    /// transaction of our own; inside one of the user's, it makes sure that
+    /// one still is read-only afterwards. Each is a statement, so they are
+    /// phases rather than special cases inside the pump.
     enum class ExecPhase : std::uint8_t {
         None,
         ReassertReadOnly,
+        /// BEGIN READ ONLY. With a transaction open around it, a COMMIT inside
+        /// a DO block or a procedure is an error rather than a way out into a
+        /// transaction the block can make writable.
+        OpenReadOnly,
         UserStatement,
+        /// Ends what OpenReadOnly began -- unless the user's statement was the
+        /// one that began a transaction, which is then theirs to end.
+        CloseReadOnly,
         /// Only on a read-only connection, after any statement that leaves a
         /// transaction open: re-asserts that the transaction is read-only.
         EnforceTransactionReadOnly,
@@ -267,6 +275,9 @@ private:
         /// what decides whether the read-only session GUC is worth re-asserting
         /// (it is not, inside a transaction that would roll the SET back).
         TransactionState transactionBefore = TransactionState::Unknown;
+        /// OpenReadOnly ran, so there is a transaction of ours to end.
+        bool wrapped = false;
+        int closeAttempts = 0;
         bool cancelRequested = false;
         bool cancelDispatchPending = false;
         bool statementDrained = false;
@@ -305,6 +316,12 @@ private:
     void startStatement(const QByteArray& sql);
     void startUserStatement();
     void beginExecutePhase(ExecPhase phase);
+    void onExecutePhaseComplete(Execution& execution);
+    void onUserStatementComplete(Execution& execution);
+    void onCloseReadOnlyComplete(Execution& execution);
+    /// The pump could not send or read. Ends whatever was running: an
+    /// execution still owes its caller a result.
+    void failPump(core::Error error);
     /// PQtransactionStatus(), translated. Reads the server's view rather than
     /// guessing from the SQL that was sent.
     [[nodiscard]] TransactionState readTransactionState() const;
