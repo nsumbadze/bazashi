@@ -21,6 +21,8 @@ bazashi_add_test(NAME tst_pgsession LABEL unit
 bazashi_add_test(NAME tst_layering LABEL unit
     SOURCES tst_layering.cpp
     LIBS bazashi_core)
+target_compile_definitions(tst_connectionconfig PRIVATE
+    "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 target_compile_definitions(tst_layering PRIVATE "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
 bazashi_add_test(NAME tst_hardening LABEL unit

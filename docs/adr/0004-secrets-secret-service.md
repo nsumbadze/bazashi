@@ -63,15 +63,20 @@ get hurt.
   connection parameters are destroyed. This is *best-effort reduction of residual copies*,
   not a guarantee: the password exists as a `QString` between the keyring and that array,
   is copied into the queued call for each of the two sessions, and libpq keeps its own
-  copy. It is not a claim about core dumps.
-* **Third-party diagnostics.** A core dumped by the kernel, a debugger, or a crash
-  reporter is outside what any of this reaches. There is no crash-artifact test, so no
-  crash-artifact claim.
+  copy.
+* **Third-party diagnostics.** The process marks itself undumpable and sets its core limit to
+  zero before it does anything else, so the kernel writes no core for it and another process
+  of the same user cannot attach. A crash handler set up inside the process, or anything run
+  by root, is outside what that reaches.
 * **Transport.** See ADR-0008 and below.
 
 ## Transport, precisely
 
-`sslmode` is the user's choice and the default is libpq's `prefer`.
+`sslmode` is the user's choice. A new connection starts at `require` for a server elsewhere
+and at `prefer` on this machine: loopback, `localhost` or a unix socket, where insisting on
+TLS breaks an ordinary local setup and teaches people to pick `disable`. A mode the user
+picked, or one saved earlier, is never changed. A saved mode that cannot be read is taken as
+`require`.
 
 | Mode | What it gives you |
 |---|---|
@@ -84,13 +89,21 @@ The connection dialog warns on the first row for staging and production connecti
 distinguishes `require` from `verify-full` rather than treating them as one thing.
 `tests/gui/tst_connectiondialog.cpp` covers all three environments against all six modes.
 
+A server that asks for the password itself, rather than a proof of it, is refused in every
+mode: an impostor only has to ask. This also refuses the servers that need it for LDAP, PAM
+or RADIUS. It takes libpq 16 or newer; an older one has no way to say it.
+
+`pg_dump` and `pg_restore` connect with the mode of the connection they were started from,
+and through its tunnel.
+
 What is deliberately **not** claimed: with SCRAM the password itself is not sent in the
 clear even without TLS. An unencrypted connection exposes the authentication exchange and
 every row that follows, which is bad enough without overstating it.
 
 `sslrootcert`, `sslcert` and `sslkey` are **not exposed in the interface**, so `verify-full`
-uses libpq's default locations under `~/.postgresql/`. The `extraParameters` mechanism can
-already carry them programmatically; there is no UI for it yet.
+uses libpq's default locations under `~/.postgresql/`. The `extraParameters` mechanism does
+not carry them either: it is an allowlist of timing and labelling keywords, and a setting
+that can weaken verification is what the list is there to keep out.
 
 ## Workspace confidentiality
 

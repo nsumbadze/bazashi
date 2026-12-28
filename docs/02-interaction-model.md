@@ -448,8 +448,9 @@ by being easier than choosing.
 | Record query history | independently controls history, which is redacted before storage on a best-effort basis. |
 
 For SQL that must not be saved automatically, disable both remembered editor contents
-and history. Clearing stored entries does not securely erase old SQLite journal pages,
-backups or files the user explicitly saved.
+and history. Clearing history also empties SQLite's write-ahead log and deletes the
+backups taken before a migration; a workspace moved aside as damaged and files the user
+explicitly saved are left alone.
 
 Changes apply as they are made rather than on an OK button. Close is the only button,
 because there is nothing to cancel.

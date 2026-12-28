@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <QFile>
 #include <QTest>
 
 #include <functional>
@@ -52,6 +53,7 @@ class TestConnectionConfig : public QObject {
     Q_OBJECT
 
 private slots:
+    void theDocumentedTlsDefaultIsTheOneInTheCode();
     void validationRejectsIncompleteConfigurations();
     void aDatabaseNameCannotBeAConnectionString();
     void theConninfoCarriesTheSessionsTermsAndNoPassword();
@@ -461,6 +463,22 @@ void TestConnectionConfig::loopbackIsRecognisedInEveryFormItComesIn() {
                                   QStringLiteral("localhost.evil.example")}) {
         QVERIFY2(!isLocalHost(remote), qPrintable(remote));
     }
+}
+
+void TestConnectionConfig::theDocumentedTlsDefaultIsTheOneInTheCode() {
+    // ADR-0004 said `prefer` long after the code stopped, and somebody deciding
+    // whether to trust the default reads the document.
+    QFile adr(QStringLiteral(BAZASHI_SOURCE_DIR "/docs/adr/0004-secrets-secret-service.md"));
+    QVERIFY(adr.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(adr.readAll()).simplified();
+    const auto nameFor = [](const char* host) {
+        return QString::fromUtf8(toLibpqValue(defaultSslModeFor(QString::fromLatin1(host))));
+    };
+    const QString sentence =
+        QStringLiteral("starts at `%1` for a server elsewhere and at `%2` on this machine")
+            .arg(nameFor("db.example.com"), nameFor("127.0.0.1"));
+    QVERIFY2(text.contains(sentence), qPrintable(sentence));
+    QVERIFY(!text.contains(QStringLiteral("the default is libpq's")));
 }
 
 QTEST_GUILESS_MAIN(TestConnectionConfig)
