@@ -16,7 +16,6 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QResource>
-#include <QTextStream>
 #include <QTimer>
 
 #include <algorithm>
@@ -222,8 +221,20 @@ QString ThemeManager::omarchyThemeDirectory() {
 }
 
 bool ThemeManager::parseOmarchyColors(const QString& path, Palette& palette) {
+    // A theme is somebody else's directory. Opening a pipe would hang the
+    // window before it is shown, and a real one is a few kilobytes of short
+    // lines.
+    constexpr qint64 kMaxFileBytes = 256LL * 1024;
+    constexpr qsizetype kMaxLineBytes = 4096;
+    if (!QFileInfo(path).isFile()) {
+        return false;
+    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return false;
+    }
+    const QByteArray content = file.read(kMaxFileBytes + 1);
+    if (content.size() > kMaxFileBytes) {
         return false;
     }
 
@@ -237,9 +248,11 @@ bool ThemeManager::parseOmarchyColors(const QString& path, Palette& palette) {
         QStringLiteral(R"RX(^\s*([A-Za-z0-9_-]+)\s*=\s*["']([^"']*)["'])RX"));
 
     QHash<QString, QString> keys;
-    QTextStream stream(&file);
-    while (!stream.atEnd()) {
-        const QRegularExpressionMatch match = entry.match(stream.readLine());
+    for (const QByteArray& line : content.split('\n')) {
+        if (line.size() > kMaxLineBytes) {
+            return false;
+        }
+        const QRegularExpressionMatch match = entry.match(QString::fromUtf8(line));
         if (match.hasMatch()) {
             keys.insert(match.captured(1), match.captured(2).trimmed());
         }

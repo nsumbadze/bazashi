@@ -8,6 +8,8 @@
 #include <QSaveFile>
 #include <QStringDecoder>
 
+#include <algorithm>
+
 namespace bazashi::app {
 namespace {
 
@@ -18,12 +20,26 @@ constexpr qsizetype kBomSize = 3;
 
 SqlFileRead SqlFile::read(const QString& path) {
     SqlFileRead result;
+    const QFileInfo info(path);
+    if (info.exists() && !info.isFile()) {
+        // Before opening it: opening a pipe nobody writes to waits for ever,
+        // and a device has no end.
+        result.error = QObject::tr("%1 is not a regular file.").arg(path);
+        return result;
+    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         result.error = QObject::tr("%1 could not be opened: %2").arg(path, file.errorString());
         return result;
     }
     result.bytes = file.size();
+    // What the size said, and then what there was: a file can grow while it is
+    // read, and one in /proc says it is empty.
+    QByteArray bytes;
+    if (result.bytes <= kMaxEditorBytes) {
+        bytes = file.read(kMaxEditorBytes + 1);
+        result.bytes = std::max<qint64>(result.bytes, bytes.size());
+    }
     if (result.bytes > kMaxEditorBytes) {
         const QLocale locale;
         result.error = QObject::tr("%1 is %2, more than the editor opens (%3). Run it with "
@@ -33,7 +49,6 @@ SqlFileRead SqlFile::read(const QString& path) {
                                 locale.formattedDataSize(kMaxEditorBytes));
         return result;
     }
-    QByteArray bytes = file.readAll();
     if (file.error() != QFileDevice::NoError) {
         result.error = QObject::tr("%1 could not be read: %2").arg(path, file.errorString());
         return result;

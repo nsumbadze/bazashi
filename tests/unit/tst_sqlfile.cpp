@@ -6,6 +6,7 @@
 
 #include "app/SqlFile.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 using bazashi::app::SqlFile;
@@ -40,6 +41,7 @@ private slots:
     void aNewFileIsOwnerOnlyAndAnExistingOneKeepsItsMode();
     void aFailedSaveLeavesThePreviousFileIntact();
     void aMissingFileIsNamed();
+    void onlyARegularFileIsOpened();
 
 private:
     std::unique_ptr<QTemporaryDir> m_directory;
@@ -161,6 +163,18 @@ void TestSqlFile::aMissingFileIsNamed() {
     const auto read = SqlFile::read(file);
     QVERIFY(!read.ok());
     QVERIFY(read.error.contains(file));
+}
+
+void TestSqlFile::onlyARegularFileIsOpened() {
+    // Opening a pipe with no writer never returns, so without the check this
+    // hangs rather than fails.
+    const QString pipe = path(QStringLiteral("pipe.sql"));
+    QCOMPARE(::mkfifo(QFile::encodeName(pipe).constData(), 0600), 0);
+    for (const QString& file : {pipe, m_directory->path(), QStringLiteral("/dev/zero")}) {
+        const auto read = SqlFile::read(file);
+        QVERIFY2(read.error.contains(QStringLiteral("not a regular file")), qPrintable(read.error));
+        QVERIFY(read.text.isEmpty());
+    }
 }
 
 QTEST_GUILESS_MAIN(TestSqlFile)

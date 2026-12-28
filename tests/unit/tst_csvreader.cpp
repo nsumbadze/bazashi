@@ -69,6 +69,9 @@ private slots:
     void anImpossibleDelimiterIsRefusedUpFront();
     void theReportedLineSurvivesANewlineInsideAValue();
     void whatTheExporterWritesComesBackUnchanged();
+    void aRecordHasToEndSomewhere_data();
+    void aRecordHasToEndSomewhere();
+    void aRecordWithinTheLimitsIsRead();
 };
 
 void TestCsvReader::plainRowsSplitOnTheDelimiter() {
@@ -190,6 +193,45 @@ void TestCsvReader::whatTheExporterWritesComesBackUnchanged() {
 
     QCOMPARE(recordsOf("a,b\n,\"\"\n"),
              QStringList({QStringLiteral("[a]|[b]"), QStringLiteral("~|[]")}));
+}
+
+void TestCsvReader::aRecordHasToEndSomewhere_data() {
+    QTest::addColumn<QByteArray>("record");
+    QTest::newRow("a quote never closed") << QByteArray("\"") + QByteArray(5000, 'x');
+    QTest::newRow("doubled quotes") << QByteArray("\"") + QByteArray(5000, '"');
+    QTest::newRow("no line break") << QByteArray(5000, 'x');
+    QTest::newRow("many values") << QByteArray(90, 'x').append(',').repeated(50);
+    QTest::newRow("only commas") << QByteArray(5000, ',');
+}
+
+void TestCsvReader::aRecordHasToEndSomewhere() {
+    QFETCH(const QByteArray, record);
+    QByteArray bytes = "a,b\n" + record;
+    QBuffer buffer(&bytes);
+    QVERIFY(buffer.open(QIODevice::ReadOnly));
+    CsvReader reader(buffer, ',', {.fieldBytes = 100, .recordBytes = 1000});
+    CsvRow row;
+    QVERIFY(reader.next(row));
+    QVERIFY(!reader.next(row));
+    QVERIFY2(reader.error().contains(QStringLiteral("line 2")), qPrintable(reader.error()));
+    // And not because the file ended: the reader has to give up before that.
+    QVERIFY2(!reader.error().contains(QStringLiteral("file ends")), qPrintable(reader.error()));
+    QVERIFY(row.fields.isEmpty());
+}
+
+void TestCsvReader::aRecordWithinTheLimitsIsRead() {
+    // The limit is per record: a file of many is not one large one.
+    QByteArray bytes = (QByteArray(100, 'x') + ",\"" + QByteArray(100, 'y') + "\"\n").repeated(50);
+    QBuffer buffer(&bytes);
+    QVERIFY(buffer.open(QIODevice::ReadOnly));
+    CsvReader reader(buffer, ',', {.fieldBytes = 100, .recordBytes = 1000});
+    CsvRow row;
+    int rows = 0;
+    while (reader.next(row)) {
+        ++rows;
+    }
+    QVERIFY2(!reader.hasError(), qPrintable(reader.error()));
+    QCOMPARE(rows, 50);
 }
 
 QTEST_GUILESS_MAIN(TestCsvReader)

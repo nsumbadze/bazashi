@@ -38,9 +38,10 @@ public:
 
     [[nodiscard]] static bool isLarge(qint64 bytes) noexcept { return bytes > kLargeBytes; }
 
-    /// Reads a UTF-8 file. Refuses one too large for the editor before reading
-    /// it, and one that is not valid UTF-8 rather than showing replacement
-    /// characters that a later save would write back as the file's content.
+    /// Reads a UTF-8 file. Refuses anything but a regular file, one too large
+    /// for the editor -- never reading more than that -- and one that is not valid UTF-8 rather
+    /// than showing replacement characters that a later save would write back as the file's
+    /// content.
     [[nodiscard]] static SqlFileRead read(const QString& path);
 
     /// Writes `text` through QSaveFile, in `format`: a failed write leaves the

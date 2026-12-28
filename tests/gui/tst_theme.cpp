@@ -39,6 +39,8 @@
 #include "ui/StyleAssets.h"
 #include "ui/Theme.h"
 
+#include <sys/stat.h>
+
 using namespace bazashi::ui;
 
 namespace {
@@ -67,6 +69,7 @@ private slots:
     void detectsALightThemeFromItsBackground();
     void missingFileLeavesTheFallbackAlone();
     void aFileWithoutBackgroundOrForegroundIsRejected();
+    void onlyAShortRegularFileIsATheme();
     void surfacesAreDerivedFromTheThemesOwnBackground();
     void productionAccentDoesNotComeFromTheTheme();
     void themeDirectoryHonoursStateAndLegacyConfigHomes();
@@ -270,6 +273,28 @@ void TestTheme::aFileWithoutBackgroundOrForegroundIsRejected() {
 
     Palette palette = ThemeManager::builtInDark();
     QVERIFY(!ThemeManager::parseOmarchyColors(path, palette));
+}
+
+void TestTheme::onlyAShortRegularFileIsATheme() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    Palette palette = ThemeManager::builtInDark();
+
+    // Without the check this hangs: a pipe with no writer never opens.
+    const QString pipe = dir.filePath(QStringLiteral("pipe.toml"));
+    QCOMPARE(::mkfifo(QFile::encodeName(pipe).constData(), 0600), 0);
+    QVERIFY(!ThemeManager::parseOmarchyColors(pipe, palette));
+
+    const QByteArray good = "background = \"#101010\"\nforeground = \"#eeeeee\"\n";
+    const auto parses = [&](const QByteArray& extra) {
+        const QString path = dir.filePath(QStringLiteral("colors.toml"));
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(good + extra) > 0 && file.flush() &&
+               ThemeManager::parseOmarchyColors(path, palette);
+    };
+    QVERIFY(parses("# a comment\n"));
+    QVERIFY(!parses("# " + QByteArray(8192, 'x')));
+    QVERIFY(!parses(QByteArray("# a comment\n").repeated(40000)));
 }
 
 void TestTheme::surfacesAreDerivedFromTheThemesOwnBackground() {

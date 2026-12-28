@@ -29,6 +29,16 @@ struct CsvRow {
     qint64 line = 0;
 };
 
+/// How much of a file one value and one record may take. A quote that is never
+/// closed makes the rest of the file one value, and a file is not always the
+/// one the user meant.
+struct CsvLimits {
+    qint64 fieldBytes = 64LL * 1024 * 1024;
+    /// Counts what the fields cost to hold as well as what is in them, so a
+    /// line of nothing but commas is bounded too.
+    qint64 recordBytes = 128LL * 1024 * 1024;
+};
+
 /// A streaming RFC 4180 reader.
 ///
 /// Streaming because an import file is exactly the file too big to hold twice,
@@ -43,7 +53,7 @@ public:
     /// `delimiter` must be a single ASCII character other than a quote, CR or
     /// LF. Anything else is refused at construction rather than producing
     /// nonsense records.
-    CsvReader(QIODevice& device, char delimiter = ',');
+    explicit CsvReader(QIODevice& device, char delimiter = ',', CsvLimits limits = {});
 
     /// Reads the next record into `row`. False at end of input, and also on
     /// error -- check error() to tell the two apart.
@@ -64,10 +74,15 @@ private:
     /// Consumes a record separator or delimiter after a closing quote, and
     /// rejects anything else -- `"a"b,` is not a value, it is a mistake.
     [[nodiscard]] bool readTerminatorAfterQuote(Terminator& terminator);
+    /// Adds a byte to the field being read. False, with an error, past a limit.
+    [[nodiscard]] bool append(QByteArray& bytes, char byte);
     [[nodiscard]] bool decode(const QByteArray& bytes, QString& out);
 
     QIODevice& m_device;
     char m_delimiter;
+    CsvLimits m_limits;
+    qint64 m_recordBytes = 0;
+    qint64 m_recordLine = 1;
     QByteArray m_buffer;
     int m_position = 0;
     int m_pushedBack = -1;
