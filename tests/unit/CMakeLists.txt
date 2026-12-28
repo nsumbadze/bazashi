@@ -23,6 +23,23 @@ bazashi_add_test(NAME tst_layering LABEL unit
     LIBS bazashi_core)
 target_compile_definitions(tst_layering PRIVATE "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
+bazashi_add_test(NAME tst_hardening LABEL unit
+    SOURCES tst_hardening.cpp
+    LIBS bazashi_core)
+
+# A build that was asked for a keyring and cannot have one has to stop, not go
+# on without. Configured where pkg-config finds nothing.
+add_test(NAME configure_needs_libsecret
+    COMMAND ${CMAKE_COMMAND} -S ${CMAKE_SOURCE_DIR}
+            -B ${CMAKE_CURRENT_BINARY_DIR}/without-libsecret --fresh -G ${CMAKE_GENERATOR}
+            -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} -DCMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}
+            -DBAZASHI_WITH_LIBSECRET=ON -DBAZASHI_BUILD_TESTS=OFF)
+set_tests_properties(configure_needs_libsecret PROPERTIES
+    LABELS unit
+    TIMEOUT 120
+    ENVIRONMENT "PKG_CONFIG_LIBDIR=/nonexistent;PKG_CONFIG_PATH="
+    PASS_REGULAR_EXPRESSION "libsecret-1 not found, and BAZASHI_WITH_LIBSECRET is ON")
+
 bazashi_add_test(NAME tst_querysourcespan LABEL unit
     SOURCES tst_querysourcespan.cpp
     LIBS bazashi_core)
