@@ -40,6 +40,11 @@ set_tests_properties(configure_needs_libsecret PROPERTIES
     ENVIRONMENT "PKG_CONFIG_LIBDIR=/nonexistent;PKG_CONFIG_PATH="
     PASS_REGULAR_EXPRESSION "libsecret-1 not found, and BAZASHI_WITH_LIBSECRET is ON")
 
+bazashi_add_test(NAME tst_workflow LABEL unit
+    SOURCES tst_workflow.cpp
+    LIBS bazashi_core)
+target_compile_definitions(tst_workflow PRIVATE "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+
 bazashi_add_test(NAME tst_querysourcespan LABEL unit
     SOURCES tst_querysourcespan.cpp
     LIBS bazashi_core)
