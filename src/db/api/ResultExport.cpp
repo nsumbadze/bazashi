@@ -2,6 +2,7 @@
 #include "db/api/ResultExport.h"
 
 #include <QLocale>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include <algorithm>
@@ -140,6 +141,20 @@ void appendPrettyCell(QByteArray& out, const QString& text, qsizetype width, boo
 
 } // namespace
 
+QString guardFormula(const QString& text) {
+    if (text.isEmpty() || !QStringView(u"=+-@\t\r").contains(text.front())) {
+        return text;
+    }
+    // Digits, one point, an exponent, and nothing else: `-1+cmd|...` is a
+    // formula that starts like a number.
+    static const QRegularExpression number(
+        QStringLiteral("\\A[+-](?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\z"));
+    if (number.match(text).hasMatch()) {
+        return text;
+    }
+    return QLatin1Char('\'') + text;
+}
+
 const char* toString(ExportFormat format) noexcept {
     switch (format) {
     case ExportFormat::Csv:
@@ -226,7 +241,9 @@ bool ResultExporter::begin() {
                 if (i > 0) {
                     out += m_options.delimiter.toLatin1();
                 }
-                appendCsvField(out, m_columns.at(i).name, m_options.delimiter);
+                const QString& name = m_columns.at(i).name;
+                appendCsvField(
+                    out, m_options.guardFormulas ? guardFormula(name) : name, m_options.delimiter);
             }
             out += '\n';
         }
@@ -260,7 +277,9 @@ void ResultExporter::writeCsvRow(QByteArray& out, const ResultChunk& chunk, int 
             out += "\"\"";
             continue;
         }
-        appendCsvField(out, value.text, m_options.delimiter);
+        appendCsvField(out,
+                       m_options.guardFormulas ? guardFormula(value.text) : value.text,
+                       m_options.delimiter);
     }
     out += '\n';
 }

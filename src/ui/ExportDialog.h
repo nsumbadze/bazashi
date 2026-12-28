@@ -123,6 +123,7 @@ private:
     QComboBox* m_format = nullptr;
     QComboBox* m_delimiter = nullptr;
     QCheckBox* m_header = nullptr;
+    QCheckBox* m_guardFormulas = nullptr;
     QLineEdit* m_table = nullptr;
     QComboBox* m_rows = nullptr;
     QListWidget* m_columns = nullptr;

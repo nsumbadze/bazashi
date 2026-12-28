@@ -204,6 +204,8 @@ private slots:
     void copyingASelectionKeepsRowsAndNulls();
     void copyingAsInsertQuotesValuesAndNames();
     void sparseSelectionsKeepColumnAlignment();
+    void aCopiedValueStaysInItsCell();
+    void theDialogGuardsFormulasUnlessToldNotTo();
 
     void aPrettyExportThroughTheDialogIsAPrivateTextTable_data();
     void aPrettyExportThroughTheDialogIsAPrivateTextTable();
@@ -672,6 +674,34 @@ void TestExportUi::sparseSelectionsKeepColumnAlignment() {
     fill(model);
     QCOMPARE(ui::copySelection(model, {model.index(1, 1), model.index(0, 0)}, {}, true),
              QStringLiteral("id\tname\n1\t\n\ttwo"));
+}
+
+void TestExportUi::aCopiedValueStaysInItsCell() {
+    ui::ResultTableModel model;
+    model.beginResult(columns());
+    const QString value = QStringLiteral("=1\tx\r\n=2");
+    model.appendChunk(chunkOf({{QStringLiteral("-1"), value}}));
+    model.endResult(db::CommandSummary{});
+
+    QCOMPARE(ui::copySelection(model, {model.index(0, 0), model.index(0, 1)}, {}, false),
+             QStringLiteral("-1\t'=1\\tx\\r\\n=2"));
+    // Alone it is the value, exactly.
+    QCOMPARE(ui::copySelection(model, {model.index(0, 1)}, {}, false), value);
+}
+
+void TestExportUi::theDialogGuardsFormulasUnlessToldNotTo() {
+    ui::ExportDialog dialog(ui::ExportSubject{.rowsLoaded = 1,
+                                              .complete = true,
+                                              .pendingEdits = 0,
+                                              .qualifiedTable = {},
+                                              .baseName = QStringLiteral("t"),
+                                              .columnNames = {},
+                                              .totalRows = -1});
+    auto* guard = dialog.findChild<QCheckBox*>(QStringLiteral("guardFormulas"));
+    QVERIFY(guard != nullptr);
+    QVERIFY(dialog.options().guardFormulas);
+    guard->setChecked(false);
+    QVERIFY(!dialog.options().guardFormulas);
 }
 
 void TestExportUi::copyingAsInsertQuotesValuesAndNames() {
