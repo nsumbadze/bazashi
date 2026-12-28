@@ -213,6 +213,15 @@ public:
     /// Every keyword present, in order. Used by tests and diagnostics.
     [[nodiscard]] QStringList keywordList() const;
 
+    /// The same connection as one conninfo string, for the PostgreSQL client
+    /// tools. Every parameter a session gets is in it -- the SSL mode and the
+    /// read-only option above all -- because a dump that reaches the server on
+    /// weaker terms than the session beside it is a downgrade nobody asked for.
+    ///
+    /// Never holds a password: this ends up in argv. Values are quoted, so
+    /// none of them can introduce a keyword of its own.
+    [[nodiscard]] static QString conninfo(const ConnectionConfig& config);
+
     /// Renders the parameters with the password replaced. Safe to log; this is
     /// the only rendering of a connection that anything is allowed to print.
     [[nodiscard]] QString toRedactedString() const;

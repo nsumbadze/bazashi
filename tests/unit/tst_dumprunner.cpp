@@ -44,6 +44,8 @@ class TestDumpRunner : public QObject {
 private slots:
     void theCommandLineNeverCarriesThePassword();
     void theCommandLineCarriesWhereItConnects();
+    void everyToolConnectsOnTheSessionsTerms();
+    void aRestoreIgnoresThePsqlStartupFile();
     void formatAndContentsBecomeFlags();
     void namedTablesBecomeTableFlags();
     void thePasswordFileIsReadableByItsOwnerOnly();
@@ -66,11 +68,42 @@ void TestDumpRunner::theCommandLineNeverCarriesThePassword() {
 
 void TestDumpRunner::theCommandLineCarriesWhereItConnects() {
     const QStringList arguments = app::DumpRunner::argumentsFor(requestWith(QString()));
-    QVERIFY(arguments.contains(QStringLiteral("--host=db.internal")));
-    QVERIFY(arguments.contains(QStringLiteral("--port=5433")));
-    QVERIFY(arguments.contains(QStringLiteral("--username=reader")));
-    QVERIFY(arguments.contains(QStringLiteral("--dbname=orders")));
+    const QString conninfo = arguments.filter(QStringLiteral("--dbname=")).value(0);
+    QVERIFY2(conninfo.contains(QStringLiteral("host='db.internal'")), qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("port='5433'")), qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("user='reader'")), qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("dbname='orders'")), qPrintable(conninfo));
     QVERIFY(arguments.contains(QStringLiteral("--file=/tmp/orders.sql")));
+}
+
+void TestDumpRunner::everyToolConnectsOnTheSessionsTerms() {
+    app::DumpRequest request = requestWith(QStringLiteral("hunter2-not-in-argv"));
+    request.connection.sslMode = db::SslMode::VerifyFull;
+    request.connection.readOnly = true;
+    const QString path = QStringLiteral("/tmp/orders.sql");
+
+    for (const QStringList& arguments : {app::DumpRunner::argumentsFor(request),
+                                         app::DumpRunner::archiveArgumentsFor(request, path),
+                                         app::DumpRunner::scriptArgumentsFor(request, path)}) {
+        const QString joined = arguments.join(QLatin1Char('\n'));
+        const QStringList targets = arguments.filter(QStringLiteral("--dbname="));
+        QCOMPARE(targets.size(), 1);
+        // Left out, libpq would use `prefer`: TLS if the server feels like it.
+        QVERIFY2(targets.first().contains(QStringLiteral("sslmode='verify-full'")),
+                 qPrintable(joined));
+        QVERIFY2(targets.first().contains(QStringLiteral("default_transaction_read_only=on")),
+                 qPrintable(joined));
+        // A second source for any of these could disagree with the first.
+        QVERIFY2(arguments.filter(QStringLiteral("--host")).isEmpty(), qPrintable(joined));
+        QVERIFY2(!joined.contains(request.password), qPrintable(joined));
+    }
+}
+
+void TestDumpRunner::aRestoreIgnoresThePsqlStartupFile() {
+    const QStringList arguments = app::DumpRunner::scriptArgumentsFor(
+        requestWith(QString()), QStringLiteral("/tmp/orders.sql"));
+    QVERIFY(arguments.contains(QStringLiteral("--no-psqlrc")));
+    QVERIFY(arguments.contains(QStringLiteral("--set=ON_ERROR_STOP=1")));
 }
 
 void TestDumpRunner::formatAndContentsBecomeFlags() {

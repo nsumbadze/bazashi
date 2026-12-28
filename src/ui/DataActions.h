@@ -4,6 +4,9 @@
 #include <QObject>
 #include <QString>
 
+#include <optional>
+
+#include "db/api/ConnectionConfig.h"
 #include "db/api/ResultExport.h"
 #include "db/api/TableQuery.h"
 
@@ -53,6 +56,12 @@ public:
     void copyDdl(app::Connection& connection, const db::TableQuery& target);
     void dump(app::Connection& connection);
     void restore(app::Connection& connection);
+    /// Where pg_dump and psql should connect for `connection`: wherever its own
+    /// sessions do. Empty for a tunnelled connection that is not open, which
+    /// has no tunnel to go through -- the saved address is only meaningful from
+    /// the far side of it.
+    [[nodiscard]] static std::optional<db::ConnectionConfig>
+    toolTarget(const app::Connection& connection);
 
 signals:
     /// An import finished, so anything showing that connection is stale.

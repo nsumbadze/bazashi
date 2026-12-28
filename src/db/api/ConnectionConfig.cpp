@@ -124,6 +124,13 @@ QString ConnectionConfig::validationError() const {
     if (database.trimmed().isEmpty()) {
         return QStringLiteral("A database name is required.");
     }
+    // The client tools, and libpq when asked to, read a database name holding
+    // either of these as a whole connection string: `host=elsewhere` would be
+    // a destination, not a name.
+    if (database.contains(QLatin1Char('=')) || database.contains(QLatin1String("://"))) {
+        return QStringLiteral("A database name cannot contain \"=\" or \"://\": PostgreSQL tools "
+                              "read such a name as a connection string.");
+    }
     if (user.trimmed().isEmpty()) {
         return QStringLiteral("A user name is required.");
     }
@@ -304,6 +311,23 @@ ConnectionParameters ConnectionParameters::build(const ConnectionConfig& config,
 
     parameters.rebuildPointers();
     return parameters;
+}
+
+QString ConnectionParameters::conninfo(const ConnectionConfig& config) {
+    // Built from the parameters a session would use rather than listed again
+    // here, so a keyword added to build() cannot be forgotten by the tools.
+    const ConnectionParameters parameters = build(config, QString());
+
+    QStringList parts;
+    parts.reserve(static_cast<qsizetype>(parameters.m_keywords.size()));
+    for (std::size_t i = 0; i < parameters.m_keywords.size(); ++i) {
+        QString value = QString::fromUtf8(parameters.m_values[i]);
+        value.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+        value.replace(QLatin1Char('\''), QStringLiteral("\\'"));
+        parts.append(
+            QStringLiteral("%1='%2'").arg(QString::fromUtf8(parameters.m_keywords[i]), value));
+    }
+    return parts.join(QLatin1Char(' '));
 }
 
 QStringList ConnectionParameters::keywordList() const {

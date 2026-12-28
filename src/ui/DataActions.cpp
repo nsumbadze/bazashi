@@ -594,13 +594,33 @@ void DataActions::copyDdl(app::Connection& connection, const db::TableQuery& tar
     m_statusBar.showMessage(tr("Reading the definition of %1.%2\u2026").arg(schema, relation));
 }
 
+std::optional<db::ConnectionConfig> DataActions::toolTarget(const app::Connection& connection) {
+    if (std::optional<db::ConnectionConfig> target = connection.sessionTarget()) {
+        return target;
+    }
+    if (connection.config().sshEnabled) {
+        return std::nullopt;
+    }
+    return connection.config();
+}
+
 void DataActions::dump(app::Connection& connection) {
-    DumpDialog dialog(
-        connection.config(), passwordFor(connection), DumpDialog::Mode::Dump, &m_parent);
+    const std::optional<db::ConnectionConfig> target = toolTarget(connection);
+    if (!target) {
+        m_statusBar.showMessage(
+            tr("Open the connection first: a dump goes through its SSH tunnel."), 8000);
+        return;
+    }
+    DumpDialog dialog(*target, passwordFor(connection), DumpDialog::Mode::Dump, &m_parent);
     static_cast<void>(runDialog(dialog));
 }
 
 void DataActions::restore(app::Connection& connection) {
+    if (!toolTarget(connection)) {
+        m_statusBar.showMessage(
+            tr("Open the connection first: a restore goes through its SSH tunnel."), 8000);
+        return;
+    }
     // Restoring writes over every table in the database, so it asks once and
     // names it: the database is the thing people get wrong when two
     // connections differ only by that.
@@ -614,8 +634,12 @@ void DataActions::restore(app::Connection& connection) {
         return;
     }
 
-    DumpDialog dialog(
-        connection.config(), passwordFor(connection), DumpDialog::Mode::Restore, &m_parent);
+    // Asked again after the question: the connection can close while it is up.
+    const std::optional<db::ConnectionConfig> target = toolTarget(connection);
+    if (!target) {
+        return;
+    }
+    DumpDialog dialog(*target, passwordFor(connection), DumpDialog::Mode::Restore, &m_parent);
     static_cast<void>(runDialog(dialog));
 }
 

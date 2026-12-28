@@ -30,6 +30,8 @@ enum class DumpContents : std::uint8_t {
 };
 
 struct DumpRequest {
+    /// Where the tool connects: `Connection::sessionTarget()`, not the saved
+    /// config, so a tunnelled connection is dumped through its tunnel.
     db::ConnectionConfig connection;
     QString password;
     QString outputPath;
@@ -66,6 +68,12 @@ public:
     [[nodiscard]] static QString findTool(const QString& name);
     /// What a request would run, for the user to read before agreeing to it.
     [[nodiscard]] static QStringList argumentsFor(const DumpRequest& request);
+    /// What restoring `path` would run: pg_restore for an archive, psql for a
+    /// plain SQL script.
+    [[nodiscard]] static QStringList archiveArgumentsFor(const DumpRequest& request,
+                                                         const QString& path);
+    [[nodiscard]] static QStringList scriptArgumentsFor(const DumpRequest& request,
+                                                        const QString& path);
 
     /// The single .pgpass line this run needs, with `:` and `\` escaped.
     /// Public so a test can check the escaping without starting a process.

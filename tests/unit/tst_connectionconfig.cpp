@@ -53,6 +53,9 @@ class TestConnectionConfig : public QObject {
 
 private slots:
     void validationRejectsIncompleteConfigurations();
+    void aDatabaseNameCannotBeAConnectionString();
+    void theConninfoCarriesTheSessionsTermsAndNoPassword();
+    void aConninfoValueCannotIntroduceAKeyword();
     void displayTargetContainsNoCredential();
     void arraysAreNullTerminatedForLibpq();
     void coreParametersAreCarried();
@@ -96,6 +99,48 @@ void TestConnectionConfig::validationRejectsIncompleteConfigurations() {
     ConnectionConfig noTimeout = validConfig();
     noTimeout.connectTimeout = std::chrono::milliseconds::zero();
     QVERIFY(!noTimeout.isValid());
+}
+
+void TestConnectionConfig::aDatabaseNameCannotBeAConnectionString() {
+    for (const QString& name : {QStringLiteral("host=elsewhere"),
+                                QStringLiteral("orders sslmode=disable"),
+                                QStringLiteral("postgresql://elsewhere/orders")}) {
+        ConnectionConfig config = validConfig();
+        config.database = name;
+        QVERIFY2(!config.isValid(), qPrintable(name));
+    }
+
+    ConnectionConfig odd = validConfig();
+    odd.database = QStringLiteral("o'brien: 2024/q1");
+    QVERIFY2(odd.isValid(), qPrintable(odd.validationError()));
+}
+
+void TestConnectionConfig::theConninfoCarriesTheSessionsTermsAndNoPassword() {
+    ConnectionConfig config = validConfig();
+    config.sslMode = SslMode::VerifyFull;
+    config.readOnly = true;
+
+    // Compared against the arrays rather than a fixed list: a keyword added
+    // for sessions has to reach the client tools too.
+    const QString conninfo = ConnectionParameters::conninfo(config);
+    const ConnectionParameters session = ConnectionParameters::build(config, QString());
+    for (const QString& keyword : session.keywordList()) {
+        const QString expected =
+            QStringLiteral("%1='%2'").arg(keyword, valueFor(session, keyword.toUtf8().constData()));
+        QVERIFY2(conninfo.contains(expected), qPrintable(conninfo));
+    }
+    QVERIFY2(!conninfo.contains(QStringLiteral("password")), qPrintable(conninfo));
+}
+
+void TestConnectionConfig::aConninfoValueCannotIntroduceAKeyword() {
+    ConnectionConfig config = validConfig();
+    config.user = QStringLiteral("x' sslmode='disable");
+    config.database = QStringLiteral("back\\slash");
+
+    const QString conninfo = ConnectionParameters::conninfo(config);
+    QVERIFY2(conninfo.contains(QStringLiteral("user='x\\' sslmode=\\'disable'")),
+             qPrintable(conninfo));
+    QVERIFY2(conninfo.contains(QStringLiteral("dbname='back\\\\slash'")), qPrintable(conninfo));
 }
 
 void TestConnectionConfig::displayTargetContainsNoCredential() {

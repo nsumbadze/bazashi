@@ -21,9 +21,10 @@ QString pgpassField(const QString& value) {
 }
 
 QStringList connectionArguments(const db::ConnectionConfig& config) {
-    return {QStringLiteral("--host=%1").arg(config.host),
-            QStringLiteral("--port=%1").arg(config.port),
-            QStringLiteral("--username=%1").arg(config.user),
+    // One conninfo rather than --host, --port and --username: the tools have
+    // no flag for the SSL mode, and without it they fall back to libpq's
+    // `prefer`, which carries on in the clear when a server declines TLS.
+    return {QStringLiteral("--dbname=%1").arg(db::ConnectionParameters::conninfo(config)),
             // Never prompt. A tool that stops on a terminal prompt inside a
             // GUI is a tool that hangs with no visible reason.
             QStringLiteral("--no-password")};
@@ -48,7 +49,6 @@ QString DumpRunner::findTool(const QString& name) {
 
 QStringList DumpRunner::argumentsFor(const DumpRequest& request) {
     QStringList arguments = connectionArguments(request.connection);
-    arguments.append(QStringLiteral("--dbname=%1").arg(request.connection.database));
 
     switch (request.format) {
     case DumpFormat::Plain:
@@ -253,19 +253,29 @@ bool DumpRunner::restore(const DumpRequest& request, const QString& path) {
         isArchive = probe.read(5) == QByteArray("PGDMP");
     }
 
-    QStringList arguments = connectionArguments(request.connection);
-    arguments.append(QStringLiteral("--dbname=%1").arg(request.connection.database));
-
     if (isArchive) {
-        if (request.cleanFirst) {
-            arguments.append(QStringLiteral("--clean"));
-            arguments.append(QStringLiteral("--if-exists"));
-        }
-        arguments.append(QStringLiteral("--verbose"));
-        arguments.append(path);
-        return start(QStringLiteral("pg_restore"), arguments, request, path);
+        return start(
+            QStringLiteral("pg_restore"), archiveArgumentsFor(request, path), request, path);
     }
+    return start(QStringLiteral("psql"), scriptArgumentsFor(request, path), request, path);
+}
 
+QStringList DumpRunner::archiveArgumentsFor(const DumpRequest& request, const QString& path) {
+    QStringList arguments = connectionArguments(request.connection);
+    if (request.cleanFirst) {
+        arguments.append(QStringLiteral("--clean"));
+        arguments.append(QStringLiteral("--if-exists"));
+    }
+    arguments.append(QStringLiteral("--verbose"));
+    arguments.append(path);
+    return arguments;
+}
+
+QStringList DumpRunner::scriptArgumentsFor(const DumpRequest& request, const QString& path) {
+    QStringList arguments = connectionArguments(request.connection);
+    // The user's ~/.psqlrc is written for an interactive prompt. Here it could
+    // change what the script does before its first line runs.
+    arguments.append(QStringLiteral("--no-psqlrc"));
     // Stop at the first error rather than plough on: a script that half
     // applied is worse than one that did not start, and the message that
     // matters is the first one.
@@ -273,7 +283,7 @@ bool DumpRunner::restore(const DumpRequest& request, const QString& path) {
     arguments.append(QStringLiteral("--single-transaction"));
     arguments.append(QStringLiteral("--quiet"));
     arguments.append(QStringLiteral("--file=%1").arg(path));
-    return start(QStringLiteral("psql"), arguments, request, path);
+    return arguments;
 }
 
 } // namespace bazashi::app
