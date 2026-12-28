@@ -5,11 +5,9 @@
 #include <QPointer>
 #include <QWidget>
 
-class QMenu;
+#include "app/CommandRegistry.h"
 
-namespace bazashi::app {
-class CommandRegistry;
-}
+class QMenu;
 
 namespace bazashi::ui {
 class ResultGrid;
@@ -33,7 +31,10 @@ private:
     void copyGrid(bool headers, bool insert);
     QAction* addMenuAction(QMenu& menu, const QString& id, const QString& title = {});
 
-    app::CommandRegistry& m_registry;
+    /// Null once the registry is going. The window owns both, and its own
+    /// destruction moves the focus -- which lands here -- after its members,
+    /// the registry among them, are gone.
+    QPointer<app::CommandRegistry> m_registry;
     QWidget* m_window;
     QPointer<QWidget> m_target;
 };
