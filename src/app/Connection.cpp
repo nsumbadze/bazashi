@@ -328,6 +328,10 @@ quint64 Connection::executeMetadata(const QString& sql) {
     return executionId;
 }
 
+quint64 Connection::executeMetadata(const db::BoundStatement& statement) {
+    return executeMetadataBound(statement.sql, statement.parameters);
+}
+
 quint64 Connection::executeMetadataBound(const QString& sql,
                                          QList<std::optional<QByteArray>> parameters) {
     db::ExecuteRequest request;

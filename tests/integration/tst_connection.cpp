@@ -47,6 +47,7 @@ private slots:
     void connectDeadlineFiresOnAPoolThread();
     void concurrentCatalogQueriesQueueRatherThanCollide();
     void boundParametersReachTheServerAsValues();
+    void aTextFilterWorksWithoutStandardConformingStrings();
     void aDroppedLinkIsAnnouncedRatherThanDiscovered();
 
 private:
@@ -324,6 +325,34 @@ void TestConnection::boundParametersReachTheServerAsValues() {
                         wholeBuffer(QStringLiteral("SELECT count(*) FROM app.customer")));
     QVERIFY(test::waitForCount(finished, 2, 15000));
     QVERIFY(!finished.at(1).at(1).value<db::CommandSummary>().error.isError());
+}
+
+void TestConnection::aTextFilterWorksWithoutStandardConformingStrings() {
+    // With it off, a backslash before the closing quote of a literal is an
+    // escape, and `ESCAPE '\\'` never ends.
+    auto connection = makeConnection();
+    QSignalSpy opened(connection.get(), &app::Connection::opened);
+    QSignalSpy finished(connection.get(), &app::Connection::resultFinished);
+    connection->open(test::passwordFromDsn());
+    QVERIFY(test::waitForCount(opened, 1, 15000));
+
+    const quint64 off =
+        connection->executeBound(QStringLiteral("SET standard_conforming_strings = off"), {});
+    db::TableQuery query;
+    query.schema = QStringLiteral("app");
+    query.relation = QStringLiteral("customer");
+    db::ColumnFilter filter;
+    filter.column = QStringLiteral("id");
+    filter.op = db::FilterOperator::Contains;
+    filter.value = QStringLiteral("1_%!\\'");
+    query.filters.append(filter);
+    const quint64 page = connection->browsePage(query);
+    for (const quint64 id : {off, page}) {
+        const int at = test::waitForResult(finished, id);
+        QVERIFY(at >= 0);
+        const auto summary = finished.at(at).at(1).value<db::CommandSummary>();
+        QVERIFY2(!summary.error.isError(), qPrintable(summary.error.toDisplayString()));
+    }
 }
 
 void TestConnection::aDroppedLinkIsAnnouncedRatherThanDiscovered() {

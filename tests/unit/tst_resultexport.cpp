@@ -230,6 +230,10 @@ void TestResultExport::sqlNamesItsColumnsAndQuotesItsValues() {
     // column order -- which changes when somebody adds a column.
     QVERIFY2(out.contains(QStringLiteral("INSERT INTO \"app\".\"customer\" (\"id\", \"note\")")),
              qPrintable(out));
+    // Whoever runs the file may have it off, and then a value ending in a
+    // backslash lets the rest of the row out of its literal.
+    QVERIFY2(out.startsWith(QStringLiteral("SET standard_conforming_strings = on;\n")),
+             qPrintable(out));
     // The apostrophe is doubled, not backslash-escaped: with
     // standard_conforming_strings on, a backslash is an ordinary character.
     QVERIFY2(out.contains(QStringLiteral("'it''s here'")), qPrintable(out));

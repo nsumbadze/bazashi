@@ -1,53 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Catalog queries are built by string composition, so quoting is load-bearing
-// rather than stylistic. A table name is attacker-controlled the moment anyone
+// Identifiers are quoted into the text and values are bound, never the other
+// way round. A table name is attacker-controlled the moment anyone
 // connects to a database they did not create.
 
 #include <QRegularExpression>
 #include <QSet>
 #include <QTest>
 
-#include "core/sql/Splitter.h"
 #include "db/pg/PgIdentifier.h"
 #include "db/pg/PgIntrospect.h"
 #include "support/TestSupport.h"
 
+using namespace bazashi;
 using namespace bazashi::db::pg;
 
 class TestPgIdentifier : public QObject {
     Q_OBJECT
 
 private slots:
-    void plainValuesAreSimplyQuoted();
-    void singleQuotesAreDoubled();
-    void backslashesAreDoubledSoTheValueSurvivesEitherStringMode();
     void identifiersAreAlwaysQuoted();
     void doubleQuotesInIdentifiersAreDoubled();
     void qualifiedNamesQuoteBothParts();
-    void catalogQueriesEmbedNamesSafely();
+    void catalogQueriesBindTheirNames();
+    void noCatalogQueryHasABackslashInALiteral();
     void catalogQueriesCallOnlyTheServersOwnFunctions();
     void everyListedRelationKindHasALabel();
 };
-
-void TestPgIdentifier::plainValuesAreSimplyQuoted() {
-    QCOMPARE(quoteLiteral(QStringLiteral("public")), QStringLiteral("'public'"));
-    QCOMPARE(quoteLiteral(QStringLiteral("")), QStringLiteral("''"));
-}
-
-void TestPgIdentifier::singleQuotesAreDoubled() {
-    QCOMPARE(quoteLiteral(QStringLiteral("o'brien")), QStringLiteral("'o''brien'"));
-    // The shape of an injection attempt: the literal must not end early.
-    QCOMPARE(quoteLiteral(QStringLiteral("x'; DROP TABLE t; --")),
-             QStringLiteral("'x''; DROP TABLE t; --'"));
-}
-
-void TestPgIdentifier::backslashesAreDoubledSoTheValueSurvivesEitherStringMode() {
-    // A backslash is only special in an E'' literal, which this never produces
-    // -- but doubling keeps the value identical whichever way
-    // standard_conforming_strings is set.
-    QCOMPARE(quoteLiteral(QStringLiteral("a\\b")), QStringLiteral("'a\\\\b'"));
-}
 
 void TestPgIdentifier::identifiersAreAlwaysQuoted() {
     // Unconditional quoting removes the question of which names need it, and
@@ -66,19 +45,37 @@ void TestPgIdentifier::qualifiedNamesQuoteBothParts() {
              QStringLiteral("\"app\".\"Mixed Case Table\""));
 }
 
-void TestPgIdentifier::catalogQueriesEmbedNamesSafely() {
-    const QString query =
-        introspect::columnsQuery(QStringLiteral("ap'p"), QStringLiteral("t'; DROP TABLE x; --"));
+void TestPgIdentifier::catalogQueriesBindTheirNames() {
+    // Quoted into the text, a name is only as safe as our guess at how this
+    // server reads a literal, and standard_conforming_strings can be off for
+    // one role. Bound, there is no literal.
+    const QString schema = QStringLiteral("a\\'p");
+    const QString relation = QStringLiteral("t'; DROP TABLE x; --");
+    const QList<std::optional<QByteArray>> both = {schema.toUtf8(), relation.toUtf8()};
+    for (const db::BoundStatement& query : {introspect::columnsQuery(schema, relation),
+                                            introspect::indexesQuery(schema, relation),
+                                            introspect::constraintsQuery(schema, relation),
+                                            introspect::tableDefinitionQuery(schema, relation),
+                                            introspect::foreignKeysQuery(schema, relation)}) {
+        QCOMPARE(query.parameters, both);
+        QVERIFY(query.sql.contains(QStringLiteral("n.nspname = $1")));
+        QVERIFY(query.sql.contains(QStringLiteral("c.relname = $2")));
+        QVERIFY(!query.sql.contains(QStringLiteral("DROP TABLE")));
+    }
+    const db::BoundStatement relations = introspect::relationsQuery(schema, false);
+    QCOMPARE(relations.parameters, QList<std::optional<QByteArray>>{schema.toUtf8()});
+    QVERIFY(relations.sql.contains(QStringLiteral("n.nspname = $1")));
+    const db::BoundStatement completion = introspect::completionQuery({schema, relation}, false);
+    QCOMPARE(completion.parameters, both);
+    QVERIFY(completion.sql.contains(QStringLiteral("IN ($1, $2)")));
+}
 
-    QVERIFY(query.contains(QStringLiteral("'ap''p'")));
-    QVERIFY(query.contains(QStringLiteral("'t''; DROP TABLE x; --'")));
-
-    // The check that actually means something: run the composed query through
-    // the project's own SQL lexer. If the quoting had failed, the injected
-    // semicolon would end the statement and the splitter would report two.
-    // Grepping for the injected text would not prove anything -- it appears in
-    // the *correctly* quoted output too.
-    QCOMPARE(bazashi::core::sql::split(query).size(), 1U);
+void TestPgIdentifier::noCatalogQueryHasABackslashInALiteral() {
+    for (const QString& query : {introspect::schemasQuery(false),
+                                 introspect::completionQuery({}, false).sql,
+                                 introspect::databasesQuery(false)}) {
+        QVERIFY2(!query.contains(QLatin1Char('\\')), qPrintable(query));
+    }
 }
 
 void TestPgIdentifier::catalogQueriesCallOnlyTheServersOwnFunctions() {
@@ -89,14 +86,14 @@ void TestPgIdentifier::catalogQueriesCallOnlyTheServersOwnFunctions() {
     const QStringList queries = {introspect::databasesQuery(true),
                                  introspect::schemasQuery(false),
                                  introspect::schemasQuery(true),
-                                 introspect::relationsQuery(schema, true),
-                                 introspect::columnsQuery(schema, relation),
-                                 introspect::completionQuery({schema}, false),
-                                 introspect::completionQuery({}, false),
-                                 introspect::indexesQuery(schema, relation),
-                                 introspect::constraintsQuery(schema, relation),
-                                 introspect::tableDefinitionQuery(schema, relation),
-                                 introspect::foreignKeysQuery(schema, relation),
+                                 introspect::relationsQuery(schema, true).sql,
+                                 introspect::columnsQuery(schema, relation).sql,
+                                 introspect::completionQuery({schema}, false).sql,
+                                 introspect::completionQuery({}, false).sql,
+                                 introspect::indexesQuery(schema, relation).sql,
+                                 introspect::constraintsQuery(schema, relation).sql,
+                                 introspect::tableDefinitionQuery(schema, relation).sql,
+                                 introspect::foreignKeysQuery(schema, relation).sql,
                                  introspect::blockersQuery()};
 
     // Words the grammar itself follows with a parenthesis. None is looked up.
@@ -139,7 +136,7 @@ void TestPgIdentifier::catalogQueriesCallOnlyTheServersOwnFunctions() {
     // Qualifying this one would break it: the server knows the two-array form
     // of unnest only by its bare name.
     static const QRegularExpression pairedUnnest(QStringLiteral("unnest\\([^)]*,"));
-    QVERIFY(!introspect::foreignKeysQuery(schema, relation).contains(pairedUnnest));
+    QVERIFY(!introspect::foreignKeysQuery(schema, relation).sql.contains(pairedUnnest));
 }
 
 void TestPgIdentifier::everyListedRelationKindHasALabel() {

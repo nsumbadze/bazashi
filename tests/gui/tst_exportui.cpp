@@ -685,6 +685,8 @@ void TestExportUi::copyingAsInsertQuotesValuesAndNames() {
                                              QStringLiteral("\"app\".\"customer\""),
                                              false);
 
+    QVERIFY2(copied.startsWith(QStringLiteral("SET standard_conforming_strings = on;\n")),
+             qPrintable(copied));
     QVERIFY2(copied.contains(QStringLiteral("INSERT INTO \"app\".\"customer\" (\"id\", \"name\")")),
              qPrintable(copied));
     // Doubled, not backslash-escaped: with standard_conforming_strings on a

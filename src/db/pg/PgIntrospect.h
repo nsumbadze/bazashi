@@ -4,6 +4,8 @@
 #include <QString>
 #include <QStringList>
 
+#include "db/api/TableQuery.h"
+
 namespace bazashi::db::pg::introspect {
 
 /// Catalog queries for the schema sidebar.
@@ -12,6 +14,9 @@ namespace bazashi::db::pg::introspect {
 /// faster, they expose relkind directly (so a partitioned table can be shown as
 /// one rather than being invisible), and information_schema hides anything the
 /// current role cannot access in ways that make an empty sidebar ambiguous.
+///
+/// Names go in as parameters, never as text: how a literal is read depends on
+/// standard_conforming_strings, which a role or a database can turn off.
 ///
 /// These return SQL rather than results because the connection layer owns
 /// execution. Keeping the catalog knowledge here and the plumbing there is what
@@ -36,24 +41,24 @@ namespace bazashi::db::pg::introspect {
 
 /// Relations in a schema: ordinary and partitioned tables, views, materialised
 /// views and foreign tables, each tagged with its relkind.
-[[nodiscard]] QString relationsQuery(QStringView schema, bool includeToast);
+[[nodiscard]] BoundStatement relationsQuery(QStringView schema, bool includeToast);
 
 /// Columns of one relation, with type, nullability and primary-key membership.
-[[nodiscard]] QString columnsQuery(QStringView schema, QStringView relation);
+[[nodiscard]] BoundStatement columnsQuery(QStringView schema, QStringView relation);
 
 /// Every relation and column the editor might suggest, in one query.
 ///
 /// `schemas` narrows it to the connection's chosen set; empty means every
 /// non-system schema. Rows come back ordered by schema, relation and column
 /// position, so the catalog is built by walking them once.
-[[nodiscard]] QString completionQuery(const QStringList& schemas, bool includeSystemSchemas);
+[[nodiscard]] BoundStatement completionQuery(const QStringList& schemas, bool includeSystemSchemas);
 
 /// A relation's indexes, with the server's own definition of each.
-[[nodiscard]] QString indexesQuery(QStringView schema, QStringView relation);
+[[nodiscard]] BoundStatement indexesQuery(QStringView schema, QStringView relation);
 
 /// A relation's constraints -- keys, unique, check, exclude -- with the
 /// server's own definition of each.
-[[nodiscard]] QString constraintsQuery(QStringView schema, QStringView relation);
+[[nodiscard]] BoundStatement constraintsQuery(QStringView schema, QStringView relation);
 
 /// Everything a relation's DDL needs, as one row holding one JSON document.
 ///
@@ -72,14 +77,14 @@ namespace bazashi::db::pg::introspect {
 ///
 /// Zero rows means the relation does not exist (or is not visible).
 /// Every catalog column used exists in PostgreSQL 13.
-[[nodiscard]] QString tableDefinitionQuery(QStringView schema, QStringView relation);
+[[nodiscard]] BoundStatement tableDefinitionQuery(QStringView schema, QStringView relation);
 
 /// The foreign keys leaving a relation, one row per referencing column.
 ///
 /// Multi-column keys produce one row per column with a shared position, which
 /// is what lets a caller tell "two single-column keys" from "one two-column
 /// key" -- following the second by one column would land on the wrong row.
-[[nodiscard]] QString foreignKeysQuery(QStringView schema, QStringView relation);
+[[nodiscard]] BoundStatement foreignKeysQuery(QStringView schema, QStringView relation);
 
 /// The sessions holding up backend `$1`, one row each: pid, user, state,
 /// seconds in that state (-1 when unknown) and the start of their query.

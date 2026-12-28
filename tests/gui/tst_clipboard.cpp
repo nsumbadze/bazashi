@@ -198,7 +198,8 @@ private slots:
         QVERIFY(menu.actions().front()->text().startsWith(QStringLiteral("Copy 2 selected cells")));
         QVERIFY(registry.invoke(QStringLiteral("edit.copyAsInsert")));
         QCOMPARE(QApplication::clipboard()->text(),
-                 QStringLiteral("INSERT INTO \"public\".\"items\" (\"name\") VALUES ('one');\n"
+                 QStringLiteral("SET standard_conforming_strings = on;\n"
+                                "INSERT INTO \"public\".\"items\" (\"name\") VALUES ('one');\n"
                                 "INSERT INTO \"public\".\"items\" (\"name\") VALUES (NULL);"));
         grid.selectionModel()->select(model.index(0, 0), QItemSelectionModel::Select);
         QVERIFY(!registry.invoke(QStringLiteral("edit.copyAsInsert")));

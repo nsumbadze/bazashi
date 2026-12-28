@@ -70,8 +70,9 @@ void appendJsonString(QByteArray& out, const QString& value) {
 }
 
 /// A single-quoted SQL literal with quotes doubled. Backslashes are left
-/// alone: with `standard_conforming_strings` on -- the default since 9.1 --
-/// they are ordinary characters, and escaping them would change the value.
+/// alone: with `standard_conforming_strings` on -- which kSqlExportPreamble
+/// sees to -- they are ordinary characters, and escaping them would change the
+/// value.
 void appendSqlLiteral(QByteArray& out, const QString& value) {
     out += '\'';
     for (const QChar c : value) {
@@ -234,6 +235,9 @@ bool ResultExporter::begin() {
         out += "[\n";
         break;
     case ExportFormat::SqlInsert:
+        out += kSqlExportPreamble;
+        out += '\n';
+        break;
     case ExportFormat::Pretty:
         break;
     }

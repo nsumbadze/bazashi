@@ -1,19 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "db/pg/PgIntrospect.h"
 
-#include "db/pg/PgIdentifier.h"
+#include <initializer_list>
+#include <utility>
 
 namespace bazashi::db::pg::introspect {
+namespace {
+
+/// A catalog query about names, with the names as `$1`, `$2`, ….
+BoundStatement naming(QString sql, std::initializer_list<QStringView> names) {
+    BoundStatement statement{.sql = std::move(sql), .parameters = {}};
+    for (const QStringView name : names) {
+        statement.parameters.append(name.toUtf8());
+    }
+    return statement;
+}
+
+/// `!` rather than a backslash, which means something else inside a literal
+/// when the server has standard_conforming_strings off.
+QString withoutSystemSchemas() {
+    return QStringLiteral("n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                          "AND n.nspname NOT LIKE 'pg!_toast%' ESCAPE '!' "
+                          "AND n.nspname NOT LIKE 'pg!_temp%' ESCAPE '!'");
+}
+
+} // namespace
 
 QString schemasQuery(bool includeSystemSchemas) {
     // Ordered so that the schemas a developer works in come first. Sorting
     // alphabetically would bury "app" under "information_schema".
-    const QString filter =
-        includeSystemSchemas
-            ? QStringLiteral("true")
-            : QStringLiteral("n.nspname NOT IN ('pg_catalog', 'information_schema') "
-                             "AND n.nspname NOT LIKE 'pg\\_toast%' "
-                             "AND n.nspname NOT LIKE 'pg\\_temp%'");
+    const QString filter = includeSystemSchemas ? QStringLiteral("true") : withoutSystemSchemas();
 
     return QStringLiteral(R"SQL(
 SELECT n.nspname AS name,
@@ -27,14 +43,14 @@ SELECT n.nspname AS name,
         .arg(filter);
 }
 
-QString relationsQuery(QStringView schema, bool includeToast) {
+BoundStatement relationsQuery(QStringView schema, bool includeToast) {
     const QString kinds = includeToast ? QStringLiteral("'r', 'p', 'v', 'm', 'f', 't'")
                                        : QStringLiteral("'r', 'p', 'v', 'm', 'f'");
 
     // The relation's own partitions are hidden: they belong under their parent,
     // not beside it, and listing a hundred monthly partitions next to the table
     // makes the schema unreadable.
-    return QStringLiteral(R"SQL(
+    return naming(QStringLiteral(R"SQL(
 SELECT c.relname AS name,
        c.relkind::pg_catalog.text AS kind,
        pg_catalog.obj_description(c.oid, 'pg_class'::pg_catalog.name) AS comment,
@@ -45,21 +61,22 @@ SELECT c.relname AS name,
        c.reltuples AS approximate_rows
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = %1
-   AND c.relkind IN (%2)
+ WHERE n.nspname = $1
+   AND c.relkind IN (%1)
    AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
  ORDER BY c.relkind, c.relname
 )SQL")
-        .arg(quoteLiteral(schema), kinds);
+                      .arg(kinds),
+                  {schema});
 }
 
-QString indexesQuery(QStringView schema, QStringView relation) {
+BoundStatement indexesQuery(QStringView schema, QStringView relation) {
     // pg_get_indexdef rather than reassembling the definition from pg_index:
     // the server already knows how to spell an expression index, a partial
     // index and an operator class, and rebuilding that is how a structure view
     // ends up lying about what is actually there.
-    return QStringLiteral(R"SQL(
+    return naming(QStringLiteral(R"SQL(
 SELECT c2.relname AS name,
        i.indisunique AS is_unique,
        i.indisprimary AS is_primary,
@@ -68,17 +85,17 @@ SELECT c2.relname AS name,
   JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
   JOIN pg_catalog.pg_class c2 ON c2.oid = i.indexrelid
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = %1
-   AND c.relname = %2
+ WHERE n.nspname = $1
+   AND c.relname = $2
  ORDER BY i.indisprimary DESC, c2.relname
-)SQL")
-        .arg(quoteLiteral(schema), quoteLiteral(relation));
+)SQL"),
+                  {schema, relation});
 }
 
-QString constraintsQuery(QStringView schema, QStringView relation) {
+BoundStatement constraintsQuery(QStringView schema, QStringView relation) {
     // Every constraint kind, not only foreign keys: a CHECK nobody can see is
     // a rejected INSERT with no explanation.
-    return QStringLiteral(R"SQL(
+    return naming(QStringLiteral(R"SQL(
 SELECT con.conname AS name,
        CASE con.contype
             WHEN 'p' THEN 'primary key'
@@ -92,37 +109,35 @@ SELECT con.conname AS name,
   FROM pg_catalog.pg_constraint con
   JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = %1
-   AND c.relname = %2
+ WHERE n.nspname = $1
+   AND c.relname = $2
  ORDER BY con.contype, con.conname
-)SQL")
-        .arg(quoteLiteral(schema), quoteLiteral(relation));
+)SQL"),
+                  {schema, relation});
 }
 
-QString completionQuery(const QStringList& schemas, bool includeSystemSchemas) {
+BoundStatement completionQuery(const QStringList& schemas, bool includeSystemSchemas) {
     // One round trip for every name the editor might suggest: relation and
     // column together, so a database with four hundred tables costs one query
     // rather than four hundred and one. Ordered so that the catalog can be
     // built by walking the rows once.
-    QString filter = includeSystemSchemas
-                         ? QStringLiteral("true")
-                         : QStringLiteral("n.nspname NOT IN ('pg_catalog', 'information_schema') "
-                                          "AND n.nspname NOT LIKE 'pg\\_toast%' "
-                                          "AND n.nspname NOT LIKE 'pg\\_temp%'");
+    BoundStatement statement;
+    QString filter = includeSystemSchemas ? QStringLiteral("true") : withoutSystemSchemas();
 
     if (!schemas.isEmpty()) {
-        QStringList quoted;
-        quoted.reserve(schemas.size());
+        QStringList places;
+        places.reserve(schemas.size());
         for (const QString& schema : schemas) {
-            quoted.append(quoteLiteral(schema));
+            statement.parameters.append(schema.toUtf8());
+            places.append(QStringLiteral("$%1").arg(statement.parameters.size()));
         }
         // The user's own choice of schemas, honoured here too: suggesting a
         // table from a schema the sidebar is hiding is offering something they
         // have said they do not want to see.
-        filter = QStringLiteral("n.nspname IN (%1)").arg(quoted.join(QStringLiteral(", ")));
+        filter = QStringLiteral("n.nspname IN (%1)").arg(places.join(QStringLiteral(", ")));
     }
 
-    return QStringLiteral(R"SQL(
+    statement.sql = QStringLiteral(R"SQL(
 SELECT n.nspname AS schema_name,
        c.relname AS relation_name,
        a.attname AS column_name
@@ -134,11 +149,12 @@ SELECT n.nspname AS schema_name,
    AND %1
  ORDER BY n.nspname, c.relname, a.attnum
 )SQL")
-        .arg(filter);
+                        .arg(filter);
+    return statement;
 }
 
-QString columnsQuery(QStringView schema, QStringView relation) {
-    return QStringLiteral(R"SQL(
+BoundStatement columnsQuery(QStringView schema, QStringView relation) {
+    return naming(QStringLiteral(R"SQL(
 SELECT a.attname AS name,
        pg_catalog.format_type(a.atttypid, a.atttypmod) AS type,
        a.attnotnull AS not_null,
@@ -157,13 +173,13 @@ SELECT a.attname AS name,
            AND con.contype = 'p'
            AND a.attnum = ANY (con.conkey)
          LIMIT 1) pk ON true
- WHERE n.nspname = %1
-   AND c.relname = %2
+ WHERE n.nspname = $1
+   AND c.relname = $2
    AND a.attnum > 0
    AND NOT a.attisdropped
  ORDER BY a.attnum
-)SQL")
-        .arg(quoteLiteral(schema), quoteLiteral(relation));
+)SQL"),
+                  {schema, relation});
 }
 
 QString databasesQuery(bool includeTemplates) {
@@ -201,7 +217,7 @@ SELECT b.pid,
 )SQL");
 }
 
-QString foreignKeysQuery(QStringView schema, QStringView relation) {
+BoundStatement foreignKeysQuery(QStringView schema, QStringView relation) {
     // unnest WITH ORDINALITY over both key arrays at once, so a referencing
     // column is paired with the referenced column at the *same* position. A
     // pair of unrelated unnests would produce the cross product, which for a
@@ -209,7 +225,7 @@ QString foreignKeysQuery(QStringView schema, QStringView relation) {
     //
     // ROWS FROM rather than `unnest(a, b)`: the two-array form is grammar the
     // server only recognises on the *unqualified* name.
-    return QStringLiteral(R"SQL(
+    return naming(QStringLiteral(R"SQL(
 SELECT con.conname AS constraint_name,
        src.attname AS column_name,
        tn.nspname AS referenced_schema,
@@ -228,14 +244,14 @@ SELECT con.conname AS constraint_name,
   JOIN pg_catalog.pg_attribute tgt
     ON tgt.attrelid = con.confrelid AND tgt.attnum = k.tgt_attnum
  WHERE con.contype = 'f'
-   AND n.nspname = %1
-   AND c.relname = %2
+   AND n.nspname = $1
+   AND c.relname = $2
  ORDER BY con.conname, k.ord
-)SQL")
-        .arg(quoteLiteral(schema), quoteLiteral(relation));
+)SQL"),
+                  {schema, relation});
 }
 
-QString tableDefinitionQuery(QStringView schema, QStringView relation) {
+BoundStatement tableDefinitionQuery(QStringView schema, QStringView relation) {
     // Notes on the choices, since each one is a way the script could be wrong:
     //
     // * COLLATE only when it differs from the type's own collation, which is
@@ -254,7 +270,7 @@ QString tableDefinitionQuery(QStringView schema, QStringView relation) {
     // * attgenerated, attidentity, relispartition and pg_get_partkeydef all
     //   exist in PostgreSQL 13. Version 18's virtual generated columns
     //   report 'v' and are spelled as such on the other side.
-    return QStringLiteral(R"SQL(
+    return naming(QStringLiteral(R"SQL(
 SELECT pg_catalog.json_build_object(
   'kind', c.relkind::pg_catalog.text,
   'persistence', c.relpersistence::pg_catalog.text,
@@ -322,10 +338,10 @@ SELECT pg_catalog.json_build_object(
 ) AS definition
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = %1
-   AND c.relname = %2
-)SQL")
-        .arg(quoteLiteral(schema), quoteLiteral(relation));
+ WHERE n.nspname = $1
+   AND c.relname = $2
+)SQL"),
+                  {schema, relation});
 }
 
 QString relationKindLabel(QChar relkind) {

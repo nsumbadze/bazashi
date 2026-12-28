@@ -64,6 +64,9 @@ QString copySelection(const ResultTableModel& model,
     if (qualifiedTable.isEmpty() && includeHeader) {
         lines.append(names.join(QLatin1Char('\t')));
     }
+    if (!qualifiedTable.isEmpty()) {
+        lines.append(QLatin1String(db::kSqlExportPreamble));
+    }
 
     int currentRow = -1;
     qsizetype nextColumn = 0;
@@ -121,7 +124,7 @@ QString copySelection(const ResultTableModel& model,
         }
         QString escaped = text;
         // Doubled, not backslash-escaped: with standard_conforming_strings on,
-        // a backslash is an ordinary character.
+        // as the first line sets it, a backslash is an ordinary character.
         escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
         cells.append(QLatin1Char('\'') + escaped + QLatin1Char('\''));
     }

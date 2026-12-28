@@ -41,6 +41,11 @@ struct ExportOptions {
     QList<int> columns;
 };
 
+/// First in every SQL export. A literal here has its backslashes as they are,
+/// and a server or a role with this off would read `\'` as a quote and the
+/// rest of the value as SQL.
+inline constexpr char kSqlExportPreamble[] = "SET standard_conforming_strings = on;";
+
 /// Writes a result to a file, a chunk at a time.
 ///
 /// Streaming rather than building a string: a 200 000-row export that
