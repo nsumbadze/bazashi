@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "db/pg/PgError.h"
+#include "db/pg/PgRows.h"
 #include "db/pg/PgSession.h"
 
 namespace bazashi::db::pg {
@@ -124,7 +125,12 @@ bool PgSession::copyStart() {
         armReadWrite(m_main);
         return false;
     }
+    int results = 0;
     while (PQisBusy(m_conn.get()) == 0) {
+        if (++results > kMaxRowsPerActivation) {
+            scheduleContinuation();
+            return false;
+        }
         PgResultPtr result(PQgetResult(m_conn.get()));
         if (!result) {
             // The statement ended without ever asking for data: it failed --
@@ -136,6 +142,11 @@ bool PgSession::copyStart() {
         if (status == PGRES_COPY_IN) {
             copy.phase = CopyState::Phase::Sending;
             return true;
+        }
+        if (isCopyStatus(status)) {
+            copyAbandon(copyProtocolError(
+                QStringLiteral("The server answered an import by sending data.")));
+            return false;
         }
         if (!copy.error.isError()) {
             copy.error = status == PGRES_FATAL_ERROR
@@ -217,7 +228,12 @@ void PgSession::copyRead() {
     // Bound once: everything below that ends the COPY returns at once, so the
     // reference never outlives the state.
     CopyState& copy = *m_copy;
+    int results = 0;
     while (PQisBusy(m_conn.get()) == 0) {
+        if (++results > kMaxRowsPerActivation) {
+            scheduleContinuation();
+            return;
+        }
         PgResultPtr result(PQgetResult(m_conn.get()));
         if (!result) {
             copyFinish();
@@ -231,9 +247,9 @@ void PgSession::copyRead() {
             bool ok = false;
             const long long count = QByteArray(tuples != nullptr ? tuples : "").toLongLong(&ok);
             copy.affectedRows = ok ? count : -1;
-        } else if (status == PGRES_COPY_IN) {
-            // Still waiting for data after the end was sent: libpq and the
-            // server disagree, and going round again would spin.
+        } else if (isCopyStatus(status)) {
+            // Still copying, either way, after the end was sent: libpq and
+            // the server disagree, and going round again would spin.
             copyAbandon(copyProtocolError(QStringLiteral("The import did not end.")));
             return;
         } else if (!copy.error.isError()) {

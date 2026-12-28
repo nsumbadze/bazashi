@@ -22,6 +22,12 @@ namespace bazashi::db::pg {
 /// exception -- the current row is always finished, or one wide value would
 /// make no progress at all.
 inline constexpr int kMaxRowsPerActivation = 2000;
+
+/// The server has gone into COPY mode. PQgetResult answers the same thing for
+/// as long as it is asked, so a loop that does not handle this never ends.
+[[nodiscard]] constexpr bool isCopyStatus(int status) {
+    return status == PGRES_COPY_IN || status == PGRES_COPY_OUT || status == PGRES_COPY_BOTH;
+}
 inline constexpr std::size_t kMaxBytesPerActivation = 1U << 20U;
 
 /// Column metadata for a tuples result.

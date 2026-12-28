@@ -61,6 +61,10 @@ private slots:
     void aTransactionTheUserOpensStaysOpen();
     void aWrapperThatWillNotEndClosesTheConnection();
     void aWritableConnectionIsNotWrapped();
+    void aCopyNobodyAskedForClosesTheConnection_data();
+    void aCopyNobodyAskedForClosesTheConnection();
+    void anImportAnsweredWithTheWrongCopyClosesTheConnection_data();
+    void anImportAnsweredWithTheWrongCopyClosesTheConnection();
 };
 
 void TestPgSession::init() {
@@ -205,6 +209,70 @@ void TestPgSession::aWritableConnectionIsNotWrapped() {
     QVERIFY(openSession(session, server, false));
     static_cast<void>(run(session, "SELECT 1"));
     QCOMPARE(server.statements, QStringList({QStringLiteral("SELECT 1")}));
+}
+
+void TestPgSession::aCopyNobodyAskedForClosesTheConnection_data() {
+    QTest::addColumn<char>("type");
+    QTest::newRow("in") << 'G';
+    QTest::newRow("out") << 'H';
+    QTest::newRow("both") << 'W';
+}
+
+void TestPgSession::aCopyNobodyAskedForClosesTheConnection() {
+    // libpq answers PQgetResult with the same COPY result for ever, so a loop
+    // waiting for null spins: the statement never finishes, and with it every
+    // connection sharing the thread. Failing this is a timeout.
+    QFETCH(const char, type);
+    FakePgServer server;
+    server.onStatement = [type](const QByteArray& sql) -> std::optional<QByteArray> {
+        return sql == "SELECT 1" ? std::optional(FakePgServer::copyResponse(type)) : std::nullopt;
+    };
+    PgSession session;
+    QVERIFY(openSession(session, server, false));
+    QSignalSpy lost(&session, &PgSession::lost);
+
+    const db::CommandSummary failed = run(session, "SELECT 1");
+    QCOMPARE(failed.error.kind(), core::ErrorKind::Protocol);
+    QCOMPARE(failed.state, db::ResultState::Failed);
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(session.state(), PgSession::State::Failed);
+}
+
+void TestPgSession::anImportAnsweredWithTheWrongCopyClosesTheConnection_data() {
+    QTest::addColumn<char>("first");
+    QTest::addColumn<char>("second");
+    QTest::newRow("out at the start") << 'H' << 'H';
+    QTest::newRow("both at the start") << 'W' << 'W';
+    QTest::newRow("in again at the end") << 'G' << 'G';
+    QTest::newRow("out at the end") << 'G' << 'H';
+    QTest::newRow("both at the end") << 'G' << 'W';
+}
+
+void TestPgSession::anImportAnsweredWithTheWrongCopyClosesTheConnection() {
+    QFETCH(const char, first);
+    QFETCH(const char, second);
+    FakePgServer server;
+    int asked = 0;
+    server.onStatement = [&](const QByteArray& sql) -> std::optional<QByteArray> {
+        if (!sql.startsWith("COPY")) {
+            return std::nullopt;
+        }
+        return FakePgServer::copyResponse(asked++ == 0 ? first : second);
+    };
+    PgSession session;
+    QVERIFY(openSession(session, server, false));
+    QSignalSpy finished(&session, &PgSession::copyFinished);
+    QSignalSpy lost(&session, &PgSession::lost);
+    connect(&session, &PgSession::copyWantsData, &session, [&session](quint64 id) {
+        session.endCopyInput(id, QString());
+    });
+
+    session.runCopy(1, "COPY t (a) FROM STDIN");
+    QVERIFY(test::waitForCount(finished, 1, 3000));
+    const auto summary = finished.at(0).at(1).value<db::CommandSummary>();
+    QCOMPARE(summary.error.kind(), core::ErrorKind::Protocol);
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(session.state(), PgSession::State::Failed);
 }
 
 QTEST_GUILESS_MAIN(TestPgSession)

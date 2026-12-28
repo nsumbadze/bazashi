@@ -186,10 +186,16 @@ void FakePgServer::onReadyRead(QTcpSocket* socket) {
             client.parsed = payload.mid(sqlAt, payload.indexOf('\0', sqlAt) - sqlAt);
             break;
         }
-        case 'S':
-            socket->write(message('1') + message('2') + answer(client.parsed));
-            readyForQuery(socket);
+        case 'S': {
+            const QByteArray reply = answer(client.parsed);
+            socket->write(message('1') + message('2') + reply);
+            // A server waiting for COPY data is not ready for anything else;
+            // it says so after the Sync that follows the data.
+            if (!reply.startsWith('G') && !reply.startsWith('W')) {
+                readyForQuery(socket);
+            }
             break;
+        }
         case 'X':
             socket->disconnectFromHost();
             return;

@@ -515,6 +515,18 @@ void PgSession::readResults() {
         }
 
         const ExecStatusType status = PQresultStatus(result.get());
+        if (isCopyStatus(status)) {
+            // A COPY to or from STDIN typed into a console, or a server that
+            // says so unasked. There is no draining this one to null, and an
+            // undrained connection cannot be used, so it is closed.
+            failPump(core::Error(core::ErrorKind::Protocol,
+                                 QStringLiteral("COPY to or from the client cannot run as a "
+                                                "statement, so the connection was closed."))
+                         .withNextAction(QStringLiteral(
+                             "Reconnect, then use Import or Export, or COPY with a server-side "
+                             "file. An open transaction was rolled back.")));
+            return;
+        }
         if (m_job == Job::Execute && isExecutionResultStatus(status)) {
             handleTuplesResult(std::move(result));
             convertPendingRows();
@@ -1082,7 +1094,10 @@ void PgSession::failExecution(core::Error error, ResultState state) {
 
     // A connection-level failure means the session is unusable; a server error
     // does not. Only the former tears anything down.
-    const bool connectionLost = m_execution->error.kind() == core::ErrorKind::Connection;
+    // Neither does one that has lost the protocol: what the next statement
+    // would read is the rest of this one.
+    const bool connectionLost = m_execution->error.kind() == core::ErrorKind::Connection ||
+                                m_execution->error.kind() == core::ErrorKind::Protocol;
 
     CommandSummary summary;
     summary.state = state;
