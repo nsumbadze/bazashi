@@ -113,7 +113,9 @@ set_property(TEST tst_completionui APPEND PROPERTY ENVIRONMENT "QT_QPA_PLATFORM=
 
 bazashi_add_test(NAME tst_servertext LABEL gui
     SOURCES tst_servertext.cpp
-    LIBS bazashi_ui bazashi_db bazashi_core)
+    LIBS bazashi_ui bazashi_app bazashi_db bazashi_core)
+target_compile_definitions(tst_servertext PRIVATE
+    "BAZASHI_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
 bazashi_add_test(NAME tst_clipboard LABEL gui
     SOURCES tst_clipboard.cpp

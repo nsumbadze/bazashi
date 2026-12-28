@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QMessageBox>
 #include <QString>
 
 class QLabel;
@@ -27,6 +28,26 @@ namespace bazashi::ui {
 
 /// Sets `Qt::PlainText` on a label, so markup in it is shown, not obeyed.
 void makePlain(QLabel* label);
+
+/// The same for a message box, once its texts are set. `setTextFormat` alone
+/// leaves the informative text to be guessed at.
+void makePlain(QMessageBox& box);
+
+/// `QMessageBox::warning` and `QMessageBox::question` with every text shown as
+/// it is. The static ones guess, so nothing in ui/ calls them: an error, a file
+/// name and a connection's name are all somebody else's words.
+QMessageBox::StandardButton
+warnPlain(QWidget* parent,
+          const QString& title,
+          const QString& text,
+          QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+          QMessageBox::StandardButton defaultButton = QMessageBox::NoButton);
+[[nodiscard]] QMessageBox::StandardButton
+askPlain(QWidget* parent,
+         const QString& title,
+         const QString& text,
+         QMessageBox::StandardButtons buttons = QMessageBox::Yes | QMessageBox::No,
+         QMessageBox::StandardButton defaultButton = QMessageBox::NoButton);
 
 /// Text for a tab or button label, where `&` marks the next character as a
 /// shortcut: `R&D` would show as "RD" with an underlined D. Doubled, it is an

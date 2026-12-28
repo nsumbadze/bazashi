@@ -95,6 +95,7 @@ ImportDialog::ImportDialog(app::Connection& connection,
     m_map->verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 10);
 
     m_status = new QLabel(tr("Reading the table's columns…"), this);
+    makePlain(m_status);
     m_status->setWordWrap(true);
 
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);

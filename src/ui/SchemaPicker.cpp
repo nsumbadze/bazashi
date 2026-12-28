@@ -11,6 +11,7 @@
 #include <QVBoxLayout>
 
 #include "app/Connection.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -53,6 +54,7 @@ SchemaPicker::SchemaPicker(app::Connection& connection, QWidget* parent)
                                 "and noise the rest of the time."));
 
     m_status = new QLabel(tr("Reading the server's schemas…"), this);
+    makePlain(m_status);
     m_status->setWordWrap(true);
 
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);

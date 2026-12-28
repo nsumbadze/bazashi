@@ -11,6 +11,7 @@
 
 #include "app/Settings.h"
 #include "bazashi/branding.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -48,6 +49,7 @@ SettingsDialog::SettingsDialog(app::Settings& settings, QWidget* parent)
     }
 
     m_themeHint = new QLabel(this);
+    makePlain(m_themeHint);
     m_themeHint->setWordWrap(true);
 
     m_fontPointSize = new QSpinBox(this);

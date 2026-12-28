@@ -10,6 +10,7 @@
 #include <QVBoxLayout>
 
 #include "app/Connection.h"
+#include "ui/PlainText.h"
 #include "ui/Theme.h"
 
 namespace bazashi::ui {
@@ -32,6 +33,7 @@ DatabasePicker::DatabasePicker(app::Connection& connection, QWidget* parent)
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
 
     m_status = new QLabel(tr("Reading the server's databases…"), this);
+    makePlain(m_status);
     m_status->setWordWrap(true);
 
     m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);

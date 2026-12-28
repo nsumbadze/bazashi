@@ -11,14 +11,26 @@
 // -- and the reason none of this text is ever handed to Qt as-is.
 
 #include <QApplication>
+#include <QDirIterator>
+#include <QFile>
 #include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QTest>
 #include <QTextDocumentFragment>
+#include <QTimer>
 
+#include <memory>
+
+#include "app/Connection.h"
 #include "support/TestSupport.h"
 #include "ui/ConnectionDialog.h"
+#include "ui/DatabasePicker.h"
+#include "ui/ImportDialog.h"
 #include "ui/PlainText.h"
+#include "ui/SchemaPicker.h"
 #include "ui/StatusStrip.h"
+#include "ui/StructureDialog.h"
 
 using namespace bazashi;
 
@@ -27,6 +39,41 @@ namespace {
 /// What a hostile or compromised server could put in any string we display.
 QString hostile() {
     return QStringLiteral("<img src=\"http://attacker.example/beacon.png\">ok");
+}
+
+/// Every label under `parent` showing the hostile text shows it as text.
+/// Returns how many there were, or -1 for one that would obey it.
+int plainLabelsShowingIt(const QWidget& parent) {
+    int found = 0;
+    for (const QLabel* label : parent.findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("attacker.example"))) {
+            if (label->textFormat() != Qt::PlainText) {
+                return -1;
+            }
+            ++found;
+        }
+    }
+    return found;
+}
+
+/// Answers everything a dialog has asked a connection that was never opened,
+/// so what comes back is whatever the test says it is.
+void answerAll(app::Connection& connection,
+               const db::CommandSummary& summary,
+               const db::ResultChunkPtr& rows = nullptr) {
+    for (quint64 id = 1; id <= 4; ++id) {
+        if (rows != nullptr) {
+            emit connection.rowsChunk(id, rows);
+        }
+        emit connection.resultFinished(id, summary);
+    }
+}
+
+db::CommandSummary refused() {
+    db::CommandSummary summary;
+    summary.state = db::ResultState::Failed;
+    summary.error = core::Error(core::ErrorKind::Server, hostile());
+    return summary;
 }
 
 } // namespace
@@ -40,6 +87,12 @@ private slots:
     void aPlainLabelShowsMarkupRatherThanObeyingIt();
     void theStatusStripDoesNotObeyAServersError();
     void theConnectionTestResultDoesNotObeyAServersError();
+    void messageBoxesDoNotObeyTheirText();
+    void theInformativeTextIsPlainToo();
+    void noMessageBoxIsShownAnyOtherWay();
+    void dialogsDoNotObeyARefusedCatalogQuery_data();
+    void dialogsDoNotObeyARefusedCatalogQuery();
+    void theCopyDdlTooltipDoesNotObeyATableName();
 };
 
 void TestServerText::qtWouldTreatAServerStringAsMarkup() {
@@ -128,6 +181,117 @@ void TestServerText::theConnectionTestResultDoesNotObeyAServersError() {
         return;
     }
     QFAIL("the message never reached a label, so this checked nothing");
+}
+
+void TestServerText::messageBoxesDoNotObeyTheirText() {
+    int seen = 0;
+    const auto answerNext = [&seen] {
+        QTimer::singleShot(0, qApp, [&seen] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            QVERIFY(box != nullptr);
+            seen += plainLabelsShowingIt(*box);
+            QTest::keyClick(box, Qt::Key_Return);
+        });
+    };
+    answerNext();
+    QCOMPARE(ui::warnPlain(nullptr, QStringLiteral("t"), hostile()), QMessageBox::Ok);
+    answerNext();
+    QCOMPARE(ui::askPlain(nullptr,
+                          QStringLiteral("t"),
+                          hostile(),
+                          QMessageBox::Yes | QMessageBox::No,
+                          QMessageBox::No),
+             QMessageBox::No);
+    QCOMPARE(seen, 2);
+}
+
+void TestServerText::theInformativeTextIsPlainToo() {
+    QMessageBox box;
+    box.setText(hostile());
+    box.setInformativeText(hostile());
+    ui::makePlain(box);
+    QCOMPARE(plainLabelsShowingIt(box), 2);
+}
+
+void TestServerText::noMessageBoxIsShownAnyOtherWay() {
+    // The static functions guess at the format, and the next call written will
+    // be one of them unless something says no.
+    QStringList offenders;
+    int read = 0;
+    QDirIterator walk(QStringLiteral(BAZASHI_SOURCE_DIR "/src/ui"), {QStringLiteral("*.cpp")});
+    while (walk.hasNext()) {
+        QFile file(walk.next());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray text = file.readAll();
+        ++read;
+        for (const char* name : {"warning(", "question(", "information(", "critical(", "about("}) {
+            if (text.contains(QByteArray("QMessageBox::") + name)) {
+                offenders.append(file.fileName());
+            }
+        }
+        // Tab tooltips are always rich text, and a tab is named after a table,
+        // a file or a connection.
+        for (qsizetype at = 0; (at = text.indexOf("setTabToolTip(", at)) >= 0; ++at) {
+            if (!text.mid(at, text.indexOf(';', at) - at).contains("escapeForTooltip(")) {
+                offenders.append(file.fileName());
+            }
+        }
+        if ((text.contains("QMessageBox box(") || text.contains("new QMessageBox(")) &&
+            !text.contains("makePlain(box)") && !text.contains("makePlain(*box)")) {
+            offenders.append(file.fileName());
+        }
+    }
+    QVERIFY(read > 10);
+    QCOMPARE(offenders, QStringList());
+}
+
+void TestServerText::dialogsDoNotObeyARefusedCatalogQuery_data() {
+    QTest::addColumn<int>("which");
+    QTest::newRow("databases") << 0;
+    QTest::newRow("schemas") << 1;
+    QTest::newRow("import") << 2;
+}
+
+void TestServerText::dialogsDoNotObeyARefusedCatalogQuery() {
+    QFETCH(const int, which);
+    app::Connection connection{db::ConnectionConfig{}};
+    const QString name = QStringLiteral("t");
+    std::unique_ptr<QDialog> dialog;
+    switch (which) {
+    case 0:
+        dialog = std::make_unique<ui::DatabasePicker>(connection);
+        break;
+    case 1:
+        dialog = std::make_unique<ui::SchemaPicker>(connection);
+        break;
+    default:
+        dialog = std::make_unique<ui::ImportDialog>(connection, name, name);
+        break;
+    }
+    answerAll(connection, refused());
+    QCOMPARE(plainLabelsShowingIt(*dialog), 1);
+}
+
+void TestServerText::theCopyDdlTooltipDoesNotObeyATableName() {
+    app::Connection connection{db::ConnectionConfig{}};
+    const ui::StructureDialog dialog(connection, QStringLiteral("public"), hostile());
+    const QByteArray json = R"JSON({
+        "kind": "r", "persistence": "p", "name": "t",
+        "partition_key": null, "partition_of": null, "partition_bound": null,
+        "inherits": [], "view_definition": null, "comment": null,
+        "columns": [
+            {"name": "id", "type": "bigint", "collation": null, "default": null,
+             "not_null": true, "identity": "", "generated": "", "local": true, "comment": null}
+        ],
+        "constraints": [], "indexes": []
+    })JSON";
+    auto chunk = std::make_shared<db::ResultChunk>(1);
+    chunk->appendValue(json.constData(), static_cast<int>(json.size()), false);
+    answerAll(connection, {}, chunk);
+    QVERIFY(dialog.copyDdlButton()->isEnabled());
+    const QString tip = dialog.copyDdlButton()->toolTip();
+    QVERIFY(tip.contains(QStringLiteral("attacker.example")));
+    QVERIFY2(!tip.contains(QLatin1Char('<')), qPrintable(tip));
 }
 
 int main(int argc, char** argv) {

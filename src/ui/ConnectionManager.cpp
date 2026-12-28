@@ -13,6 +13,7 @@
 #include "app/SecretStore.h"
 #include "app/WorkspaceStore.h"
 #include "ui/DialogRunner.h"
+#include "ui/PlainText.h"
 
 namespace bazashi::ui {
 
@@ -74,11 +75,11 @@ void ConnectionManager::forget(app::Connection* connection) {
     std::erase(m_connections, connection);
 
     if (m_workspaceUsable && !m_workspace.removeConnection(config.id)) {
-        QMessageBox::warning(&m_parent,
-                             tr("Connection not removed"),
-                             tr("It is gone from this session, but could not be removed from "
-                                "the workspace: %1\n\nIt may come back on the next launch.")
-                                 .arg(m_workspace.lastError()));
+        warnPlain(&m_parent,
+                  tr("Connection not removed"),
+                  tr("It is gone from this session, but could not be removed from "
+                     "the workspace: %1\n\nIt may come back on the next launch.")
+                      .arg(m_workspace.lastError()));
     }
 
     // The keyring entry goes too. Leaving a password behind for a connection
@@ -171,10 +172,10 @@ void ConnectionManager::report(const QString& title, const QString& text, const 
     // may arrive while they are doing something else.
     auto* box = new QMessageBox(QMessageBox::Warning, title, text, QMessageBox::Ok, &m_parent);
     box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setTextFormat(Qt::PlainText);
     if (!detail.isEmpty()) {
         box->setText(text + QStringLiteral("\n\n") + detail);
     }
+    makePlain(*box);
     box->open();
 }
 

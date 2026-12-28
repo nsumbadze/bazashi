@@ -103,9 +103,9 @@ void StructureDialog::onResultFinished(quint64 executionId, const db::CommandSum
                     ? core::sql::DdlScript{.text = {}, .problem = summary.error.message()}
                     : app::parseTableDdl(chunks);
         m_copyDdl->setEnabled(m_ddl.isUsable());
-        m_copyDdl->setToolTip(m_ddl.isUsable()
-                                  ? tr("Copy a CREATE script for %1.%2").arg(m_schema, m_relation)
-                                  : escapeForTooltip(m_ddl.problem));
+        m_copyDdl->setToolTip(escapeForTooltip(
+            m_ddl.isUsable() ? tr("Copy a CREATE script for %1.%2").arg(m_schema, m_relation)
+                             : m_ddl.problem));
         m_note = m_ddl.isUsable() ? QString() : tr("No DDL: %1").arg(m_ddl.problem);
         updateStatus();
         return;

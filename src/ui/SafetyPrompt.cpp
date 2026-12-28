@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "app/SafetyPolicy.h"
+#include "ui/PlainText.h"
 
 namespace bazashi::ui {
 
@@ -41,9 +42,9 @@ bool confirmStatements(QWidget* parent,
 
     QMessageBox box(parent);
     box.setIcon(QMessageBox::Warning);
-    box.setTextFormat(Qt::PlainText);
     box.setWindowTitle(question->title);
     box.setText(question->message);
+    makePlain(box);
 
     // The statement itself, verbatim and in the editor's font. A prompt that
     // describes a statement without showing it asks the user to trust our

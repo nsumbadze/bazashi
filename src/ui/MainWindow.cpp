@@ -168,16 +168,12 @@ MainWindow::MainWindow(QWidget* parent)
                                 QMessageBox box(this);
                                 box.setIcon(QMessageBox::Warning);
                                 box.setWindowTitle(tr("Could not connect"));
-                                // Plain text because the detail below is the
-                                // server's own words, and a rogue server that
-                                // can put markup on screen can make this
-                                // client fetch a URL it chose.
-                                box.setTextFormat(Qt::PlainText);
                                 box.setText(error.message());
                                 // The next action is part of the error, not an
                                 // afterthought: an error that does not say what
                                 // to do is half an error.
                                 box.setInformativeText(error.nextAction());
+                                makePlain(box);
                                 // And libpq's own sentence behind "Show
                                 // Details", because the diagnosis above is our
                                 // reading of it and a bug report needs the
@@ -922,11 +918,12 @@ TableTab* MainWindow::addTableTab(app::Connection* connection,
     const db::ConnectionConfig& config = connection->config();
     const int index = m_tabs->addTab(tab, QStringLiteral("%1.%2").arg(schema, relation));
     installCloseButton(index);
-    m_tabs->setTabToolTip(
-        index,
-        QStringLiteral("%1.%2\n%3\n%4")
-            .arg(
-                schema, relation, connection->config().name, connection->config().displayTarget()));
+    m_tabs->setTabToolTip(index,
+                          escapeForTooltip(QStringLiteral("%1.%2\n%3\n%4")
+                                               .arg(schema,
+                                                    relation,
+                                                    connection->config().name,
+                                                    connection->config().displayTarget())));
     m_tabs->tabBar()->setTabTextColor(index, Palette::environmentAccent(config.environment));
     m_tabs->setTabIcon(
         index, icons::connectionIcon(config.icon, Palette::environmentAccent(config.environment)));
@@ -1005,6 +1002,7 @@ void MainWindow::removeSelectedConnection() {
     box.setInformativeText(tr("Its tabs are closed, it stops appearing in the sidebar, and "
                               "its saved password is deleted from your keyring.\n\nThe "
                               "database itself is not touched."));
+    makePlain(box);
     QPushButton* remove = box.addButton(tr("Remove"), QMessageBox::DestructiveRole);
     box.addButton(tr("Cancel"), QMessageBox::RejectRole);
     box.setDefaultButton(qobject_cast<QPushButton*>(box.button(QMessageBox::Cancel)));
@@ -1214,16 +1212,16 @@ QueryTab* MainWindow::openSqlFile(const QString& chosenPath) {
             connection->isOpen()) {
             // Too big to edit is not too big to run: the script runner
             // streams it, and that is what a file this size is for.
-            if (QMessageBox::question(this,
-                                      tr("File too large to edit"),
-                                      tr("%1\n\nCheck it and run it on %2 instead?")
-                                          .arg(read.error, connection->config().name),
-                                      QMessageBox::Yes | QMessageBox::No,
-                                      QMessageBox::Yes) == QMessageBox::Yes) {
+            if (askPlain(this,
+                         tr("File too large to edit"),
+                         tr("%1\n\nCheck it and run it on %2 instead?")
+                             .arg(read.error, connection->config().name),
+                         QMessageBox::Yes | QMessageBox::No,
+                         QMessageBox::Yes) == QMessageBox::Yes) {
                 runSqlFile(path);
             }
         } else {
-            QMessageBox::warning(this, tr("Could not open file"), read.error);
+            warnPlain(this, tr("Could not open file"), read.error);
         }
         return nullptr;
     }
@@ -1253,7 +1251,7 @@ bool MainWindow::saveTab(QueryTab* tab, bool askForPath) {
     // saved for the first time is plain "\n" UTF-8.
     const QString error = app::SqlFile::write(path, tab->text(), tab->fileFormat());
     if (!error.isEmpty()) {
-        QMessageBox::warning(this, tr("Could not save file"), error);
+        warnPlain(this, tr("Could not save file"), error);
         return false;
     }
     const qint64 bytes = QFileInfo(path).size();
@@ -1298,12 +1296,12 @@ bool MainWindow::closeTabAt(int index) {
     // the run may have been going for minutes.
     if (const auto* script = qobject_cast<ScriptTab*>(widget);
         script != nullptr && script->isRunning() &&
-        QMessageBox::question(this,
-                              tr("Stop the run?"),
-                              tr("%1 is still running. Closing the tab rolls it back.")
-                                  .arg(QFileInfo(script->path()).fileName()),
-                              QMessageBox::Yes | QMessageBox::No,
-                              QMessageBox::No) != QMessageBox::Yes) {
+        askPlain(this,
+                 tr("Stop the run?"),
+                 tr("%1 is still running. Closing the tab rolls it back.")
+                     .arg(QFileInfo(script->path()).fileName()),
+                 QMessageBox::Yes | QMessageBox::No,
+                 QMessageBox::No) != QMessageBox::Yes) {
         return false;
     }
     // A file with unsaved changes: the one place closing loses work the user
@@ -1311,7 +1309,7 @@ bool MainWindow::closeTabAt(int index) {
     if (auto* tab = qobject_cast<QueryTab*>(widget);
         tab != nullptr && !tab->filePath().isEmpty() && tab->isModified()) {
         m_tabs->setCurrentIndex(index);
-        const auto answer = QMessageBox::question(
+        const auto answer = askPlain(
             this,
             tr("Save changes?"),
             tr("%1 has changes that are not saved.").arg(QFileInfo(tab->filePath()).fileName()),
@@ -1411,11 +1409,11 @@ void MainWindow::chooseSchemas() {
             ++order;
         }
         if (!m_workspace.saveConnection(connection->config(), order)) {
-            QMessageBox::warning(this,
-                                 tr("Choice not saved"),
-                                 tr("The sidebar was updated for this session, but the choice "
-                                    "could not be written to the workspace: %1")
-                                     .arg(m_workspace.lastError()));
+            warnPlain(this,
+                      tr("Choice not saved"),
+                      tr("The sidebar was updated for this session, but the choice "
+                         "could not be written to the workspace: %1")
+                          .arg(m_workspace.lastError()));
         }
     }
 }
@@ -1538,7 +1536,7 @@ void MainWindow::editSelectedConnection() {
     const db::ConnectionConfig after = dialog.config();
     const QString validationError = after.validationError();
     if (!validationError.isEmpty()) {
-        QMessageBox::warning(this, tr("Incomplete connection"), validationError);
+        warnPlain(this, tr("Incomplete connection"), validationError);
         return;
     }
 
@@ -1555,11 +1553,11 @@ void MainWindow::editSelectedConnection() {
             ++order;
         }
         if (!m_workspace.saveConnection(connection->config(), order)) {
-            QMessageBox::warning(this,
-                                 tr("Changes not saved"),
-                                 tr("The connection was updated for this session, but could "
-                                    "not be written to the workspace: %1")
-                                     .arg(m_workspace.lastError()));
+            warnPlain(this,
+                      tr("Changes not saved"),
+                      tr("The connection was updated for this session, but could "
+                         "not be written to the workspace: %1")
+                          .arg(m_workspace.lastError()));
         }
     }
 
@@ -1582,13 +1580,12 @@ void MainWindow::editSelectedConnection() {
         }
     }
 
-    if (busy && QMessageBox::question(
-                    this,
-                    tr("Reconnect now?"),
-                    tr("The new settings only apply to a new session, and this connection is "
-                       "running a statement.\n\nReconnecting cancels it."),
-                    QMessageBox::Yes | QMessageBox::No,
-                    QMessageBox::No) != QMessageBox::Yes) {
+    if (busy && askPlain(this,
+                         tr("Reconnect now?"),
+                         tr("The new settings only apply to a new session, and this connection is "
+                            "running a statement.\n\nReconnecting cancels it."),
+                         QMessageBox::Yes | QMessageBox::No,
+                         QMessageBox::No) != QMessageBox::Yes) {
         return;
     }
 
@@ -1769,10 +1766,10 @@ QueryTab* MainWindow::addQueryTab(app::Connection* connection, const QString& sq
     // The whole target on hover: the label is the database, and which server
     // it is on is the other half of the answer.
     m_tabs->setTabToolTip(index,
-                          connection == nullptr
-                              ? tr("Not connected")
-                              : QStringLiteral("%1\n%2").arg(connection->config().name,
-                                                             connection->config().displayTarget()));
+                          connection == nullptr ? tr("Not connected")
+                                                : escapeForTooltip(QStringLiteral("%1\n%2").arg(
+                                                      connection->config().name,
+                                                      connection->config().displayTarget())));
 
     if (connection != nullptr) {
         // The environment colour and the chosen icon are on the tab itself, so
@@ -1937,7 +1934,7 @@ void MainWindow::newConnection() {
     const db::ConnectionConfig config = dialog.config();
     const QString validationError = config.validationError();
     if (!validationError.isEmpty()) {
-        QMessageBox::warning(this, tr("Incomplete connection"), validationError);
+        warnPlain(this, tr("Incomplete connection"), validationError);
         return;
     }
 
@@ -1947,12 +1944,12 @@ void MainWindow::newConnection() {
         !m_workspace.saveConnection(config, static_cast<int>(m_connections->all().size()))) {
         // The connection still opens; it just will not come back next launch.
         // Saying so now beats a silent disappearance after a restart.
-        QMessageBox::warning(this,
-                             tr("Connection not saved"),
-                             tr("The connection works, but could not be written to the "
-                                "workspace: %1\n\nIt will not reappear after a restart. "
-                                "Check that %2 is writable.")
-                                 .arg(m_workspace.lastError(), m_workspace.path()));
+        warnPlain(this,
+                  tr("Connection not saved"),
+                  tr("The connection works, but could not be written to the "
+                     "workspace: %1\n\nIt will not reappear after a restart. "
+                     "Check that %2 is writable.")
+                      .arg(m_workspace.lastError(), m_workspace.path()));
     }
 
     ConnectionManager::remember(config, dialog.password());
@@ -1976,6 +1973,7 @@ void MainWindow::restoreWorkspace() {
         box.setWindowTitle(tr("Damaged workspace"));
         box.setText(result.error.message());
         box.setInformativeText(result.error.nextAction());
+        makePlain(box);
         QPushButton* startFresh = box.addButton(tr("Start fresh"), QMessageBox::AcceptRole);
         box.addButton(tr("Continue without saving"), QMessageBox::RejectRole);
         box.exec();
@@ -2136,16 +2134,16 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         }
     }
     if (!uncommitted.isEmpty()) {
-        const auto answer = QMessageBox::question(
-            this,
-            tr("Uncommitted transaction"),
-            tr("%n connection(s) have an open transaction: %1.\n\nQuitting rolls them "
-               "back and loses the changes they contain. Quit anyway?",
-               nullptr,
-               static_cast<int>(uncommitted.size()))
-                .arg(uncommitted.join(QStringLiteral(", "))),
-            QMessageBox::Cancel | QMessageBox::Discard,
-            QMessageBox::Cancel);
+        const auto answer =
+            askPlain(this,
+                     tr("Uncommitted transaction"),
+                     tr("%n connection(s) have an open transaction: %1.\n\nQuitting rolls them "
+                        "back and loses the changes they contain. Quit anyway?",
+                        nullptr,
+                        static_cast<int>(uncommitted.size()))
+                         .arg(uncommitted.join(QStringLiteral(", "))),
+                     QMessageBox::Cancel | QMessageBox::Discard,
+                     QMessageBox::Cancel);
         if (answer != QMessageBox::Discard) {
             event->ignore();
             return;
@@ -2163,13 +2161,12 @@ void MainWindow::closeEvent(QCloseEvent* event) {
                 unsaved.append(QFileInfo(tab->filePath()).fileName());
             }
         }
-        if (!unsaved.isEmpty() &&
-            QMessageBox::question(this,
-                                  tr("Unsaved files"),
-                                  tr("Changes to %1 are not saved and will be lost.")
-                                      .arg(unsaved.join(QStringLiteral(", "))),
-                                  QMessageBox::Discard | QMessageBox::Cancel,
-                                  QMessageBox::Cancel) != QMessageBox::Discard) {
+        if (!unsaved.isEmpty() && askPlain(this,
+                                           tr("Unsaved files"),
+                                           tr("Changes to %1 are not saved and will be lost.")
+                                               .arg(unsaved.join(QStringLiteral(", "))),
+                                           QMessageBox::Discard | QMessageBox::Cancel,
+                                           QMessageBox::Cancel) != QMessageBox::Discard) {
             event->ignore();
             return;
         }
@@ -2178,12 +2175,12 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (m_workspaceUsable && !saveWorkspace()) {
         // Last chance to say it: after this the window is gone and the session
         // the user expects back on relaunch is not there.
-        QMessageBox::warning(this,
-                             tr("Workspace not saved"),
-                             tr("This session could not be written to the workspace: %1\n\n"
-                                "Tabs and layout may not come back next launch. Check that "
-                                "%2 is writable and has free space.")
-                                 .arg(m_workspace.lastError(), m_workspace.path()));
+        warnPlain(this,
+                  tr("Workspace not saved"),
+                  tr("This session could not be written to the workspace: %1\n\n"
+                     "Tabs and layout may not come back next launch. Check that "
+                     "%2 is writable and has free space.")
+                      .arg(m_workspace.lastError(), m_workspace.path()));
     }
     QMainWindow::closeEvent(event);
 }
