@@ -78,7 +78,9 @@ struct TableQuery {
     /// Rows per page. Bounded on purpose: a browse view that fetches an entire
     /// table the moment it opens is a browse view that hangs on the first
     /// large table someone clicks.
-    int limit = 200;
+    /// The same number as app::Settings' default browse page, which this
+    /// layer cannot see.
+    int limit = 500;
     int offset = 0;
 
     [[nodiscard]] bool isValid() const { return !schema.isEmpty() && !relation.isEmpty(); }

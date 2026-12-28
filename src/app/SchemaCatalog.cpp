@@ -81,7 +81,8 @@ QList<ColumnInfo> parseColumns(const QList<db::ResultChunkPtr>& chunks) {
         columns.append(ColumnInfo{.name = cellAt(chunks, row, 0),
                                   .type = cellAt(chunks, row, 1),
                                   .notNull = isTrue(cellAt(chunks, row, 2)),
-                                  .isPrimaryKey = isTrue(cellAt(chunks, row, 3))});
+                                  .isPrimaryKey = isTrue(cellAt(chunks, row, 3)),
+                                  .isUnique = isTrue(cellAt(chunks, row, 6))});
     }
     return columns;
 }

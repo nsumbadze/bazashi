@@ -27,6 +27,7 @@
 #include "app/ScriptRun.h"
 #include "core/sql/Classifier.h"
 #include "core/sql/ResultTitle.h"
+#include "ui/ColumnFactsFeed.h"
 #include "ui/PlainText.h"
 #include "ui/ResultGrid.h"
 #include "ui/ResultTableModel.h"
@@ -481,6 +482,9 @@ void ScriptTab::addResult(const db::ScriptResult& result) {
     auto* grid = new ResultGrid(m_results);
     auto* model = new ResultTableModel(grid);
     grid->setModel(model);
+    // The file ran on a session of its own, against the same database, so
+    // the connection's catalog answers for these columns too.
+    followColumnFacts(model, m_connection);
     model->beginResult(result.columns);
     for (const db::ResultChunkPtr& chunk : result.chunks) {
         model->appendChunk(chunk);

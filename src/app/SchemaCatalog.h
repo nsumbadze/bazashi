@@ -42,6 +42,9 @@ struct ColumnInfo {
     QString type;
     bool notNull = false;
     bool isPrimaryKey = false;
+    /// Part of a UNIQUE constraint. A unique index alone does not count: it
+    /// is not a key the catalog describes as one.
+    bool isUnique = false;
 };
 
 /// Parsers for the catalog results the connection returns. Column positions are

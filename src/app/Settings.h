@@ -91,8 +91,12 @@ public:
     /// Lowest and highest values the interface should offer.
     static constexpr int kMinFontPointSize = 7;
     static constexpr int kMaxFontPointSize = 20;
-    static constexpr int kMinBrowsePageSize = 10;
+    /// A browse page never holds fewer than 500 rows: a smaller page is more
+    /// clicking for no saving worth having. A workspace written by an older
+    /// release can hold 50, 100 or 200; those read back as this floor.
+    static constexpr int kMinBrowsePageSize = 500;
     static constexpr int kMaxBrowsePageSize = 5000;
+    static constexpr int kDefaultBrowsePageSize = 500;
 
 signals:
     /// Something changed. One signal rather than one per preference: every
@@ -112,7 +116,7 @@ private:
     ThemeSource m_themeSource = ThemeSource::System;
     QString m_themeName;
     int m_fontPointSize = 0;
-    int m_browsePageSize = 200;
+    int m_browsePageSize = kDefaultBrowsePageSize;
     bool m_confirmEveryWrite = false;
     bool m_restoreTabs = true;
     bool m_rememberSqlEditorContents = true;

@@ -4,6 +4,7 @@
 #include <QHeaderView>
 #include <QSet>
 
+#include "app/ColumnFacts.h"
 #include "db/api/TableQuery.h"
 
 namespace bazashi::ui {
@@ -20,6 +21,12 @@ namespace bazashi::ui {
 /// The chevron on the hovered section is the only advertisement the column
 /// menu gets. Without it a header that opens a panel on click is a feature
 /// nobody finds.
+///
+/// Once the catalog has answered, a section also carries a key mark before the
+/// name and the column's type after it, smaller and dimmer, on the same line.
+/// Both are read from the model's header roles, so the header paints what the
+/// model says and a test can ask the model. The marks are painted shapes for
+/// the same reason the sort arrow is: no platform glyph and no font to check.
 class GridHeader : public QHeaderView {
     Q_OBJECT
 
@@ -58,6 +65,25 @@ private:
     /// contents has no spare pixels, so the arrow would sit on the last
     /// letter of the name.
     static constexpr int kMarkSpace = 22;
+    /// The key mark before the name, and the gap after it.
+    static constexpr int kKeyMarkWidth = 12;
+    static constexpr int kKeyMarkGap = 4;
+    /// Between the name and its type.
+    static constexpr int kTypeGap = 6;
+
+    [[nodiscard]] QString typeFor(int section) const;
+    [[nodiscard]] app::KeyMark keyFor(int section) const;
+    [[nodiscard]] QFont nameFont() const;
+    [[nodiscard]] QFont typeFont() const;
+    /// Room the key mark and the type take beyond the name.
+    [[nodiscard]] int factsWidth(int section) const;
+    /// Draws the section with its name, key mark and type laid out here
+    /// rather than by the style, which knows only about one label.
+    void paintLabelled(QPainter* painter,
+                       const QRect& rect,
+                       int logicalIndex,
+                       app::KeyMark key,
+                       const QString& type) const;
 
     void setHovered(int section);
 

@@ -94,6 +94,8 @@ void TestPgIdentifier::catalogQueriesCallOnlyTheServersOwnFunctions() {
                                  introspect::constraintsQuery(schema, relation).sql,
                                  introspect::tableDefinitionQuery(schema, relation).sql,
                                  introspect::foreignKeysQuery(schema, relation).sql,
+                                 introspect::resultTypesQuery(),
+                                 introspect::resultKeysQuery(),
                                  introspect::blockersQuery()};
 
     // Words the grammar itself follows with a parenthesis. None is looked up.
@@ -105,6 +107,7 @@ void TestPgIdentifier::catalogQueriesCallOnlyTheServersOwnFunctions() {
                                   QStringLiteral("from"),
                                   QStringLiteral("in"),
                                   QStringLiteral("k"), // a column alias list
+                                  QStringLiteral("t"), // and another
                                   QStringLiteral("lateral"),
                                   QStringLiteral("not")};
     static const QRegularExpression comment(QStringLiteral("--[^\\n]*"));

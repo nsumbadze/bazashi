@@ -69,6 +69,9 @@ Settings::Settings(WorkspaceStore& store, QObject* parent)
     // reason to use the default, which is what an unset preference does too.
     m_fontPointSize = ok && points > 0 ? clamp(points, kMinFontPointSize, kMaxFontPointSize) : 0;
 
+    // Clamped rather than discarded: a workspace from a release whose floor
+    // was lower can hold 200, and that reads back as the new floor -- not as
+    // the default, which would be a surprise if the default ever moved.
     const int rows = m_store.setting(QString::fromUtf8(kBrowsePageSize)).toInt(&ok);
     if (ok && rows > 0) {
         m_browsePageSize = clamp(rows, kMinBrowsePageSize, kMaxBrowsePageSize);

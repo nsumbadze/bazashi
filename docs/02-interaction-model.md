@@ -41,7 +41,7 @@ A plain read — a statement that starts with SELECT, WITH, VALUES or TABLE, wri
 at any depth, and has no LIMIT, OFFSET, FETCH, FOR or INTO of its own — is sent with
 `LIMIT 500` appended on a line of its own, as DataGrip does, so a large table arrives as
 a page instead of a memory error. Above the result, the browse tab's pager says which rows
-are on show ("Rows 1–500"), offers 100, 500, 1,000, 5,000 or all rows
+are on show ("Rows 1–500"), offers 500, 1,000, 5,000 or all rows
 a page, and moves to the next and previous page. Another page runs the statement again
 with a new LIMIT and OFFSET; that is safe only because the statement is a read. The editor
 and the history keep the statement as written. The same row carries **Export…**, so it is
@@ -256,6 +256,12 @@ relation, filters, sort, limit, offset — not a string of SQL. That is the poin
 column header changes one field and re-runs, where generated `ORDER BY` text pasted into an
 editor would have to be found and edited by hand, and lost the moment a filter changed.
 
+A browse tab opens on a page of 500 rows, or whatever *Rows per page* says, and its rows
+box offers 500, 1,000, 5,000 and more up to the table's size, then all of it. Nothing
+smaller is offered anywhere, the console included: a page under 500 rows is more paging
+for no saving worth having. On a table of fewer than 500 rows the one choice is "All",
+which is still a 500-row page.
+
 Clicking a header sorts **on the server**, because the view holds one page: sorting the
 rows in front of the user would order that page and silently claim to have ordered the
 table. A second click reverses it; a third clears it, so there is a way back to the
@@ -320,6 +326,34 @@ not covered — its server and options are a different statement — so the butt
 disabled and says why, rather than copying a `CREATE TABLE` that would replay as an empty
 local table. The definition is read in one statement, so the script describes one snapshot
 of the catalog; a read that fails shows the error, never part of a script.
+
+### What a result header says
+
+Every result grid — a console's, a browse tab's, a SQL file run's — names each column and,
+once the catalog has answered, says what it is: a key mark before the name when the column
+is part of a key of the table it came from, and the type after the name, smaller and
+dimmer, on the same line. A primary key is a key with a solid bow, a foreign key a key with
+an open one, a unique column a diamond — painted shapes, so no font has to have them. A
+column in more than one shows the first of those, and its tooltip names them all:
+`bigint · primary key`, `integer · foreign key → app.customer(id)`, `text · unique`, or only
+the type. A computed column has a type and no mark, because it belongs to no table.
+
+The type is the server's own `format_type`, never a table of OIDs kept here, so domains,
+enums and extension types read as they do in `psql`. The keys are `pg_constraint`'s
+primary, foreign and unique constraints for every table in the result, in one query; the
+types are one more. Both go to the metadata session after the rows have started, so they
+never delay a row, and the connection remembers the answers by table and by type: another
+page of the same result, running it again, or another query over the same tables asks
+nothing. Each result of a run of several statements gets its own headers. A browse tab
+already loads its table's columns and foreign keys, and builds its headers from those;
+another page asks for the page and its count and nothing else. A lookup the role is not allowed to
+make leaves the headers as plain names and says nothing — a header without a type is what
+there was before, not an error.
+
+Fitting a column counts the mark and the type as part of its header, within the same
+600 px cap; a column fitted before the answer arrived widens to show them, unless it has
+been dragged since. The type is the header's alone: copying with column headers and every
+export still write just the column's name.
 
 ### Exporting a result
 
@@ -441,7 +475,7 @@ by being easier than choosing.
 |---|---|
 | Theme | follow the system theme (default), always dark, always light. The hint names the file actually in use, so the choice is not an abstraction. |
 | Interface size | *Automatic* means the resolved typography; a point size overrides it. |
-| Rows per page | how many rows a browsed table fetches at a time. |
+| Rows per page | how many rows a browsed table fetches at a time: 500 by default, and never fewer. A workspace that holds a smaller value from an older release reads it as 500. |
 | Confirm every write | widens confirmations to ordinary writes everywhere. Off by default: a prompt people see constantly is one they stop reading. |
 | Reopen tabs on launch | on by default. |
 | Remember SQL editor contents | on by default, independently of reopening. Turning it off clears saved editor entries and prevents future automatic editor saves. |

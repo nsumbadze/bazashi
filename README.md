@@ -40,6 +40,7 @@ PostgreSQL first, through `libpq` directly.
 | A table's structure, and its `CREATE` script copied as DDL | `Ctrl+Shift+I` |
 | Edit cells; changes are applied together in one transaction | |
 | Follow foreign keys from a cell | |
+| Result headers show each column's type and whether it is a primary, foreign or unique key | |
 | Export to CSV, JSON, SQL or a pretty text table, or every result of a SQL file run at once; import CSV, all rows or none | `Ctrl+Shift+E`, `Ctrl+Alt+E`, `Ctrl+I` |
 | Dump and restore through `pg_dump` / `pg_restore` | `Ctrl+Shift+D` |
 | Query history, redacted, and possible to turn off | `Ctrl+H` |

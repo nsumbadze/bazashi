@@ -73,7 +73,7 @@ void TestTableQuery::aPlainPageSelectsEverythingWithABound() {
     QVERIFY(statement.sql.contains(QStringLiteral("\"app\".\"customer\"")));
     // Bounded even with no paging asked for: a browse view that fetches a
     // whole table on open hangs on the first large one somebody clicks.
-    QVERIFY(statement.sql.contains(QStringLiteral("LIMIT 200")));
+    QVERIFY(statement.sql.contains(QStringLiteral("LIMIT 500")));
     QVERIFY(statement.sql.contains(QStringLiteral("OFFSET 0")));
     QVERIFY(statement.parameters.isEmpty());
     QVERIFY(!statement.sql.contains(QStringLiteral("WHERE")));
